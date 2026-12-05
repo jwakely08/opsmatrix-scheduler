@@ -1,7 +1,7 @@
 // Rover Mode's ears, tested against how people actually talk on a walk.
 import { describe, it, expect } from "vitest";
 import { defaultRules } from "./rules";
-import { parseRoverUtterance, mergeDraft } from "./roverParse";
+import { parseRoverUtterance, mergeDraft, pickAlternative } from "./roverParse";
 
 const rules = defaultRules();
 const parse = (s: string) => parseRoverUtterance(s, rules);
@@ -261,5 +261,70 @@ describe("only the room's name goes in the name", () => {
     expect(mergeDraft({ roomName: "Nurse Office" }, { roomName: "Charge Nurse Office" }, { keepName: true }).roomName).toBe("Charge Nurse Office");
     expect(mergeDraft({ roomName: "Nurse Office" }, { roomName: "Pantry" }, { keepName: true, nameLabeled: true }).roomName).toBe("Pantry");
     expect(mergeDraft({ roomName: "Office" }, { roomName: "Pantry" }).roomName).toBe("Pantry");
+  });
+});
+
+// Josh, 2026-12-05: "voice to text in Rover is still very, very touchy"
+describe("everyday talk is not a command", () => {
+  it("'who's next' overheard does not save the room", () => {
+    expect(parse("who's next").command).toBeNull();
+    expect(parse("that looks good").command).toBeNull();
+    expect(parse("who's next").draft).toEqual({}); // …and never names it "Who's"
+  });
+  it("'next' after the room's details still saves", () => {
+    expect(parse("102 office carpet next").command).toBe("confirm");
+    expect(parse("exam room looks good").command).toBe("confirm");
+  });
+  it("'confirm' and 'save it' always count", () => {
+    expect(parse("nurse manager confirm").command).toBe("confirm");
+    expect(parse("nurse manager save it").command).toBe("confirm");
+  });
+  it("undo, said alone", () => {
+    for (const w of ["undo", "undo that", "scratch that"]) expect(parse(w).command).toBe("undo");
+    expect(parse("undo the office").command).toBeNull();
+  });
+});
+
+describe("counts written as the word they sound like", () => {
+  it("to / too / for / a fixtures", () => {
+    expect(parse("102 office to fixtures").draft.fixtureCount).toBe(2);
+    expect(parse("restroom for sinks").draft.fixtureCount).toBe(4);
+    expect(parse("office with a sink").draft.fixtureCount).toBe(1);
+    expect(parse("fixtures none").draft.fixtureCount).toBe(0);
+  });
+  it("a real count wins over a sound-alike", () => {
+    const { draft } = parse("3 fixtures for the office");
+    expect(draft.fixtureCount).toBe(3);
+  });
+  it("the sound-alike never lands in the name", () => {
+    expect(parse("102 office to fixtures").draft.roomName ?? "").toBe("");
+  });
+});
+
+describe("plurals are the same room type", () => {
+  it("offices, exam rooms, restrooms", () => {
+    expect(parse("102 offices carpet").draft.roomType).toBe("Office");
+    expect(parse("12 exam rooms").draft.roomType).toBe("Exam Room");
+    expect(parse("restrooms tile").draft.roomType).toBe("Restroom");
+  });
+});
+
+describe("the recognizer's other guesses", () => {
+  const ctx = { currentNumber: "101", floorNumbers: ["101", "102", "103"] };
+  it("a guess with a real room type beats one that leaves loose words", () => {
+    const { text, parse: p } = pickAlternative(["102 offers carpet", "102 office carpet"], rules, ctx);
+    expect(text).toBe("102 office carpet");
+    expect(p.draft.roomType).toBe("Office");
+    expect(p.draft.roomName).toBeUndefined();
+  });
+  it("a guess that names a room on this floor beats one that doesn't", () => {
+    const { parse: p } = pickAlternative(["1 oh 9 office", "103 office"], rules, ctx);
+    expect(p.draft.roomNumber).toBe("103");
+  });
+  it("ties go to the recognizer's first choice", () => {
+    expect(pickAlternative(["102 office", "102 lounge"], rules, ctx).text).toBe("102 office");
+  });
+  it("one guess is just that guess", () => {
+    expect(pickAlternative(["carpet"], rules, ctx).parse.draft.floorType).toBe("Carpet");
   });
 });
