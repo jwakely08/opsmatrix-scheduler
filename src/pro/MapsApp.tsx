@@ -43,6 +43,7 @@ import { cloudConfigured } from "./cloudConfig";
 import { PrintSchedule } from "./PrintSchedule";
 import { AiPlanImport } from "./AiPlanImport";
 import { RoverMode } from "./RoverMode";
+import { WORKSPACE_APPLIED_EVENT, LIVE_STORES } from "./syncEvents";
 import { WorkloadApp, ImportResult } from "./WorkloadApp";
 import { FloorCareApp, HoursBar } from "./FloorCareApp";
 import { SanitationApp } from "./SanitationApp";
@@ -117,6 +118,20 @@ function parseHash(h: string): { tab: Tab; spacesView: SpacesView; autoAdd: bool
 export function MapsApp() {
   const [data, setData] = useState<ClassicData>(() => loadClassic());
   const [rules, setRules] = useState<Rules>(() => loadRules());
+  // TWO TABLETS (Josh, 2026-12-05): when the sync engine writes the partner's changes into this
+  // device, the rooms, plans and rulebook are read again on the spot — no restart, so a walker in
+  // Rover stays in Rover, on the same room. Anything else that changed still reloads the page.
+  useEffect(() => {
+    const onApplied = (e: Event) => {
+      const keys: string[] = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
+      if (!keys.every((k) => LIVE_STORES.includes(k))) return;
+      e.preventDefault();
+      if (keys.some((k) => k !== "opsmatrix_fusion_rules")) setData(loadClassic());
+      if (keys.includes("opsmatrix_fusion_rules")) setRules(loadRules());
+    };
+    window.addEventListener(WORKSPACE_APPLIED_EVENT, onApplied);
+    return () => window.removeEventListener(WORKSPACE_APPLIED_EVENT, onApplied);
+  }, []);
   const [hash, setHash] = useState(() => window.location.hash);
   useEffect(() => {
     const onHash = () => setHash(window.location.hash);

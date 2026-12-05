@@ -4,7 +4,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { cloud, authStorageKey } from "./cloud";
-import { SyncEngine, clearSyncMeta, SYNC_META_KEY, SIGNOUT_PENDING_KEY, type SyncState } from "./syncEngine";
+import { SyncEngine, clearSyncMeta, SYNC_META_KEY, SIGNOUT_PENDING_KEY, WORKSPACE_APPLIED_EVENT, type SyncState } from "./syncEngine";
 import { WORKSPACE_KEYS } from "./workspaceStore";
 
 interface Profile { organization_id: string; role: string; display_name: string }
@@ -87,11 +87,12 @@ export default function CloudGate({ children }: { children: React.ReactNode }) {
       orgId: profile.organization_id,
       userId: session.user.id,
       role: profile.role,
-      onConflict: async () =>
-        confirm(
-          "This data was changed on another device since this one last synced.\n\n" +
-          "OK = load the newest version (recommended)\nCancel = keep THIS device's version"
-        ) ? "server" : "local",
+      // another device's changes just landed in this device's storage: a screen that can show them
+      // without restarting says so (the hub's maps and lists — MapsApp); otherwise the page reloads
+      onApplied: (keys) => {
+        const ev = new CustomEvent(WORKSPACE_APPLIED_EVENT, { detail: { keys }, cancelable: true });
+        return !window.dispatchEvent(ev);
+      },
       onState: (s, d) => { setSyncState(s); setSyncDetail(d ?? ""); }
     });
     engineRef.current = engine;
