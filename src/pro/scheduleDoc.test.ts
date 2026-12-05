@@ -72,7 +72,10 @@ describe("clock helpers", () => {
     const data = fixture();
     expect(shiftFor(data, data.v7.schedules![0])).toMatchObject({ start: 420, end: 900 });
     const noShifts: ClassicData = { ...data, v7: { ...data.v7, shifts: [] } };
-    expect(shiftFor(noShifts, { id: "x", shift: "2nd Shift" })).toMatchObject({ start: 900, end: 1380 });
+    // nothing saved yet: the hours Admin Settings → Shifts shows by default (3:00 PM – 11:30 PM)
+    expect(shiftFor(noShifts, { id: "x", shift: "2nd Shift" })).toMatchObject({ start: 900, end: 1410 });
+    expect(shiftFor(noShifts, { id: "x", shift: "1st Shift" })).toMatchObject({ start: 420, end: 930 });
+    expect(shiftFor(noShifts, { id: "x", shift: "3rd Shift" })).toMatchObject({ start: 1380, end: 450 });
   });
 });
 

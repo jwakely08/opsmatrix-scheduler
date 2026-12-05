@@ -15,6 +15,7 @@
 //                                      and skip measuring entirely
 //   • room type                      → drives cleaning rates
 import { guessType, estimateMinutes, type ImportResult } from "./fusionEntry";
+import { aiEnabled, AI_OFF_MESSAGE } from "../pro/edition";
 
 export type { ImportResult };
 
@@ -247,6 +248,8 @@ export interface AiProxy { url: string; token: string }
 export function anthropicRequest(apiKey: string, proxy?: AiProxy | null, feature?: string): {
   url: string; headers: Record<string, string>;
 } {
+  // a build with AI off calls nobody — no key and no proxy changes that (edition.ts)
+  if (!aiEnabled) throw new AiPlanError(AI_OFF_MESSAGE);
   if (proxy && proxy.url) {
     return {
       url: proxy.url,

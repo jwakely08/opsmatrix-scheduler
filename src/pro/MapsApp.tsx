@@ -43,6 +43,7 @@ import { cloudConfigured } from "./cloudConfig";
 import { PrintSchedule } from "./PrintSchedule";
 import { AiPlanImport } from "./AiPlanImport";
 import { RoverMode } from "./RoverMode";
+import { aiEnabled, menuHidden } from "./edition";
 import { WORKSPACE_APPLIED_EVENT, LIVE_STORES } from "./syncEvents";
 import { WorkloadApp, ImportResult } from "./WorkloadApp";
 import { FloorCareApp, HoursBar } from "./FloorCareApp";
@@ -148,6 +149,8 @@ export function MapsApp() {
   const go = useCallback((token: string) => {
     if (token.indexOf("classic") === 0) {
       const page = token.split(":")[1];
+      // a page this edition leaves out (the Dashboard): Max Schedules is home instead
+      if (menuHidden(page ?? "Dashboard")) { window.location.hash = hubHashFor("hub:map"); return; }
       if (page) sessionStorage.setItem("fusion-goto-page", page);
       window.location.href = "./classic.html";
       return;
@@ -159,6 +162,7 @@ export function MapsApp() {
     const t = navBack();
     if (!t || t.indexOf("classic") === 0) {
       const page = t ? t.split(":")[1] : "";
+      if (menuHidden(page || "Dashboard")) { window.location.hash = hubHashFor("hub:map"); return; }
       if (page) sessionStorage.setItem("fusion-goto-page", page);
       window.location.href = "./classic.html";
       return;
@@ -428,9 +432,15 @@ export function MapsApp() {
   const roomSelected = spaces.find((s) => s.id === roomSel) ?? null;
   const schedSelected = schedules.find((s) => s.id === schedSel) ?? null;
 
-  const matches = useCallback((sp: ClassicSpace): boolean => {
+  // the two pickers every map shows — what the room IS and what it needs
+  const matchesRoomFilters = useCallback((sp: ClassicSpace): boolean => {
     if (filters.rtype && typeIdFromLabel(rules, sp.roomType ?? "") !== filters.rtype) return false;
     if (filters.task && !requiredTasks(rules, sp).includes(filters.task)) return false;
+    return true;
+  }, [filters.rtype, filters.task, rules]);
+
+  const matches = useCallback((sp: ClassicSpace): boolean => {
+    if (!matchesRoomFilters(sp)) return false;
     if (filters.floor && sp.floor !== filters.floor) return false;
     const cov = coverageForSpace(data, sp.id);
     if (filters.schedule && !cov.some((c) => c.scheduleId === filters.schedule)) return false;
@@ -447,7 +457,7 @@ export function MapsApp() {
       if (u.baseUncovered || u.tasks.length > 0) return false;
     }
     return true;
-  }, [filters, rules, data, schedules]);
+  }, [filters, matchesRoomFilters, rules, data, schedules]);
 
   const anyFilter = Object.values(filters).some(Boolean);
 
@@ -673,6 +683,9 @@ export function MapsApp() {
             minutesFor={tab === "map" ? (sp) => roomMinutes(rules, sp).cleaning : undefined}
             fillFor={(sp) => {
               if (tab === "spaces") {
+                // the Room type and Task pickers above this map: rooms that don't fit step back, the
+                // same way they do on the Max Schedules map (they were on screen here and did nothing)
+                if (!matchesRoomFilters(sp)) return "#33404d";
                 if (deptMode) {
                   // the department view: rooms wear their department's color,
                   // unassigned rooms recede
@@ -1125,7 +1138,9 @@ function UploadHub({ commit, rules, autoPlan }: {
             </button>
             <button className="upltile" onClick={() => { setChooser(false); setPlanMode(arrivalMode === "cad" ? undefined : arrivalMode); setPlanOpen(true); }}>
               <b>🗺 Floor plan — picture or PDF</b>
-              <span>Max reads the rooms, numbers and sizes, then redraws the plan in OpsMatrix's own style.</span>
+              <span>{aiEnabled
+                ? "Max reads the rooms, numbers and sizes, then redraws the plan in OpsMatrix's own style."
+                : "Opens in the Calibration Editor: trace the rooms, calibrate a few you know, and the rest are measured."}</span>
             </button>
             <button className="upltile" onClick={() => { setChooser(false); rlRef.current?.click(); }}>
               <b>📊 Room list — Excel, CSV or raw data</b>
@@ -3143,7 +3158,7 @@ function BackupCard() {
       <h3>Data backup</h3>
       <p className="pnote">
         Everything OpsMatrix knows — rooms, plans, schedules, rules, floor care — saved as one
-        file you keep. Your API key is never included. Restore replaces what's on this device.
+        file you keep. {aiEnabled ? "Your API key is never included. " : ""}Restore replaces what's on this device.
       </p>
       <div className="prow">
         <button className="pbtn primary" onClick={() => {
@@ -3257,7 +3272,7 @@ function NavIcon({ k }: { k: string }) {
 }
 
 function SideNav({ tab, go }: { tab: Tab; go: (token: string) => void }) {
-  const items: { ico: string; label: string; token: string; on?: boolean }[] = [
+  const all: { ico: string; label: string; token: string; on?: boolean }[] = [
     { ico: "home", label: "Dashboard", token: "classic:Dashboard" },
     { ico: "layers", label: "Max Space", token: "hub:spaces/explorer", on: tab === "spaces" },
     { ico: "calendar", label: "Max Schedules", token: "hub:map", on: tab === "map" || tab === "rooms" || tab === "schedules" },
@@ -3275,6 +3290,8 @@ function SideNav({ tab, go }: { tab: Tab; go: (token: string) => void }) {
     { ico: "exporting", label: "Exporting", token: "hub:exporting", on: tab === "exporting" },
     { ico: "gear", label: "Admin Settings", token: "classic:Admin Settings" }
   ];
+  // a schedules-only build leaves the management pages out (edition.ts)
+  const items = all.filter((it) => !menuHidden(it.label));
   return (
     <aside className="pro-sidenav">
       {/* the brand tile — classic's sidebar identity, mirrored exactly */}
@@ -3289,12 +3306,14 @@ function SideNav({ tab, go }: { tab: Tab; go: (token: string) => void }) {
           </button>
         ))}
       </div>
-      {/* Ask Max lives in classic (the Hey Max bubble) — one tap away */}
-      <button className="askmax" onClick={() => go("classic:Dashboard")}>
-        <i aria-hidden="true">✻</i>
-        <span className="navlbl"><b>Ask Max</b><small>Your operations copilot</small></span>
-        <em className="navlbl">AI</em>
-      </button>
+      {/* Ask Max lives in classic (the Hey Max bubble) — one tap away; gone where AI is off */}
+      {aiEnabled && (
+        <button className="askmax" onClick={() => go("classic:Dashboard")}>
+          <i aria-hidden="true">✻</i>
+          <span className="navlbl"><b>Ask Max</b><small>Your operations copilot</small></span>
+          <em className="navlbl">AI</em>
+        </button>
+      )}
       <div className="sideversion navlbl">OpsMatrix · Max Schedules hub</div>
     </aside>
   );

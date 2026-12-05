@@ -370,6 +370,8 @@ import { startBackgroundSync, clearSyncMeta, SIGNOUT_PENDING_KEY, type SyncEngin
 import { cloud as cloudClient, cloudConfigured as isCloudConfigured, authStorageKey } from "../pro/cloud";
 import { WORKSPACE_KEYS } from "../pro/workspaceStore";
 export const cloudConfigured = isCloudConfigured;
+// what this build is for (src/pro/edition.ts) — fusion-ui.js reads these off window.OpsMatrixFusion
+export { aiEnabled, schedulesOnly, HIDDEN_IN_SCHEDULES, AI_OFF_MESSAGE } from "../pro/edition";
 
 let classicEngine: SyncEngine | null = null;
 

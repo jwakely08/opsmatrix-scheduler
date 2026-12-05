@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { cloud, authStorageKey } from "./cloud";
+import { schedulesOnly } from "./edition";
 import { SyncEngine, clearSyncMeta, SYNC_META_KEY, SIGNOUT_PENDING_KEY, WORKSPACE_APPLIED_EVENT, type SyncState } from "./syncEngine";
 import { WORKSPACE_KEYS } from "./workspaceStore";
 
@@ -61,8 +62,9 @@ export default function CloudGate({ children }: { children: React.ReactNode }) {
       setStep("mfa-enroll");
       return;
     }
-    if (cameToSignIn.current) {
-      // fresh sign-in → the Dashboard is the front door
+    if (cameToSignIn.current && !schedulesOnly) {
+      // fresh sign-in → the Dashboard is the front door (the schedules edition has no Dashboard:
+      // it stays here, on Max Schedules)
       window.location.replace("./classic.html");
       return;
     }
