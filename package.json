@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/copy-pdfjs.cjs && node scripts/copy-xlsx.cjs && node scripts/copy-vendor.cjs && tsc -b && vite build",
+    "build": "node scripts/copy-pdfjs.cjs && node scripts/copy-xlsx.cjs && node scripts/copy-vendor.cjs && tsc -b && vite build && node scripts/offline-list.cjs",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

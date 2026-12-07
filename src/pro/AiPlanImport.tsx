@@ -10,6 +10,7 @@
 //   3. Either way the plan is rebuilt matrix-style; the upload is never
 //      shown back.
 import React, { useEffect, useRef, useState } from "react";
+import { aiEnabled } from "./edition";
 import { readPlanWithAI, readPlanTiled, locateDrawing, padBox, AiPlanError } from "../bridge/aiPlanImport";
 import { tilesForPicture, mergeTileRooms, TILE_RENDER_EDGE } from "./planTiles";
 import { createPortal } from "react-dom";
@@ -70,6 +71,9 @@ function startingPlace(places: KnownAccount[]): { account: string; building: str
   return { account: acc.name, building: b?.name ?? "" };
 }
 
+/** with AI off there is no "Max reads it": a picture or PDF is traced in the Calibration Editor */
+const noAiMode = (m: ReadMode): ReadMode => (!aiEnabled && m === "read" ? "calibrate" : m);
+
 export function AiPlanImport({ commit, onImported, open, onClose, defaultMode, rules }: {
   commit: (mut: (d: ClassicData) => void) => void;
   onImported: () => void;
@@ -82,7 +86,7 @@ export function AiPlanImport({ commit, onImported, open, onClose, defaultMode, r
 }) {
   const [phase, setPhase] = useState<Phase>("form");
   const [step, setStep] = useState<"choice" | "form">(defaultMode ? "form" : "choice");
-  const [mode, setMode] = useState<ReadMode>(defaultMode ?? "read");
+  const [mode, setMode] = useState<ReadMode>(noAiMode(defaultMode ?? "read"));
   const [studioPic, setStudioPic] = useState<StudioPicture | null>(null);
   const [studioSeeds, setStudioSeeds] = useState<AiRoomSeed[]>([]);
   const [studioNotice, setStudioNotice] = useState("");
@@ -133,7 +137,7 @@ export function AiPlanImport({ commit, onImported, open, onClose, defaultMode, r
   const close = () => {
     setPhase("form");
     setStep(defaultMode ? "form" : "choice");
-    setMode(defaultMode ?? "read");
+    setMode(noAiMode(defaultMode ?? "read"));
     setStudioPic(null);
     setStudioExact(null);
     setError(""); setStatus(""); setResult(null);
@@ -244,7 +248,7 @@ export function AiPlanImport({ commit, onImported, open, onClose, defaultMode, r
       // only difference is all the data is preloaded"). Max reads first;
       // the editor opens with whatever it found, and approval happens on
       // 🚀 Ship to Max Space either way.
-      const key = apiKey.trim();
+      const key = aiEnabled ? apiKey.trim() : "";
       if (key && key !== loadApiKey()) saveApiKey(key);
       const proxy = await aiProxy();
       let seeds: AiRoomSeed[] = [];
@@ -305,7 +309,9 @@ export function AiPlanImport({ commit, onImported, open, onClose, defaultMode, r
             ") — trace the rooms by hand, or try ✨ Max draws the rooms again.";
         }
       } else {
-        noticeMsg = "No API key saved, so Max can't draw yet — trace the rooms by hand, or save a key and use ✨ Max draws the rooms.";
+        noticeMsg = aiEnabled
+          ? "No API key saved, so Max can't draw yet — trace the rooms by hand, or save a key and use ✨ Max draws the rooms."
+          : "Trace each room with ✏ Trace, then calibrate up to three rooms you know.";
       }
       setPhase("form");
       setStudioSeeds(seeds);
@@ -371,25 +377,37 @@ export function AiPlanImport({ commit, onImported, open, onClose, defaultMode, r
                     nothing guessed. No AI and no API key.
                   </span>
                 </button>
-                <p className="pnote">
-                  For a picture or PDF, one question first: does the file state its measurements —
-                  room sizes or square footage readable on the plan?
-                </p>
-                <button className="upltile" onClick={() => { setMode("read"); setStep("form"); }}>
-                  <b>✨ Yes — the sizes are in the file</b>
-                  <span>
-                    Max reads the rooms, numbers and square footage, then the Calibration Editor
-                    opens with everything already filled in — check it over and ship it.
-                  </span>
-                </button>
-                <button className="upltile" onClick={() => { setMode("calibrate"); setStep("form"); }}>
-                  <b>📐 No — it's just the floor plan, no sizes</b>
-                  <span>
-                    Max draws every room first, automatically. Then the Calibration Editor opens:
-                    correct the drawing (move, reshape, merge, trace), calibrate up to three rooms
-                    you KNOW, and measure everything from your calibration.
-                  </span>
-                </button>
+                {aiEnabled ? (
+                  <>
+                    <p className="pnote">
+                      For a picture or PDF, one question first: does the file state its measurements —
+                      room sizes or square footage readable on the plan?
+                    </p>
+                    <button className="upltile" onClick={() => { setMode("read"); setStep("form"); }}>
+                      <b>✨ Yes — the sizes are in the file</b>
+                      <span>
+                        Max reads the rooms, numbers and square footage, then the Calibration Editor
+                        opens with everything already filled in — check it over and ship it.
+                      </span>
+                    </button>
+                    <button className="upltile" onClick={() => { setMode("calibrate"); setStep("form"); }}>
+                      <b>📐 No — it's just the floor plan, no sizes</b>
+                      <span>
+                        Max draws every room first, automatically. Then the Calibration Editor opens:
+                        correct the drawing (move, reshape, merge, trace), calibrate up to three rooms
+                        you KNOW, and measure everything from your calibration.
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <button className="upltile" onClick={() => { setMode("calibrate"); setStep("form"); }}>
+                    <b>📐 A picture or PDF of the floor</b>
+                    <span>
+                      The Calibration Editor opens with the plan: trace each room, calibrate up to three
+                      rooms you KNOW, and every room is measured from your calibration.
+                    </span>
+                  </button>
+                )}
               </>
             )}
 
@@ -399,7 +417,9 @@ export function AiPlanImport({ commit, onImported, open, onClose, defaultMode, r
                   {mode === "cad"
                     ? "Pick the floor file — the .omfloor from our CAD converter, or a CAD drawing with room data (.dxf). Every room comes straight from its data — exact outlines, numbers, names and square footage — and the Calibration Editor opens with all of it filled in, ready to check and ship. Nothing is sent to Max, so no API key is needed."
                     : mode === "calibrate"
-                    ? "Pick the file — picture, PDF, or CAD (DXF). Max draws the rooms first; the Calibration Editor opens with them ready to correct."
+                    ? aiEnabled
+                      ? "Pick the file — picture, PDF, or CAD (DXF). Max draws the rooms first; the Calibration Editor opens with them ready to correct."
+                      : "Pick the file — a picture or a PDF. The Calibration Editor opens with it, ready for you to trace the rooms."
                     : "Pick the file — picture, PDF, or CAD (DXF). Max reads the rooms, their numbers and the stated square footage; the Calibration Editor opens with all of it filled in, ready to check and ship."}
                 </p>
 
@@ -465,7 +485,7 @@ export function AiPlanImport({ commit, onImported, open, onClose, defaultMode, r
                   <p className="warntext">⚠ {floorHit.name} is already in {buildingHit.name} — this file updates its rooms (matched by room number).</p>
                 )}
 
-                {mode === "cad" ? null : proxied ? (
+                {mode === "cad" || !aiEnabled ? null : proxied ? (
                   <p className="pnote keysaved">✓ AI reading is included with your OpsMatrix account.</p>
                 ) : keySaved ? (
                   <p className="pnote keysaved">

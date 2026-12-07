@@ -8,11 +8,13 @@
 // supabase-js is imported dynamically so pages that never use AI (or local
 // builds, where this returns before the import) don't pay for it.
 import { cloudConfigured, claudeProxyUrl } from "./cloudConfig";
+import { aiEnabled } from "./edition";
 import type { AiProxy } from "../bridge/aiPlanImport";
 
 export type { AiProxy };
 
 export async function aiProxy(): Promise<AiProxy | null> {
+  if (!aiEnabled) return null; // AI off: there is no proxy to offer (edition.ts)
   if (!cloudConfigured || !claudeProxyUrl) return null;
   try {
     const { cloud } = await import("./cloud");

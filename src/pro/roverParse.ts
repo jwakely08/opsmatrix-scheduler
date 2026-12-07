@@ -22,7 +22,7 @@ export interface RoverDraft {
 }
 
 /** spoken commands that drive the flow instead of filling fields */
-export type RoverCommand = "confirm" | "clear" | "cancel" | null;
+export type RoverCommand = "confirm" | "clear" | "cancel" | "undo" | null;
 
 export interface RoverParse {
   draft: RoverDraft;      // ONLY the fields this utterance mentioned
@@ -187,6 +187,9 @@ function codeRuns(t: string, ctx: RoverContext): { start: number; end: number; l
   return runs;
 }
 
+/** what a count sounds like when the recognizer writes a word instead ("to fixtures" = two) */
+const SOUNDS_LIKE: Record<string, number> = { a: 1, won: 1, to: 2, too: 2, tree: 3, free: 3, for: 4, fore: 4, ate: 8 };
+
 /** "seventeen" → 17 for a single count word */
 function wordToCount(w: string): number | null {
   if (/^\d+$/.test(w)) return Number(w);
@@ -224,6 +227,13 @@ function typeVocabulary(rules: Rules): [string, string][] {
   for (const [spoken, label] of TYPE_ALIASES) {
     if (rules.roomTypes.some((rt) => rt.label === label)) out.push([spoken, label]);
   }
+  // the recognizer often hears the plural ("offices", "exam rooms") — the same type
+  const known = new Set(out.map(([spoken]) => spoken));
+  for (const [spoken, label] of [...out]) {
+    if (!spoken || spoken.endsWith("s")) continue;
+    const plural = spoken + "s";
+    if (!known.has(plural)) { known.add(plural); out.push([plural, label]); }
+  }
   return out.sort((a, b) => b[0].length - a[0].length);
 }
 
@@ -242,11 +252,21 @@ export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContex
   let command: RoverCommand = null;
   let t = normalize(text);
 
-  // spoken commands — alone, or trailing after the data
-  const cmd = /\b(confirm(ed)?|save it|looks good|next room|next)\s*$/;
+  // spoken commands — alone, or trailing after the data. "confirm" and "save it" always count.
+  // "next" and "looks good" are everyday talk too ("who's next?"), so at the end of a sentence
+  // they count only when the sentence also carried a detail of the room (decided at the end).
+  const cmd = /\b(confirm(ed)?|save it)\s*$/;
+  const softCmd = /\b(looks good|next room|next)\s*$/;
+  let soft = false;
   if (cmd.test(t)) { command = "confirm"; t = t.replace(cmd, " "); }
+  else if (softCmd.test(t)) {
+    t = t.replace(softCmd, " ");
+    if (!t.trim()) return { draft, command: "confirm" };
+    soft = true;
+  }
   else if (/^\s*(clear|start over|reset)\s*$/.test(t)) return { draft, command: "clear" };
   else if (/^\s*(cancel|never mind|nevermind|close)\s*$/.test(t)) return { draft, command: "cancel" };
+  else if (/^\s*(undo|undo that|scratch that|take that back)\s*$/.test(t)) return { draft, command: "undo" };
 
   // 0 · department — labeled, BEFORE the room-number step: departments carry
   // digits ("4 east", "med surg 2") and must not donate them to the number.
@@ -268,10 +288,17 @@ export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContex
       draft.fixtureCount = n === "no" ? 0 : wordToCount(n) ?? 0;
       return " ";
     });
-  t = t.replace(/\bfixtures? (\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)\b/, (_m, n: string) => {
-    draft.fixtureCount = wordToCount(n) ?? 0;
+  t = t.replace(/\bfixtures? (\d+|zero|none|one|two|three|four|five|six|seven|eight|nine|ten)\b/, (_m, n: string) => {
+    draft.fixtureCount = n === "none" ? 0 : wordToCount(n) ?? 0;
     return " ";
   });
+  // a count the recognizer wrote as the word it sounds like: "to fixtures" (two), "for sinks" (four)
+  if (draft.fixtureCount === undefined) {
+    t = t.replace(/\b(a|won|to|too|tree|free|for|fore|ate) (fixtures?|sinks?)\b/, (_m, n: string) => {
+      draft.fixtureCount = SOUNDS_LIKE[n];
+      return " ";
+    });
+  }
 
   // 2 · floor type — keyworded, with or without the "floor type" label
   t = t.replace(/\bfloor type\b/g, " ");
@@ -384,7 +411,44 @@ export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContex
       .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(" ");
   }
 
+  // "…next" / "…looks good" saved the room only if the sentence said something about the room
+  if (soft && (draft.roomNumber !== undefined || draft.roomType !== undefined || draft.floorType !== undefined ||
+    draft.fixtureCount !== undefined || draft.department !== undefined || (labeledName && nameRaw))) {
+    command = "confirm";
+  } else if (soft) {
+    // "who's next?" — a sentence that ends that way and says nothing about the room is someone
+    // talking, not a name for it
+    return { draft: {}, command: null };
+  }
+
   return { draft, command, ...(labeledName && nameRaw ? { nameLabeled: true } : {}) };
+}
+
+/**
+ * The recognizer's guesses for one sentence, best first → the one that reads most like a room's
+ * details. A guess that names a room on this floor, a known room type, a floor type or a fixture
+ * count beats one that leaves the same sounds over as loose words ("102 offers" vs "102 office").
+ * Ties go to the recognizer's own first choice.
+ */
+export function pickAlternative(alternatives: string[], rules: Rules, ctx: RoverContext = {}): { text: string; parse: RoverParse } {
+  const onFloor = new Set((ctx.floorNumbers ?? []).map((n) => alnum(String(n ?? ""))));
+  if (ctx.currentNumber) onFloor.add(alnum(ctx.currentNumber));
+  let best: { text: string; parse: RoverParse; score: number } | null = null;
+  for (const text of alternatives) {
+    const parse = parseRoverUtterance(text, rules, ctx);
+    const d = parse.draft;
+    let score = 0;
+    if (d.roomNumber !== undefined) score += onFloor.has(alnum(d.roomNumber)) ? 2 : 1;
+    if (d.roomType !== undefined) score += 2;
+    if (d.floorType !== undefined) score += 1;
+    if (d.fixtureCount !== undefined) score += 1;
+    if (d.department !== undefined) score += 1;
+    if (parse.command) score += 1;
+    // loose words left over as a name count against a guess, unless the name was labeled
+    if (d.roomName !== undefined && !parse.nameLabeled) score -= 0.3 * d.roomName.trim().split(/\s+/).length;
+    if (best === null || score > best.score) best = { text, parse, score };
+  }
+  return best ? { text: best.text, parse: best.parse } : { text: "", parse: { draft: {}, command: null } };
 }
 
 /** talk around the data that never belongs in a room name, at either end of what's left */

@@ -26,6 +26,7 @@
   function ensureButton() {
     hideClassicPlanUploadButtons();
     hideCloudManagedSettings();
+    applyEdition();
     ensureNavLink();
     fixArchivePages();
     ensureBackButton();
@@ -165,7 +166,7 @@
             "</svg></span>" +
             '<span class="nav-label">Sign out</span>';
           so.addEventListener("click", function () {
-            if (!confirm("Sign out? Synced data is removed from this device (it stays safe in your organization's account).")) return;
+            // cloudSignOut asks first — and asks much harder when work here hasn't been uploaded yet
             window.OpsMatrixFusion.cloudSignOut();
           });
           b.parentNode.insertBefore(so, b.nextSibling);
@@ -306,6 +307,7 @@
     if (!t) return;
     if (t.indexOf("hub:") === 0) { window.location.href = "./maps.html" + hubHash(t); return; }
     var label = t.split(":")[1] || "Dashboard";
+    if (menuHidden(label)) { window.location.href = "./maps.html"; return; } // not in this edition: home is Max Schedules
     if (!clickNav(label)) navVisit(t); // page vanished? put it back, do nothing
   }
   function ensureBackButton() {
@@ -450,7 +452,9 @@
       "<div id='fusion-hub-cad'>" + tile("🗂 CAD floor with room data (.omfloor or DXF)",
         "A floor file from our CAD converter, or a CAD drawing that carries its rooms. Every room, number, name and square foot comes straight from the file — exact, nothing guessed. No AI and no API key.") + "</div>" +
       "<div id='fusion-hub-plan'>" + tile("🗺 Floor plan — picture or PDF",
-        "Max reads the rooms, numbers and sizes, then redraws the plan in OpsMatrix's own style.") + "</div>" +
+        aiOff()
+          ? "Opens in the Calibration Editor: trace the rooms, calibrate a few you know, and the rest are measured."
+          : "Max reads the rooms, numbers and sizes, then redraws the plan in OpsMatrix's own style.") + "</div>" +
       "<div id='fusion-hub-excel'>" + tile("📊 Room list — Excel, CSV or raw data",
         "A spreadsheet or export of rooms and details, imported straight into Max Space.") + "</div>" +
       "<div id='fusion-hub-magic'>" + tile("⚡ magicplan export — DXF + CSV",
@@ -1660,6 +1664,7 @@
   function wireAiProxy() {
     if (window.__fusionAiProxyWired) return;
     var F = window.OpsMatrixFusion;
+    if (aiOff()) { wireAiOff(); return; } // no AI in this build: nothing is routed anywhere
     if (!F || typeof F.aiProxy !== "function" || !F.cloudConfigured) return;
     window.__fusionAiProxyWired = true;
 
@@ -1724,6 +1729,72 @@
     }
   }
 
+  // ── THE EDITION (src/pro/edition.ts; Josh, 2026-12-05: "disconnect AI from it… dedicated to
+  // building schedules only") ────────────────────────────────────────────────
+  // A build made with VITE_AI=off has no AI: this page's calls to Anthropic are answered right
+  // here (they never leave the device), and the archive's Max controls are hidden. A build made
+  // with VITE_FOCUS=schedules leaves the management pages out of the menu. The archive itself is
+  // untouched — its buttons are hidden, never removed, so nothing it expects goes missing.
+  function aiOff() { var F = window.OpsMatrixFusion; return !!F && F.aiEnabled === false; }
+  // WHO IS SIGNED IN (src/pro/accountRole.ts; Josh, 2026-12-07: the second login "can't change
+  // any of the scope or the admin settings… can't delete buildings or floor plans"). true = this
+  // login may; local builds have no sign-in and may do everything.
+  function roleCan(what) {
+    var F = window.OpsMatrixFusion;
+    return !F || typeof F.roleCan !== "function" || F.roleCan(what);
+  }
+  function menuHidden(label) {
+    var F = window.OpsMatrixFusion;
+    if (!F) return false;
+    if (label === "Admin Settings" && !roleCan("settings")) return true;
+    if (F.aiEnabled === false && label.indexOf("Ask Max") >= 0) return true;
+    return !!F.schedulesOnly && (F.HIDDEN_IN_SCHEDULES || []).indexOf(label) >= 0;
+  }
+  function wireAiOff() {
+    if (window.__fusionAiOffWired || !aiOff()) return;
+    window.__fusionAiOffWired = true;
+    var F = window.OpsMatrixFusion;
+    var origFetch = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+      var url = typeof input === "string" ? input : (input && input.url) || "";
+      if (url.indexOf("https://api.anthropic.com/") !== 0) return origFetch(input, init);
+      return Promise.resolve(new Response(JSON.stringify({
+        error: { type: "permission_error", message: F.AI_OFF_MESSAGE || "AI is switched off in this version of OpsMatrix." }
+      }), { status: 403, headers: { "content-type": "application/json" } }));
+    };
+    // an earlier cloud build left a stand-in key so the archive would switch Max on — take it back
+    if (getApiKey() === CLOUD_KEY_PLACEHOLDER) setApiKey("");
+  }
+  function applyEdition() {
+    var F = window.OpsMatrixFusion;
+    if (!F) return;
+    var btns = document.querySelectorAll(".sidebar button");
+    for (var i = 0; i < btns.length; i++) {
+      var label = (btns[i].textContent || "").trim();
+      if (!label) continue;
+      if (menuHidden(label)) {
+        if (btns[i].style.display !== "none") { btns[i].style.display = "none"; btns[i].setAttribute("data-fusion-hidden", "1"); }
+      } else if (btns[i].getAttribute("data-fusion-hidden") === "1") {
+        // the server has since said this login may (the role is confirmed a moment after the page opens)
+        btns[i].style.display = ""; btns[i].removeAttribute("data-fusion-hidden");
+      }
+    }
+    if (F.aiEnabled !== false) return;
+    // the floating "talk to Max" button
+    var talk = document.querySelector("button[title='Tap to talk to Max'], button[title='Stop listening']");
+    if (talk && talk.parentElement && talk.parentElement.style.display !== "none") talk.parentElement.style.display = "none";
+    // the archive's "Max AI" settings block (key + model) — nothing to set when AI is off
+    var input = document.querySelector("input[placeholder='sk-ant-api...']");
+    var el = input;
+    for (var k = 0; k < 8 && el; k++) {
+      el = el.parentElement;
+      if (el && el.textContent.indexOf("Max Operator Model") >= 0 && el.textContent.indexOf("Anthropic API Key") >= 0) {
+        if (el.style.display !== "none") el.style.display = "none";
+        break;
+      }
+    }
+  }
+
   // ── phone bottom nav: one strip that slides, EVERY destination on it ───────
   // Classic's own mobile bar shows four items plus a "More" grid; on a phone
   // that hid Max Floor Care (and made everything two taps). This replaces it
@@ -1755,6 +1826,7 @@
     for (var i = 0; i < all.length; i++) {
       var label = (all[i].textContent || "").trim();
       if (!label) continue;
+      if (menuHidden(label)) continue; // not in this edition's menu
       if (label.indexOf("Ask Max") >= 0) label = "🤖 Ask Max";
       sidebarBtns.push({ label: label, el: all[i] });
     }
@@ -1781,11 +1853,27 @@
 
   // the classic app re-renders constantly; keep our button present cheaply
   // (demo seeding lives in fusion-seed.js, injected BEFORE the app's script)
-  var mo = new MutationObserver(function () { ensureSpaceScreen(); ensureGotoPage(); ensureButton(); ensureMobileNav(); });
+  var mo = new MutationObserver(function () { ensureSpaceScreen(); ensureGotoPage(); ensureButton(); applyEdition(); ensureMobileNav(); });
   function boot() {
     // legacy ?calibrate=1 links: the Plan Studio (hub) owns calibration now
     if (/[?&]calibrate=1/.test(window.location.search)) {
       window.location.replace("./maps.html#spaces?view=map&plancal=1");
+      return;
+    }
+    // the schedules edition has no Dashboard: this page opens only FOR one of its own pages
+    // (Max Team, Admin Settings); arriving with nowhere to go, or for a page that edition leaves
+    // out, it hands over to Max Schedules
+    var bootGoto = sessionStorage.getItem("fusion-goto-page");
+    // a page this login may not open (Admin Settings, Floor Plans for a scheduler) is Max Schedules instead
+    if ((bootGoto === "Admin Settings" && !roleCan("settings")) ||
+        (/[?&]fp=1/.test(window.location.search) && !roleCan("floorplans"))) {
+      sessionStorage.removeItem("fusion-goto-page");
+      window.location.replace("./maps.html");
+      return;
+    }
+    if (menuHidden("Dashboard") && (!bootGoto || menuHidden(bootGoto)) && !/[?&]fp=1/.test(window.location.search)) {
+      sessionStorage.removeItem("fusion-goto-page");
+      window.location.replace("./maps.html");
       return;
     }
     // the navigation trail: classic always boots on the Dashboard unless a
@@ -1844,6 +1932,8 @@
       try { window.OpsMatrixFusion.startCloudSync(); } catch (e) { /* stays local */ }
     }
     wireAiProxy();
+    // the server just confirmed (or changed) who is signed in: the menus follow
+    window.addEventListener("opsmatrix:role", function () { applyEdition(); ensureMobileNav(); });
     // characterData too: React swaps some labels (e.g. the plan picker's) by
     // rewriting the text node in place, which is not a childList mutation.
     // Our relabels are guarded by an exact-match test, so this cannot loop.

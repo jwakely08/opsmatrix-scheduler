@@ -20,6 +20,7 @@
 // Every ship saves an editable calibration set (studioSets.ts); re-editing
 // from Max Space → Calibration Editor re-ships onto the SAME rooms.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { aiEnabled } from "./edition";
 import { createPortal } from "react-dom";
 import { reloadWhenSaved } from "./reloadWhenSaved";
 import {
@@ -247,7 +248,7 @@ export function PlanStudio({ picture, account, building, floor, rules, existingS
           ? ". Numbers, names and square footage are filled in — check the drawing, then 🚀 Ship to Max Space."
           : ". Make the drawing match the plan — move, reshape, merge, trace what's missing — then ✓ Finish editing."));
     } else if (seeds.length) {
-      setErr("Max's boxes all overlapped or were unusable — trace the rooms by hand.");
+      setErr(aiEnabled ? "Max's boxes all overlapped or were unusable — trace the rooms by hand." : "The rooms in this file all overlapped or were unusable — trace the rooms by hand.");
     }
   }, [gray]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -507,7 +508,7 @@ export function PlanStudio({ picture, account, building, floor, rules, existingS
   });
 
   function finishEditing() {
-    if (!shapes.length) { setErr("Draw at least one room first — ✏ Trace, or ✨ Max draws the rooms."); return; }
+    if (!shapes.length) { setErr(aiEnabled ? "Draw at least one room first — ✏ Trace, or ✨ Max draws the rooms." : "Draw at least one room first — ✏ Trace."); return; }
     setTracePts([]);
     setMergeFirst(null);
     setTool("select");
@@ -762,24 +763,27 @@ export function PlanStudio({ picture, account, building, floor, rules, existingS
             <>
               <div className="studio-calbox ok">
                 {direct ? (<>
-                  <b>Check Max's reading, then ship</b>
+                  <b>{aiEnabled ? "Check Max's reading, then ship" : "Check the rooms, then ship"}</b>
                   <span>Room numbers, names and square footage came off the plan. Fix any box or
                     number, merge splits (their square footage adds up), trace anything missed —
                     then 🚀 Ship. Blanks are fine; rooms missing info get flagged in Max Space.</span>
                 </>) : (<>
                   <b>1 · Make the drawing match the plan</b>
-                  <span>Max drew first; you correct. Move boxes, reshape funky ones, merge splits,
-                    trace anything missed. Overlapping boxes are dropped automatically.</span>
+                  <span>{aiEnabled
+                    ? "Max drew first; you correct. Move boxes, reshape funky ones, merge splits, trace anything missed. Overlapping boxes are dropped automatically."
+                    : "Trace each room with ✏ Trace. Move boxes, reshape funky ones, merge splits. Overlapping boxes are dropped automatically."}</span>
                 </>)}
               </div>
-              <button className="pbtn" disabled={aiBusy} onClick={maxDrawMore}>
-                {aiBusy ? "✨ Max is drawing…" : "✨ Max draws the rooms"}
-              </button>
+              {aiEnabled && (
+                <button className="pbtn" disabled={aiBusy} onClick={maxDrawMore}>
+                  {aiBusy ? "✨ Max is drawing…" : "✨ Max draws the rooms"}
+                </button>
+              )}
               {shapes.some((s) => s.source === "ai") && (
                 <button className="pbtn small" onClick={() => {
                   setSel(new Set(shapes.filter((s) => s.source === "ai").map((s) => s.id)));
                   setTool("select");
-                }}>▣ Select all of Max's boxes</button>
+                }}>{aiEnabled ? "▣ Select all of Max's boxes" : "▣ Select all the rooms from the file"}</button>
               )}
             </>
           )}
@@ -807,7 +811,7 @@ export function PlanStudio({ picture, account, building, floor, rules, existingS
 
           {one && (
             <div className="studio-info">
-              <div className="pshead"><h2>{one.source === "ai" ? "Max's box" : "Your room"}</h2>
+              <div className="pshead"><h2>{one.source === "ai" ? (aiEnabled ? "Max's box" : "Room from the file") : "Your room"}</h2>
                 <button className="pbtn ghost" onClick={() => setSel(new Set())}>✕</button></div>
               <div className="prow">
                 <label className="pfield">Room number
@@ -920,12 +924,14 @@ export function PlanStudio({ picture, account, building, floor, rules, existingS
                 </em>
               </button>
             ))}
-            {!shapes.length && <p className="pnote">Nothing drawn yet — ✨ Max draws the rooms, or ✏ Trace them yourself.</p>}
+            {!shapes.length && <p className="pnote">{aiEnabled
+              ? "Nothing drawn yet — ✨ Max draws the rooms, or ✏ Trace them yourself."
+              : "Nothing drawn yet — ✏ Trace the rooms."}</p>}
           </div>
 
           {phase === "edit" && (direct ? (
             <button className="pbtn primary wide" onClick={() => {
-              if (!shapes.length) { setErr("Draw at least one room first — ✏ Trace, or ✨ Max draws the rooms."); return; }
+              if (!shapes.length) { setErr(aiEnabled ? "Draw at least one room first — ✏ Trace, or ✨ Max draws the rooms." : "Draw at least one room first — ✏ Trace."); return; }
               ship();
             }}>🚀 Ship to Max Space</button>
           ) : (
@@ -999,8 +1005,9 @@ export function CalibrationEditorHome({ rules }: {
       {msg && <p className="pnote keysaved">{msg}</p>}
       {!sets.length && (
         <p className="pnote">
-          Nothing here yet. Build one with <b>⬆ Import → 🗺 Floor plan → "No — it's just the floor
-          plan, no sizes"</b> — Max draws it, you correct and calibrate.
+          {aiEnabled ? (<>Nothing here yet. Build one with <b>⬆ Import → 🗺 Floor plan → "No — it's just the floor
+          plan, no sizes"</b> — Max draws it, you correct and calibrate.</>)
+            : (<>Nothing here yet. Build one with <b>⬆ Import → 🗺 Floor plan — picture or PDF</b> — you trace the rooms and calibrate.</>)}
         </p>
       )}
       <div className="studio-sets">

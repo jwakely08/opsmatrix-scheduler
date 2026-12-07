@@ -5,3 +5,15 @@ const storage = (window as unknown as { __opsmatrixStorage?: { ready?: Promise<u
 void Promise.resolve(storage?.ready)
   .catch(() => undefined)
   .then(() => import("./mapsBoot"));
+
+// The app opens with no connection (public/sw.js saves every file of it on the device). Built
+// sites only: under `npm run dev` the files change by the second and a saved copy would lie.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").then((reg) => reg.update())
+      .catch(() => { /* unsupported, or offline — the app still works */ });
+  });
+}
+// ask the device to keep this site's data for good (a tablet may otherwise clear a site it thinks is
+// unused; an app on the home screen is already exempt — this covers the rest)
+try { void navigator.storage?.persist?.(); } catch { /* not offered here */ }

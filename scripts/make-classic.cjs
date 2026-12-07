@@ -120,7 +120,7 @@ const headInjection =
   "<script>\n" +
   'if ("serviceWorker" in navigator) {\n' +
   '  window.addEventListener("load", function () {\n' +
-  '    navigator.serviceWorker.register("./sw.js").then(function (reg) { reg.update(); })\n' +
+  '    navigator.serviceWorker.register("./sw.js").then(function (reg) { return reg.update(); })\n' +
   '      .catch(function () { /* offline or unsupported — the app still works */ });\n' +
   "  });\n" +
   "}\n" +

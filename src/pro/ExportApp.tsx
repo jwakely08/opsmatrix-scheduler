@@ -6,6 +6,7 @@
 // Rows are built by exportData.ts (pure, round-trip proven by test); this
 // component only drives the pickers and hands rows to the vendored SheetJS.
 import React, { useMemo, useRef, useState } from "react";
+import { aiEnabled } from "./edition";
 import {
   scopeSpaces, scopeLabel, exportFilename,
   reimportRows, dataExportRows, schedulesWorkbookSheets,
@@ -93,14 +94,16 @@ function TemplatesSection({ data, commit }: {
     }
   }
 
+  // AI off (edition.ts): reading a new client sheet took Max, so there is no upload here. Templates
+  // already saved keep working; the plain client export on each schedule never needed AI.
+  if (!aiEnabled && !templates.length) return null;
   return (
     <>
       <h3>Schedule templates</h3>
       <p className="pnote">
-        Upload a client's schedule sheet — Excel or PDF. Max reads where the position, days,
-        hours, break, lunch and assignment rows live; everything else on the sheet stays
-        exactly as the client made it. Each template becomes its own export button on the
-        schedules in Max Schedules.
+        {aiEnabled
+          ? "Upload a client's schedule sheet — Excel or PDF. Max reads where the position, days, hours, break, lunch and assignment rows live; everything else on the sheet stays exactly as the client made it. Each template becomes its own export button on the schedules in Max Schedules."
+          : "Each template below is its own export button on the schedules in Max Schedules."}
       </p>
       {templates.map((t) => (
         <div key={t.id} className="prule">
@@ -114,7 +117,7 @@ function TemplatesSection({ data, commit }: {
           }}>✕</button>
         </div>
       ))}
-      <div className="prule add">
+      {aiEnabled && <div className="prule add">
         <input placeholder="Template name (becomes the export button)" value={name}
           onChange={(e) => setName(e.target.value)} />
         <input ref={fileRef} type="file" accept=".xlsx,.pdf" style={{ display: "none" }}
@@ -122,7 +125,7 @@ function TemplatesSection({ data, commit }: {
         <button className="pbtn small primary" disabled={!!busy}
           onClick={() => fileRef.current?.click()}>⬆ Upload template</button>
         {busy && <em>{busy}</em>}
-      </div>
+      </div>}
       {note && <p className={note.startsWith("⚠") ? "warntext" : "pnote keysaved"}>{note}</p>}
     </>
   );
