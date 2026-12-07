@@ -166,7 +166,7 @@
             "</svg></span>" +
             '<span class="nav-label">Sign out</span>';
           so.addEventListener("click", function () {
-            if (!confirm("Sign out? Synced data is removed from this device (it stays safe in your organization's account).")) return;
+            // cloudSignOut asks first — and asks much harder when work here hasn't been uploaded yet
             window.OpsMatrixFusion.cloudSignOut();
           });
           b.parentNode.insertBefore(so, b.nextSibling);
@@ -1736,9 +1736,17 @@
   // with VITE_FOCUS=schedules leaves the management pages out of the menu. The archive itself is
   // untouched — its buttons are hidden, never removed, so nothing it expects goes missing.
   function aiOff() { var F = window.OpsMatrixFusion; return !!F && F.aiEnabled === false; }
+  // WHO IS SIGNED IN (src/pro/accountRole.ts; Josh, 2026-12-07: the second login "can't change
+  // any of the scope or the admin settings… can't delete buildings or floor plans"). true = this
+  // login may; local builds have no sign-in and may do everything.
+  function roleCan(what) {
+    var F = window.OpsMatrixFusion;
+    return !F || typeof F.roleCan !== "function" || F.roleCan(what);
+  }
   function menuHidden(label) {
     var F = window.OpsMatrixFusion;
     if (!F) return false;
+    if (label === "Admin Settings" && !roleCan("settings")) return true;
     if (F.aiEnabled === false && label.indexOf("Ask Max") >= 0) return true;
     return !!F.schedulesOnly && (F.HIDDEN_IN_SCHEDULES || []).indexOf(label) >= 0;
   }
@@ -1759,11 +1767,17 @@
   }
   function applyEdition() {
     var F = window.OpsMatrixFusion;
-    if (!F || (F.aiEnabled !== false && !F.schedulesOnly)) return;
+    if (!F) return;
     var btns = document.querySelectorAll(".sidebar button");
     for (var i = 0; i < btns.length; i++) {
       var label = (btns[i].textContent || "").trim();
-      if (label && menuHidden(label) && btns[i].style.display !== "none") btns[i].style.display = "none";
+      if (!label) continue;
+      if (menuHidden(label)) {
+        if (btns[i].style.display !== "none") { btns[i].style.display = "none"; btns[i].setAttribute("data-fusion-hidden", "1"); }
+      } else if (btns[i].getAttribute("data-fusion-hidden") === "1") {
+        // the server has since said this login may (the role is confirmed a moment after the page opens)
+        btns[i].style.display = ""; btns[i].removeAttribute("data-fusion-hidden");
+      }
     }
     if (F.aiEnabled !== false) return;
     // the floating "talk to Max" button
@@ -1850,6 +1864,13 @@
     // (Max Team, Admin Settings); arriving with nowhere to go, or for a page that edition leaves
     // out, it hands over to Max Schedules
     var bootGoto = sessionStorage.getItem("fusion-goto-page");
+    // a page this login may not open (Admin Settings, Floor Plans for a scheduler) is Max Schedules instead
+    if ((bootGoto === "Admin Settings" && !roleCan("settings")) ||
+        (/[?&]fp=1/.test(window.location.search) && !roleCan("floorplans"))) {
+      sessionStorage.removeItem("fusion-goto-page");
+      window.location.replace("./maps.html");
+      return;
+    }
     if (menuHidden("Dashboard") && (!bootGoto || menuHidden(bootGoto)) && !/[?&]fp=1/.test(window.location.search)) {
       sessionStorage.removeItem("fusion-goto-page");
       window.location.replace("./maps.html");
@@ -1911,6 +1932,8 @@
       try { window.OpsMatrixFusion.startCloudSync(); } catch (e) { /* stays local */ }
     }
     wireAiProxy();
+    // the server just confirmed (or changed) who is signed in: the menus follow
+    window.addEventListener("opsmatrix:role", function () { applyEdition(); ensureMobileNav(); });
     // characterData too: React swaps some labels (e.g. the plan picker's) by
     // rewriting the text node in place, which is not a childList mutation.
     // Our relabels are guarded by an exact-match test, so this cannot loop.

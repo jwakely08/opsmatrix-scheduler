@@ -1674,3 +1674,16 @@ input[type="checkbox"], input[type="radio"] {
 /* the Schedules tab's export switch: the client sheet's minutes, off until a contract is signed */
 .pro-list .exportopt { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 12px; color: #cbd5e1; font-size: 13px; }
 .pro-list .exportopt small { color: #94a3b8; font-size: 12px; }
+
+/* ── install help + the scheduler's "put back" note (2026-12-07) ── */
+.installhelp { margin-top: 6px; }
+.installhelp ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; font-size: 13px; line-height: 1.45; color: #cbd5e1; }
+.installhelp ol b { color: #e2e8f0; }
+.installhelp.compact ol { font-size: 12px; max-width: 300px; }
+.syncpill-note {
+  margin: 0 0 8px; max-width: 320px; padding: 10px 12px; border-radius: 12px; font-size: 13px; line-height: 1.4;
+  background: #1e293b; color: #fde68a; border: 1px solid rgba(245, 158, 11, .5);
+}
+.syncpill-menu p { word-break: normal; overflow-wrap: anywhere; }
+.syncpill-menu p.offlineready { color: #fbbf24; }
+.syncpill-menu p.offlineready.ok { color: #34d399; }

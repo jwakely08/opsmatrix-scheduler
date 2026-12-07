@@ -38,7 +38,8 @@ import { clientScheduleRows } from "./exportData";
 import { pagesToPdf, handOffPdf, inStandaloneApp, preferShareSheet } from "./pdfExport";
 import { PROPRIETARY_KEY, readFlag, writeFlag } from "./flags";
 import { loadTemplates, b64ToBytes, type ClientTemplate } from "./templateStore";
-import { fetchAccountRole, canEditFormula, type AccountRole } from "./accountRole";
+import { fetchAccountRole, currentRole, can, canEditFormula, ROLE_EVENT, type AccountRole } from "./accountRole";
+import { RoleContext } from "./roleContext";
 import { cloudConfigured } from "./cloudConfig";
 import { PrintSchedule } from "./PrintSchedule";
 import { AiPlanImport } from "./AiPlanImport";
@@ -139,7 +140,25 @@ export function MapsApp() {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
-  const { tab, spacesView, autoAdd, planCal, planRead, planCad } = parseHash(hash);
+  // Who is signed in (accountRole.ts): the demo's owner and the admin do everything; the scheduler
+  // does the day's work. Known at once from the device (it works offline), confirmed by the server
+  // when it can be reached, and refreshed whenever the sign-in gate hears otherwise.
+  const [role, setRole] = useState<AccountRole>(currentRole);
+  useEffect(() => {
+    void fetchAccountRole().then(setRole);
+    const again = () => setRole(currentRole());
+    window.addEventListener(ROLE_EVENT, again);
+    return () => window.removeEventListener(ROLE_EVENT, again);
+  }, []);
+  const asked = parseHash(hash);
+  // a page this login may not open (typed address, an old bookmark, Back) is Max Schedules instead
+  const tab: Tab = !can(role, "settings") && (asked.tab === "scope" || asked.tab === "workload" || asked.tab === "exporting")
+    ? "map" : asked.tab;
+  const spacesView: SpacesView = !can(role, "floorplans") && asked.spacesView === "studio" ? "explorer" : asked.spacesView;
+  const autoAdd = asked.autoAdd;
+  const planCal = can(role, "floorplans") && asked.planCal;
+  const planRead = can(role, "floorplans") && asked.planRead;
+  const planCad = can(role, "floorplans") && asked.planCad;
 
   // every view registers itself on the shared back-trail
   const navToken = tab === "spaces" ? "hub:spaces/" + spacesView : "hub:" + tab;
@@ -150,25 +169,29 @@ export function MapsApp() {
     if (token.indexOf("classic") === 0) {
       const page = token.split(":")[1];
       // a page this edition leaves out (the Dashboard): Max Schedules is home instead
-      if (menuHidden(page ?? "Dashboard")) { window.location.hash = hubHashFor("hub:map"); return; }
+      if (menuHidden(page ?? "Dashboard") || (page === "Admin Settings" && !can(role, "settings"))) {
+        window.location.hash = hubHashFor("hub:map"); return;
+      }
       if (page) sessionStorage.setItem("fusion-goto-page", page);
       window.location.href = "./classic.html";
       return;
     }
     window.location.hash = hubHashFor(token);
-  }, []);
+  }, [role]);
 
   const goBack = useCallback(() => {
     const t = navBack();
     if (!t || t.indexOf("classic") === 0) {
       const page = t ? t.split(":")[1] : "";
-      if (menuHidden(page || "Dashboard")) { window.location.hash = hubHashFor("hub:map"); return; }
+      if (menuHidden(page || "Dashboard") || (page === "Admin Settings" && !can(role, "settings"))) {
+        window.location.hash = hubHashFor("hub:map"); return;
+      }
       if (page) sessionStorage.setItem("fusion-goto-page", page);
       window.location.href = "./classic.html";
       return;
     }
     window.location.hash = hubHashFor(t);
-  }, []);
+  }, [role]);
 
   // room editor modal (add + edit) — Max Space's one editing surface
   const [editorOpen, setEditorOpen] = useState(false);
@@ -207,10 +230,6 @@ export function MapsApp() {
   useEffect(() => {
     setMergeMode(false); setMergeFirst(null); setMergeNote(null); setMergeUndo(null);
   }, [navToken]);
-  // the first brick of the role system: local build = the owner; cloud =
-  // the signed-in profile's role (directors administer, others don't)
-  const [role, setRole] = useState<AccountRole>(() => (cloudConfigured ? "staff" : "owner"));
-  useEffect(() => { void fetchAccountRole().then(setRole); }, []);
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [report, setReport] = useState(false);
   const [planId, setPlanId] = useState<string | null>(null);
@@ -464,10 +483,11 @@ export function MapsApp() {
   const onMapView = tab === "map" || (tab === "spaces" && spacesView === "map");
 
   return (
+    <RoleContext.Provider value={role}>
     <div className="pro-shell withnav">
       {/* the always-there left menu (Josh, 2026-08-31): every Max page one
           click away, on every screen — classic's sidebar, mirrored here */}
-      <SideNav tab={tab} go={go} />
+      <SideNav tab={tab} go={go} role={role} />
       <div className="pro-shellmain">
       <header className="pro-head">
         {/* THE back button: same blue bubble on every screen, true history —
@@ -492,8 +512,11 @@ export function MapsApp() {
               <button className={spacesView === "explorer" ? "on" : ""} onClick={() => go("hub:spaces/explorer")}>Explorer</button>
               <button className={spacesView === "list" ? "on" : ""} onClick={() => go("hub:spaces/list")}>Room List</button>
               <button className={spacesView === "map" ? "on" : ""} onClick={() => go("hub:spaces/map")}>Map View</button>
-              <button className={spacesView === "studio" ? "on" : ""} onClick={() => go("hub:spaces/studio")}>Calibration Editor</button>
-              <a className="ptab-link" href="./classic.html?fp=1">Floor Plans</a>
+              {/* re-drawing or removing a floor plan is the admin's (accountRole.ts) */}
+              {can(role, "floorplans") && <>
+                <button className={spacesView === "studio" ? "on" : ""} onClick={() => go("hub:spaces/studio")}>Calibration Editor</button>
+                <a className="ptab-link" href="./classic.html?fp=1">Floor Plans</a>
+              </>}
             </nav>
           </>
         ) : (
@@ -514,9 +537,11 @@ export function MapsApp() {
           {spacesView === "map" && plan && (
             <button className="pbtn rover-toggle" onClick={() => setRoverOn(true)}>🚙 Rover Mode</button>
           )}
-          <UploadHub key={planCal ? "plancal" : planCad ? "plancad" : planRead ? "planread" : "plain"} commit={commit} rules={rules}
-            autoPlan={planCal ? "calibrate" : planCad ? "cad" : planRead ? "choice" : undefined} />
-          <button className="pbtn primary" onClick={() => openEditor(null)}>＋ Add Room</button>
+          {can(role, "floorplans") && (
+            <UploadHub key={planCal ? "plancal" : planCad ? "plancad" : planRead ? "planread" : "plain"} commit={commit} rules={rules}
+              autoPlan={planCal ? "calibrate" : planCad ? "cad" : planRead ? "choice" : undefined} />
+          )}
+          {can(role, "rooms") && <button className="pbtn primary" onClick={() => openEditor(null)}>＋ Add Room</button>}
         </>}
         {(tab === "map" || tab === "rooms" || tab === "schedules") && (
           <button className="pbtn" onClick={() => setReport(true)}>⚠ Unassigned Tasks</button>
@@ -552,7 +577,7 @@ export function MapsApp() {
               🏷 Departments
             </button>
           )}
-          {tab === "spaces" && spacesView === "map" && (
+          {tab === "spaces" && spacesView === "map" && can(role, "delete-spaces") && (
             <button className={"pbtn small" + (mergeMode ? " primary" : "")}
               title="Tap the room that stays, then the room right next to it — they become one room everywhere"
               onClick={() => {
@@ -954,6 +979,7 @@ export function MapsApp() {
           onExit={() => setRoverOn(false)} />
       )}
     </div>
+    </RoleContext.Provider>
   );
 }
 
@@ -3271,7 +3297,7 @@ function NavIcon({ k }: { k: string }) {
   );
 }
 
-function SideNav({ tab, go }: { tab: Tab; go: (token: string) => void }) {
+function SideNav({ tab, go, role }: { tab: Tab; go: (token: string) => void; role: AccountRole }) {
   const all: { ico: string; label: string; token: string; on?: boolean }[] = [
     { ico: "home", label: "Dashboard", token: "classic:Dashboard" },
     { ico: "layers", label: "Max Space", token: "hub:spaces/explorer", on: tab === "spaces" },
@@ -3291,7 +3317,9 @@ function SideNav({ tab, go }: { tab: Tab; go: (token: string) => void }) {
     { ico: "gear", label: "Admin Settings", token: "classic:Admin Settings" }
   ];
   // a schedules-only build leaves the management pages out (edition.ts)
-  const items = all.filter((it) => !menuHidden(it.label));
+  // …and a login that may not change settings doesn't get the settings pages (accountRole.ts)
+  const SETTINGS_PAGES = ["Workload Intelligence", "Scope", "Exporting", "Admin Settings"];
+  const items = all.filter((it) => !menuHidden(it.label) && (can(role, "settings") || !SETTINGS_PAGES.includes(it.label)));
   return (
     <aside className="pro-sidenav">
       {/* the brand tile — classic's sidebar identity, mirrored exactly */}

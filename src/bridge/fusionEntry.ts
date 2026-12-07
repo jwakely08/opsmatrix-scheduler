@@ -369,7 +369,11 @@ export { EQUIPMENT, DUST_MOP_SIZES, brandsFor, modelsFor } from "../pro/equipmen
 import { startBackgroundSync, clearSyncMeta, SIGNOUT_PENDING_KEY, type SyncEngine } from "../pro/syncEngine";
 import { cloud as cloudClient, cloudConfigured as isCloudConfigured, authStorageKey } from "../pro/cloud";
 import { WORKSPACE_KEYS } from "../pro/workspaceStore";
+import { storedSession, hasUnsavedWork, forgetProfile, within } from "../pro/deviceSession";
+import { currentRole, can, type Ability } from "../pro/accountRole";
 export const cloudConfigured = isCloudConfigured;
+/** what the person signed in on this device may do (accountRole.ts) — fusion-ui.js hides the rest */
+export function roleCan(what: string): boolean { return can(currentRole(), what as Ability); }
 // what this build is for (src/pro/edition.ts) — fusion-ui.js reads these off window.OpsMatrixFusion
 export { aiEnabled, schedulesOnly, HIDDEN_IN_SCHEDULES, AI_OFF_MESSAGE } from "../pro/edition";
 
@@ -385,6 +389,8 @@ export function startCloudSync(): void {
 /** does a signed-in session exist on this device? (cheap, local-storage read) */
 export async function hasCloudSession(): Promise<boolean> {
   if (!isCloudConfigured) return false;
+  // a sign-in the device is holding counts even when it can't be renewed right now (offline)
+  if (storedSession()) return true;
   try {
     const sb = cloudClient();
     if (!sb) return false;
@@ -402,14 +408,24 @@ export async function cloudSignOut(): Promise<void> {
   if (!isCloudConfigured) return;
   const sb = cloudClient();
   if (!sb) return;
-  try { await classicEngine?.flush(); classicEngine?.stop(); } catch { /* best effort */ }
+  try { await within(classicEngine?.flush() ?? Promise.resolve(), 15000, undefined); } catch { /* asked below */ }
+  // Signing out sweeps the device; work that never reached the organization would go with it.
+  // Never without the person saying so, knowing it (the same question the hub asks — CloudGate).
+  if (hasUnsavedWork()) {
+    if (!confirm("STOP — this device has work that has NOT been uploaded yet (it is offline, or the upload has not finished).\n\n" +
+      "Signing out now ERASES that work for good.\n\n" +
+      "Press Cancel, connect to the internet and wait until it has saved.\n\n" +
+      "Press OK only if you want to sign out and lose it.")) return;
+  } else if (!confirm("Sign out? Synced data is removed from this device (it stays safe in your organization's account).")) return;
+  try { classicEngine?.stop(); } catch { /* best effort */ }
   // the flag survives any autosave race — the sign-in screen sweeps on it
   localStorage.setItem(SIGNOUT_PENDING_KEY, "1");
-  try { await sb.auth.signOut(); } catch { /* still sign out locally */ }
+  try { await within(sb.auth.signOut(), 8000, undefined as never); } catch { /* still sign out locally */ }
   const authKey = authStorageKey();
   if (authKey) localStorage.removeItem(authKey);
   for (const k of WORKSPACE_KEYS) localStorage.removeItem(k);
   clearSyncMeta();
+  forgetProfile();
   window.location.replace("./maps.html");
 }
 
@@ -425,12 +441,14 @@ export { aiProxy } from "../pro/aiTransport";
  */
 export function enforceCloudSignIn(): void {
   if (!isCloudConfigured) return;
+  // signed in on this device — even if the sign-in can't be renewed right now (offline): stay
+  if (storedSession()) return;
   void (async () => {
     try {
       const sb = cloudClient();
       if (!sb) return;
       const { data } = await sb.auth.getSession();
-      if (!data.session) window.location.replace("./maps.html");
+      if (!data.session && !storedSession()) window.location.replace("./maps.html");
     } catch { /* can't tell — leave the page alone */ }
   })();
 }

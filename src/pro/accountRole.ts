@@ -1,32 +1,90 @@
-// Who is using this device? The first brick of the role system (Josh will
-// spec the full admin/director/manager/supervisor matrix later — see
-// PRODUCTION_ROADMAP). Today it gates exactly one thing: the general
-// cleaning formula in Scope is the account administrator's business.
-//   • LOCAL build (no cloud env): the device owner IS the administrator.
-//   • CLOUD build: the signed-in profile's role decides — directors
-//     administer their organization; supervisors and staff don't see the
-//     formula. (Staff are already view-only at the sync layer.)
+// WHO IS USING THIS DEVICE, AND WHAT MAY THEY CHANGE?
+//
+// Josh, 2026-12-07: "I want my login to have the admin access, and the second login to have just
+// scheduling access. Can't change any of the scope or the admin settings or anything like that.
+// They can't delete buildings or floor plans or anything."
+//
+//   • LOCAL build (no sign-in — the demo): the device owner is the administrator.
+//   • SIGN-IN build: the signed-in profile's role decides.
+//       director   = ADMIN      everything.
+//       supervisor = SCHEDULER  the day's work — room details, Rover, Clone, Rename, departments,
+//                               schedules and routes, printing, exporting a schedule. NOT Scope,
+//                               Admin Settings, Workload Intelligence, Exporting setup, backup or
+//                               restore; NOT uploading, re-drawing or deleting a floor plan; NOT
+//                               deleting or merging rooms, floors or buildings.
+//       staff      = VIEW ONLY  looks, changes nothing.
+//
+// THREE LAYERS, on purpose: the screens leave out what a role can't do (this file's `can`); the sync
+// engine never uploads a scheduler's change to a protected part — it puts the organization's copy
+// back (roleGuard.ts); and the database refuses it (migration 0007). The first is what people see;
+// the other two are why a stray button or an old tab can't get around it.
+//
+// To change what a scheduler may do, change SCHEDULER below — and PROTECTED_STORES in roleGuard.ts
+// if it is a whole store.
 import { cloudConfigured } from "./cloudConfig";
+import { keptProfile, storedSession } from "./deviceSession";
 
 export type AccountRole = "owner" | "director" | "supervisor" | "staff";
+
+/** something a person may or may not be allowed to do */
+export type Ability =
+  | "settings"       // Scope, Admin Settings, Workload Intelligence, Exporting setup, backup / restore
+  | "floorplans"     // upload, re-draw (Calibration Editor) or delete a floor plan
+  | "delete-spaces"  // delete or merge rooms, floors, buildings
+  | "rooms"          // room details, Rover, Clone, Rename, departments, add a room
+  | "schedules";     // schedules, routes, who cleans what
+
+const SCHEDULER: readonly Ability[] = ["rooms", "schedules"];
+
+export function can(role: AccountRole, what: Ability): boolean {
+  if (role === "owner" || role === "director") return true;
+  if (role === "supervisor") return SCHEDULER.includes(what);
+  return false;
+}
+
+/** the plain word for a role, as people see it */
+export function roleName(role: string): string {
+  return role === "owner" || role === "director" ? "Admin"
+    : role === "supervisor" ? "Scheduler"
+      : role === "staff" ? "View only" : "";
+}
 
 export function canEditFormula(role: AccountRole): boolean {
   return role === "owner" || role === "director";
 }
 
+const asRole = (r: unknown): AccountRole =>
+  r === "director" ? "director" : r === "supervisor" ? "supervisor" : "staff";
+
+/** told to every open screen when the server confirms (or changes) who this is */
+export const ROLE_EVENT = "opsmatrix:role";
+
+/**
+ * The role, right now, from this device alone — no waiting, works offline. It is what the server
+ * said the last time it was asked (deviceSession.ts keeps it); with no sign-in on the device it is
+ * the least: view only.
+ */
+export function currentRole(): AccountRole {
+  if (!cloudConfigured) return "owner";
+  const s = storedSession();
+  const p = keptProfile();
+  return s && p && s.userId === p.userId ? asRole(p.role) : "staff";
+}
+
+/** ask the server when it can be reached; otherwise what it said last time (CloudGate keeps that) */
 export async function fetchAccountRole(): Promise<AccountRole> {
   if (!cloudConfigured) return "owner";
   try {
     const { cloud } = await import("./cloud");
     const sb = cloud();
-    if (!sb) return "staff";
+    if (!sb) return currentRole();
     const { data } = await sb.auth.getSession();
-    if (!data.session) return "staff";
+    if (!data.session) return currentRole();
     const prof = await sb.from("profiles").select("role")
       .eq("user_id", data.session.user.id).maybeSingle();
-    const r = String(prof.data?.role ?? "staff");
-    return r === "director" ? "director" : r === "supervisor" ? "supervisor" : "staff";
+    if (prof.error || !prof.data) return currentRole(); // can't reach it: what it said last time
+    return asRole(prof.data.role);
   } catch {
-    return "staff"; // when unsure, show less — never more
+    return currentRole();
   }
 }
