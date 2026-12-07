@@ -229,6 +229,14 @@ staff console — only you can reach it, behind your dashboard MFA.
     caller itself: a two-step-verified director, own organization only).
   Until it is switched on, the form says so in plain words and opens the
   invite-code way below, which keeps working.
+  **Check it** (no sign-in needed): open
+  `https://<PROJECT_REF>.supabase.co/functions/v1/create-teammate?check=1` in a
+  browser. `"ready":true` = it can create logins. `"ready":false` comes with the
+  reason; `42501 permission denied` means the admin key's database role was never
+  granted the tables — run `supabase/migrations/0005_data_api_grants.sql` in the
+  SQL Editor (safe to run again; re-run it after any migration that creates a
+  table), then open the check again. If **Create login** ever fails, the card
+  shows the same reason in brackets after the plain sentence.
 - **Their teammates — the older way:** two halves, both required — YOU create the login the
   same way, and THEIR DIRECTOR creates an invite code in the app (the ☁
   status pill, bottom-right → **Invite a teammate** → pick supervisor/staff
