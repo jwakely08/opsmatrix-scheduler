@@ -443,6 +443,8 @@ function OrgSetup({ sb, onDone }: { sb: SupabaseClient; onDone: () => void }) {
 }
 
 // ── the little status pill: sync state + sign out, never in the way ─────────
+/** set by Admin Settings' "＋ add a teammate" just before it comes to the hub */
+const OPEN_TEAMMATE_KEY = "opsmatrix_open_teammate";
 function lastInStep(): string {
   try {
     const at = JSON.parse(localStorage.getItem(SYNC_META_KEY) ?? "null")?.at;
@@ -460,7 +462,14 @@ function SyncPill({ state, detail, email, role, sb, onSignOut, guardNote, onGuar
   guardNote: string; onGuardNoteSeen: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [adding, setAdding] = useState(false);
+  // Admin Settings' "＋ add a teammate" (classic, scripts/fusion-ui.js) lands here with the card open
+  const [adding, setAdding] = useState(() => {
+    try {
+      const asked = sessionStorage.getItem(OPEN_TEAMMATE_KEY) !== null;
+      if (asked) sessionStorage.removeItem(OPEN_TEAMMATE_KEY);
+      return asked && role === "director";
+    } catch { return false; }
+  });
   const label =
     state === "synced" ? "☁ Saved to your organization" :
     state === "syncing" ? "☁ Saving…" :
