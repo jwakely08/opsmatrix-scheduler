@@ -27,8 +27,12 @@
 // claude-proxy, so a browser's preflight is answered). It works with the toggle on as well: the
 // app sends the signed-in session's token either way.
 //
-// Function secrets: none of its own. ALLOWED_ORIGINS (shared with claude-proxy), when set,
-// limits which page origins may call it.
+// Function secrets: none. It deliberately does NOT read ALLOWED_ORIGINS (claude-proxy's list of
+// page addresses): the first live try, 2026-12-07, was turned away before it could answer because
+// the site's address wasn't on that list — and the list adds nothing here. Every request must
+// carry a signed-in Admin's own session token, which only the OpsMatrix page that person is
+// signed in on holds; a page address proves nothing more, and a missing one must never be the
+// reason a login can't be made.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const MAX_LOGINS_PER_ORG = 50;
@@ -64,14 +68,11 @@ function assuranceLevel(authorization: string): string {
 }
 
 Deno.serve(async (req) => {
-  const origin = req.headers.get("origin") ?? "";
-  const allowed = (Deno.env.get("ALLOWED_ORIGINS") ?? "")
-    .split(",").map((s) => s.trim()).filter(Boolean);
-  const originOk = allowed.length === 0 || allowed.includes(origin);
-  const cors = corsHeaders(originOk ? (origin || "*") : "null");
+  const cors = corsHeaders(req.headers.get("origin") || "*");
 
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-  if (!originOk) return refuse(403, "origin", "This page may not add teammates.", cors);
+  // a plain visit in a browser: "is it there?" — says so, and nothing else
+  if (req.method === "GET") return reply(200, { ok: true, function: "create-teammate", version: 2 }, cors);
   if (req.method !== "POST") return refuse(405, "method", "POST only.", cors);
 
   // ── who is asking ──
