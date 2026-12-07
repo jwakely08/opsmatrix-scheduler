@@ -36,6 +36,20 @@ const PAGE_WAIT_MS = 4000;
 const here = (path) => new URL(path, self.registration.scope).href;
 const isAsset = (path) => path.indexOf("assets/") === 0;
 
+/** the same answer without the "arrived by a redirect" mark (see saveApp) */
+async function plain(res) {
+  if (!res.redirected) return res;
+  return new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers });
+}
+
+/** the addresses one page may be saved under: /maps.html and /maps are the same page */
+function pageKeys(url) {
+  const key = url.origin + url.pathname; // classic.html?goto=… and classic.html are one page
+  if (/\.html$/.test(key)) return [key, key.slice(0, -5)];
+  if (/\/$/.test(key)) return [key];
+  return [key, key + ".html"];
+}
+
 /** save every file of the app that isn't saved yet; how many could not be fetched */
 async function saveApp() {
   const shell = await caches.open(SHELL);
@@ -50,8 +64,14 @@ async function saveApp() {
       try {
         if (await cache.match(url)) continue; // this build's copy is already here
         const res = await fetch(new Request(url, { cache: "no-cache" }));
-        if (res.ok && res.type === "basic" && !res.redirected) await cache.put(url, res);
-        else missing++;
+        if (!res.ok || res.type !== "basic") { missing++; continue; }
+        // Some hosts serve maps.html at /maps and answer the .html address with a redirect
+        // (Cloudflare Pages does). The page is kept under BOTH addresses, as a plain copy — a
+        // browser refuses to open a page from an answer that came by way of a redirect.
+        const copy = await plain(res);
+        const landed = res.redirected && res.url ? new URL(res.url) : null;
+        if (landed && landed.origin === self.location.origin) await cache.put(landed.origin + landed.pathname, copy.clone());
+        await cache.put(url, copy);
       } catch (e) { missing++; }
     }
   };
@@ -119,8 +139,11 @@ function withinMs(promise, ms) {
 async function page(req) {
   const url = new URL(req.url);
   const shell = await caches.open(SHELL);
-  const key = url.origin + url.pathname; // classic.html?goto=… and classic.html are one page
-  const saved = (await shell.match(key)) || (await caches.match(key)) || null;
+  const keys = pageKeys(url);
+  const key = keys[0];
+  let saved = null;
+  for (const k of keys) { saved = (await shell.match(k)) || null; if (saved) break; }
+  if (!saved) saved = (await caches.match(key)) || null;
   const home = saved ? null : ((await shell.match(here(HOME))) || null);
   try {
     const fetching = fetch(req);

@@ -33,6 +33,35 @@ describe("what the service worker saves for offline", () => {
     expect(() => new Function("self", "caches", "fetch", out)).not.toThrow();
   });
 
+  // Cloudflare Pages serves maps.html at /maps and answers the .html address with a redirect; a
+  // browser will not open a page from an answer that arrived by a redirect.
+  it("a host that serves maps.html at /maps: the page is looked for under both addresses", () => {
+    const run = new Function("self", "caches", "fetch", WORKER + "\nreturn { pageKeys, plain };") as
+      (self: unknown, caches: unknown, fetch: unknown) => {
+        pageKeys: (u: URL) => string[]; plain: (r: Response) => Promise<Response>;
+      };
+    const w = run({ addEventListener: () => undefined, location: { origin: "https://x.test" }, registration: { scope: "https://x.test/" } }, {}, () => undefined);
+    expect(w.pageKeys(new URL("https://x.test/maps.html?x=1#spaces"))).toEqual(["https://x.test/maps.html", "https://x.test/maps"]);
+    expect(w.pageKeys(new URL("https://x.test/maps"))).toEqual(["https://x.test/maps", "https://x.test/maps.html"]);
+    expect(w.pageKeys(new URL("https://x.test/app/classic?goto=Max%20Team"))).toEqual(["https://x.test/app/classic", "https://x.test/app/classic.html"]);
+    expect(w.pageKeys(new URL("https://x.test/"))).toEqual(["https://x.test/"]);
+  });
+
+  it("an answer that came by a redirect is kept as a plain copy a page-load will accept", async () => {
+    const run = new Function("self", "caches", "fetch", WORKER + "\nreturn { plain };") as
+      (self: unknown, caches: unknown, fetch: unknown) => { plain: (r: Response) => Promise<Response> };
+    const w = run({ addEventListener: () => undefined, location: { origin: "https://x.test" }, registration: { scope: "https://x.test/" } }, {}, () => undefined);
+    const straight = new Response("<p>hub</p>", { headers: { "content-type": "text/html" } });
+    expect(await w.plain(straight)).toBe(straight);
+    const arrived = new Response("<p>hub</p>", { status: 200, headers: { "content-type": "text/html" } });
+    Object.defineProperty(arrived, "redirected", { value: true });
+    const copy = await w.plain(arrived);
+    expect(copy).not.toBe(arrived);
+    expect(copy.redirected).toBe(false);
+    expect(copy.headers.get("content-type")).toBe("text/html");
+    expect(await copy.text()).toBe("<p>hub</p>");
+  });
+
   it("a file name with a $ in it is written as it is", () => {
     const out = stampWorker(WORKER, { build: "b", home: "classic.html", list: ["assets/a-$&-1.js"] });
     expect(out).toContain('"assets/a-$&-1.js"');
