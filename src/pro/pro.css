@@ -1687,3 +1687,25 @@ input[type="checkbox"], input[type="radio"] {
 .syncpill-menu p { word-break: normal; overflow-wrap: anywhere; }
 .syncpill-menu p.offlineready { color: #fbbf24; }
 .syncpill-menu p.offlineready.ok { color: #34d399; }
+
+/* ── ＋ Add a teammate (AddTeammate.tsx) ── */
+.pro-modal.teammate { max-width: 460px; display: flex; flex-direction: column; gap: 12px; }
+.teammate-people { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid #1e293b; border-radius: 10px; background: rgba(15,23,42,.6); }
+.teammate-people small { color: #94a3b8; font-size: 12px; }
+.teammate-people div { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; color: #e2e8f0; }
+.teammate-people b { color: #5eead4; font-weight: 600; white-space: nowrap; }
+.teammate-roles { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.teammate-role { text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid #334155; background: #0f172a; color: #cbd5e1; display: flex; flex-direction: column; gap: 3px; cursor: pointer; font: inherit; }
+.teammate-role b { color: #e2e8f0; font-size: 15px; }
+.teammate-role span { font-size: 13px; color: #94a3b8; }
+.teammate-role.on { border-color: #2dd4bf; background: rgba(45,212,191,.1); }
+.teammate-role.on b { color: #5eead4; }
+.pro-modal.teammate .pfield.bad input { border-color: #f87171; }
+.pro-modal.teammate .prow input { flex: 1; min-width: 0; }
+.teammate-creds { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid #2dd4bf; border-radius: 12px; background: rgba(45,212,191,.08); }
+.teammate-creds div { display: flex; flex-direction: column; gap: 2px; }
+.teammate-creds small { color: #94a3b8; font-size: 12px; }
+.teammate-creds code { font-size: 19px; color: #f8fafc; user-select: all; overflow-wrap: anywhere; }
+.teammate-other { border-top: 1px solid #1e293b; padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.teammate-other .invitebox { border-top: 0; padding-top: 0; }
+.teammate-people { max-height: 132px; overflow-y: auto; }

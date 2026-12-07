@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { cloud, authStorageKey } from "./cloud";
 import { schedulesOnly } from "./edition";
+import { AddTeammate } from "./AddTeammate";
 import { SyncEngine, renewSignInNow, clearSyncMeta, SYNC_META_KEY, SIGNOUT_PENDING_KEY, WORKSPACE_APPLIED_EVENT, type SyncState } from "./syncEngine";
 import { WORKSPACE_KEYS } from "./workspaceStore";
 import {
@@ -459,9 +460,7 @@ function SyncPill({ state, detail, email, role, sb, onSignOut, guardNote, onGuar
   guardNote: string; onGuardNoteSeen: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [inviteRole, setInviteRole] = useState<"supervisor" | "staff">("supervisor");
-  const [inviteCode, setInviteCode] = useState("");
-  const [inviteMsg, setInviteMsg] = useState("");
+  const [adding, setAdding] = useState(false);
   const label =
     state === "synced" ? "☁ Saved to your organization" :
     state === "syncing" ? "☁ Saving…" :
@@ -469,16 +468,12 @@ function SyncPill({ state, detail, email, role, sb, onSignOut, guardNote, onGuar
     state === "offline" ? "📴 Offline — your work is saved on this device and uploads when you're back online" :
     state === "error" ? "⚠ Sync problem" : "☁";
 
-  const makeInvite = async () => {
-    setInviteMsg(""); setInviteCode("");
-    const r = await sb.rpc("create_invite", { invite_role: inviteRole });
-    if (r.error) setInviteMsg(r.error.message);
-    else setInviteCode(String(r.data));
-  };
   const waiting = open && state !== "synced" && state !== "view-only" && hasUnsavedWork();
   const last = open ? lastInStep() : "";
 
   return (
+    <>
+    {adding && <AddTeammate sb={sb} onClose={() => setAdding(false)} />}
     <div className={"syncpill " + state}>
       {guardNote && (
         <p className="syncpill-note" role="status">
@@ -493,27 +488,7 @@ function SyncPill({ state, detail, email, role, sb, onSignOut, guardNote, onGuar
           {waiting && <p className="warntext">Changes on this device are waiting to upload. Don't sign out until this says “Saved”.</p>}
           {last && <p>Last in step with your organization: {last}</p>}
           {role === "director" && (
-            <div className="invitebox">
-              <b>Invite a teammate</b>
-              <div className="prow">
-                <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value as "supervisor" | "staff")}>
-                  <option value="supervisor">Scheduler</option>
-                  <option value="staff">View only</option>
-                </select>
-                <button className="pbtn small primary" onClick={() => void makeInvite()}>Create code</button>
-              </div>
-              <p className="pnote">{inviteRole === "supervisor"
-                ? "Scheduler: rooms and schedules. No Scope, no Admin Settings, no importing, no deleting."
-                : "View only: can look, can't change anything."}</p>
-              {inviteCode && (
-                <p className="pnote keysaved">
-                  Code: <code>{inviteCode}</code>{" "}
-                  <button className="plink" onClick={() => void navigator.clipboard?.writeText(inviteCode)}>copy</button>
-                  <br />Give it to your teammate with their sign-in credentials — it works once and expires in 7 days.
-                </p>
-              )}
-              {inviteMsg && <p className="warntext">⚠ {inviteMsg}</p>}
-            </div>
+            <button className="pbtn small primary" onClick={() => { setAdding(true); setOpen(false); }}>＋ Add a teammate</button>
           )}
           <OfflineReady />
           <InstallHelp compact />
@@ -521,5 +496,6 @@ function SyncPill({ state, detail, email, role, sb, onSignOut, guardNote, onGuar
         </div>
       )}
     </div>
+    </>
   );
 }
