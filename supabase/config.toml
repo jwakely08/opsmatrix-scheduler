@@ -7,3 +7,9 @@
 # rejected before the function can answer it.
 [functions.claude-proxy]
 verify_jwt = false
+
+# create-teammate (the Admin adds a login from inside the app) authenticates
+# INSIDE the function too — the caller must be a two-step-verified director,
+# and only their own organization is ever touched.
+[functions.create-teammate]
+verify_jwt = false
