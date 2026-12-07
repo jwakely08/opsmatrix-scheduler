@@ -41,6 +41,11 @@ jobs:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
+          # The sign-in sites are the schedule-building edition (Josh, 2026-12-05): no AI anywhere, and
+          # only the pages used for space inventory and building schedules. The demo site (deploy.yml)
+          # sets neither and stays the full product. See src/pro/edition.ts.
+          VITE_AI: "off"
+          VITE_FOCUS: schedules
       - name: Deploy to Cloudflare Pages (staging branch)
         uses: cloudflare/wrangler-action@v3
         with:

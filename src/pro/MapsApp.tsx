@@ -38,11 +38,14 @@ import { clientScheduleRows } from "./exportData";
 import { pagesToPdf, handOffPdf, inStandaloneApp, preferShareSheet } from "./pdfExport";
 import { PROPRIETARY_KEY, readFlag, writeFlag } from "./flags";
 import { loadTemplates, b64ToBytes, type ClientTemplate } from "./templateStore";
-import { fetchAccountRole, canEditFormula, type AccountRole } from "./accountRole";
+import { fetchAccountRole, currentRole, can, canEditFormula, ROLE_EVENT, type AccountRole } from "./accountRole";
+import { RoleContext } from "./roleContext";
 import { cloudConfigured } from "./cloudConfig";
 import { PrintSchedule } from "./PrintSchedule";
 import { AiPlanImport } from "./AiPlanImport";
 import { RoverMode } from "./RoverMode";
+import { aiEnabled, menuHidden } from "./edition";
+import { WORKSPACE_APPLIED_EVENT, LIVE_STORES } from "./syncEvents";
 import { WorkloadApp, ImportResult } from "./WorkloadApp";
 import { FloorCareApp, HoursBar } from "./FloorCareApp";
 import { SanitationApp } from "./SanitationApp";
@@ -117,13 +120,45 @@ function parseHash(h: string): { tab: Tab; spacesView: SpacesView; autoAdd: bool
 export function MapsApp() {
   const [data, setData] = useState<ClassicData>(() => loadClassic());
   const [rules, setRules] = useState<Rules>(() => loadRules());
+  // TWO TABLETS (Josh, 2026-12-05): when the sync engine writes the partner's changes into this
+  // device, the rooms, plans and rulebook are read again on the spot — no restart, so a walker in
+  // Rover stays in Rover, on the same room. Anything else that changed still reloads the page.
+  useEffect(() => {
+    const onApplied = (e: Event) => {
+      const keys: string[] = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
+      if (!keys.every((k) => LIVE_STORES.includes(k))) return;
+      e.preventDefault();
+      if (keys.some((k) => k !== "opsmatrix_fusion_rules")) setData(loadClassic());
+      if (keys.includes("opsmatrix_fusion_rules")) setRules(loadRules());
+    };
+    window.addEventListener(WORKSPACE_APPLIED_EVENT, onApplied);
+    return () => window.removeEventListener(WORKSPACE_APPLIED_EVENT, onApplied);
+  }, []);
   const [hash, setHash] = useState(() => window.location.hash);
   useEffect(() => {
     const onHash = () => setHash(window.location.hash);
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
-  const { tab, spacesView, autoAdd, planCal, planRead, planCad } = parseHash(hash);
+  // Who is signed in (accountRole.ts): the demo's owner and the admin do everything; the scheduler
+  // does the day's work. Known at once from the device (it works offline), confirmed by the server
+  // when it can be reached, and refreshed whenever the sign-in gate hears otherwise.
+  const [role, setRole] = useState<AccountRole>(currentRole);
+  useEffect(() => {
+    void fetchAccountRole().then(setRole);
+    const again = () => setRole(currentRole());
+    window.addEventListener(ROLE_EVENT, again);
+    return () => window.removeEventListener(ROLE_EVENT, again);
+  }, []);
+  const asked = parseHash(hash);
+  // a page this login may not open (typed address, an old bookmark, Back) is Max Schedules instead
+  const tab: Tab = !can(role, "settings") && (asked.tab === "scope" || asked.tab === "workload" || asked.tab === "exporting")
+    ? "map" : asked.tab;
+  const spacesView: SpacesView = !can(role, "floorplans") && asked.spacesView === "studio" ? "explorer" : asked.spacesView;
+  const autoAdd = asked.autoAdd;
+  const planCal = can(role, "floorplans") && asked.planCal;
+  const planRead = can(role, "floorplans") && asked.planRead;
+  const planCad = can(role, "floorplans") && asked.planCad;
 
   // every view registers itself on the shared back-trail
   const navToken = tab === "spaces" ? "hub:spaces/" + spacesView : "hub:" + tab;
@@ -133,23 +168,30 @@ export function MapsApp() {
   const go = useCallback((token: string) => {
     if (token.indexOf("classic") === 0) {
       const page = token.split(":")[1];
+      // a page this edition leaves out (the Dashboard): Max Schedules is home instead
+      if (menuHidden(page ?? "Dashboard") || (page === "Admin Settings" && !can(role, "settings"))) {
+        window.location.hash = hubHashFor("hub:map"); return;
+      }
       if (page) sessionStorage.setItem("fusion-goto-page", page);
       window.location.href = "./classic.html";
       return;
     }
     window.location.hash = hubHashFor(token);
-  }, []);
+  }, [role]);
 
   const goBack = useCallback(() => {
     const t = navBack();
     if (!t || t.indexOf("classic") === 0) {
       const page = t ? t.split(":")[1] : "";
+      if (menuHidden(page || "Dashboard") || (page === "Admin Settings" && !can(role, "settings"))) {
+        window.location.hash = hubHashFor("hub:map"); return;
+      }
       if (page) sessionStorage.setItem("fusion-goto-page", page);
       window.location.href = "./classic.html";
       return;
     }
     window.location.hash = hubHashFor(t);
-  }, []);
+  }, [role]);
 
   // room editor modal (add + edit) — Max Space's one editing surface
   const [editorOpen, setEditorOpen] = useState(false);
@@ -188,10 +230,6 @@ export function MapsApp() {
   useEffect(() => {
     setMergeMode(false); setMergeFirst(null); setMergeNote(null); setMergeUndo(null);
   }, [navToken]);
-  // the first brick of the role system: local build = the owner; cloud =
-  // the signed-in profile's role (directors administer, others don't)
-  const [role, setRole] = useState<AccountRole>(() => (cloudConfigured ? "staff" : "owner"));
-  useEffect(() => { void fetchAccountRole().then(setRole); }, []);
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [report, setReport] = useState(false);
   const [planId, setPlanId] = useState<string | null>(null);
@@ -413,9 +451,15 @@ export function MapsApp() {
   const roomSelected = spaces.find((s) => s.id === roomSel) ?? null;
   const schedSelected = schedules.find((s) => s.id === schedSel) ?? null;
 
-  const matches = useCallback((sp: ClassicSpace): boolean => {
+  // the two pickers every map shows — what the room IS and what it needs
+  const matchesRoomFilters = useCallback((sp: ClassicSpace): boolean => {
     if (filters.rtype && typeIdFromLabel(rules, sp.roomType ?? "") !== filters.rtype) return false;
     if (filters.task && !requiredTasks(rules, sp).includes(filters.task)) return false;
+    return true;
+  }, [filters.rtype, filters.task, rules]);
+
+  const matches = useCallback((sp: ClassicSpace): boolean => {
+    if (!matchesRoomFilters(sp)) return false;
     if (filters.floor && sp.floor !== filters.floor) return false;
     const cov = coverageForSpace(data, sp.id);
     if (filters.schedule && !cov.some((c) => c.scheduleId === filters.schedule)) return false;
@@ -432,17 +476,18 @@ export function MapsApp() {
       if (u.baseUncovered || u.tasks.length > 0) return false;
     }
     return true;
-  }, [filters, rules, data, schedules]);
+  }, [filters, matchesRoomFilters, rules, data, schedules]);
 
   const anyFilter = Object.values(filters).some(Boolean);
 
   const onMapView = tab === "map" || (tab === "spaces" && spacesView === "map");
 
   return (
+    <RoleContext.Provider value={role}>
     <div className="pro-shell withnav">
       {/* the always-there left menu (Josh, 2026-08-31): every Max page one
           click away, on every screen — classic's sidebar, mirrored here */}
-      <SideNav tab={tab} go={go} />
+      <SideNav tab={tab} go={go} role={role} />
       <div className="pro-shellmain">
       <header className="pro-head">
         {/* THE back button: same blue bubble on every screen, true history —
@@ -467,8 +512,11 @@ export function MapsApp() {
               <button className={spacesView === "explorer" ? "on" : ""} onClick={() => go("hub:spaces/explorer")}>Explorer</button>
               <button className={spacesView === "list" ? "on" : ""} onClick={() => go("hub:spaces/list")}>Room List</button>
               <button className={spacesView === "map" ? "on" : ""} onClick={() => go("hub:spaces/map")}>Map View</button>
-              <button className={spacesView === "studio" ? "on" : ""} onClick={() => go("hub:spaces/studio")}>Calibration Editor</button>
-              <a className="ptab-link" href="./classic.html?fp=1">Floor Plans</a>
+              {/* re-drawing or removing a floor plan is the admin's (accountRole.ts) */}
+              {can(role, "floorplans") && <>
+                <button className={spacesView === "studio" ? "on" : ""} onClick={() => go("hub:spaces/studio")}>Calibration Editor</button>
+                <a className="ptab-link" href="./classic.html?fp=1">Floor Plans</a>
+              </>}
             </nav>
           </>
         ) : (
@@ -489,9 +537,11 @@ export function MapsApp() {
           {spacesView === "map" && plan && (
             <button className="pbtn rover-toggle" onClick={() => setRoverOn(true)}>🚙 Rover Mode</button>
           )}
-          <UploadHub key={planCal ? "plancal" : planCad ? "plancad" : planRead ? "planread" : "plain"} commit={commit} rules={rules}
-            autoPlan={planCal ? "calibrate" : planCad ? "cad" : planRead ? "choice" : undefined} />
-          <button className="pbtn primary" onClick={() => openEditor(null)}>＋ Add Room</button>
+          {can(role, "floorplans") && (
+            <UploadHub key={planCal ? "plancal" : planCad ? "plancad" : planRead ? "planread" : "plain"} commit={commit} rules={rules}
+              autoPlan={planCal ? "calibrate" : planCad ? "cad" : planRead ? "choice" : undefined} />
+          )}
+          {can(role, "rooms") && <button className="pbtn primary" onClick={() => openEditor(null)}>＋ Add Room</button>}
         </>}
         {(tab === "map" || tab === "rooms" || tab === "schedules") && (
           <button className="pbtn" onClick={() => setReport(true)}>⚠ Unassigned Tasks</button>
@@ -527,7 +577,7 @@ export function MapsApp() {
               🏷 Departments
             </button>
           )}
-          {tab === "spaces" && spacesView === "map" && (
+          {tab === "spaces" && spacesView === "map" && can(role, "delete-spaces") && (
             <button className={"pbtn small" + (mergeMode ? " primary" : "")}
               title="Tap the room that stays, then the room right next to it — they become one room everywhere"
               onClick={() => {
@@ -658,6 +708,9 @@ export function MapsApp() {
             minutesFor={tab === "map" ? (sp) => roomMinutes(rules, sp).cleaning : undefined}
             fillFor={(sp) => {
               if (tab === "spaces") {
+                // the Room type and Task pickers above this map: rooms that don't fit step back, the
+                // same way they do on the Max Schedules map (they were on screen here and did nothing)
+                if (!matchesRoomFilters(sp)) return "#33404d";
                 if (deptMode) {
                   // the department view: rooms wear their department's color,
                   // unassigned rooms recede
@@ -926,6 +979,7 @@ export function MapsApp() {
           onExit={() => setRoverOn(false)} />
       )}
     </div>
+    </RoleContext.Provider>
   );
 }
 
@@ -1110,7 +1164,9 @@ function UploadHub({ commit, rules, autoPlan }: {
             </button>
             <button className="upltile" onClick={() => { setChooser(false); setPlanMode(arrivalMode === "cad" ? undefined : arrivalMode); setPlanOpen(true); }}>
               <b>🗺 Floor plan — picture or PDF</b>
-              <span>Max reads the rooms, numbers and sizes, then redraws the plan in OpsMatrix's own style.</span>
+              <span>{aiEnabled
+                ? "Max reads the rooms, numbers and sizes, then redraws the plan in OpsMatrix's own style."
+                : "Opens in the Calibration Editor: trace the rooms, calibrate a few you know, and the rest are measured."}</span>
             </button>
             <button className="upltile" onClick={() => { setChooser(false); rlRef.current?.click(); }}>
               <b>📊 Room list — Excel, CSV or raw data</b>
@@ -3128,7 +3184,7 @@ function BackupCard() {
       <h3>Data backup</h3>
       <p className="pnote">
         Everything OpsMatrix knows — rooms, plans, schedules, rules, floor care — saved as one
-        file you keep. Your API key is never included. Restore replaces what's on this device.
+        file you keep. {aiEnabled ? "Your API key is never included. " : ""}Restore replaces what's on this device.
       </p>
       <div className="prow">
         <button className="pbtn primary" onClick={() => {
@@ -3241,8 +3297,8 @@ function NavIcon({ k }: { k: string }) {
   );
 }
 
-function SideNav({ tab, go }: { tab: Tab; go: (token: string) => void }) {
-  const items: { ico: string; label: string; token: string; on?: boolean }[] = [
+function SideNav({ tab, go, role }: { tab: Tab; go: (token: string) => void; role: AccountRole }) {
+  const all: { ico: string; label: string; token: string; on?: boolean }[] = [
     { ico: "home", label: "Dashboard", token: "classic:Dashboard" },
     { ico: "layers", label: "Max Space", token: "hub:spaces/explorer", on: tab === "spaces" },
     { ico: "calendar", label: "Max Schedules", token: "hub:map", on: tab === "map" || tab === "rooms" || tab === "schedules" },
@@ -3260,6 +3316,10 @@ function SideNav({ tab, go }: { tab: Tab; go: (token: string) => void }) {
     { ico: "exporting", label: "Exporting", token: "hub:exporting", on: tab === "exporting" },
     { ico: "gear", label: "Admin Settings", token: "classic:Admin Settings" }
   ];
+  // a schedules-only build leaves the management pages out (edition.ts)
+  // …and a login that may not change settings doesn't get the settings pages (accountRole.ts)
+  const SETTINGS_PAGES = ["Workload Intelligence", "Scope", "Exporting", "Admin Settings"];
+  const items = all.filter((it) => !menuHidden(it.label) && (can(role, "settings") || !SETTINGS_PAGES.includes(it.label)));
   return (
     <aside className="pro-sidenav">
       {/* the brand tile — classic's sidebar identity, mirrored exactly */}
@@ -3274,12 +3334,14 @@ function SideNav({ tab, go }: { tab: Tab; go: (token: string) => void }) {
           </button>
         ))}
       </div>
-      {/* Ask Max lives in classic (the Hey Max bubble) — one tap away */}
-      <button className="askmax" onClick={() => go("classic:Dashboard")}>
-        <i aria-hidden="true">✻</i>
-        <span className="navlbl"><b>Ask Max</b><small>Your operations copilot</small></span>
-        <em className="navlbl">AI</em>
-      </button>
+      {/* Ask Max lives in classic (the Hey Max bubble) — one tap away; gone where AI is off */}
+      {aiEnabled && (
+        <button className="askmax" onClick={() => go("classic:Dashboard")}>
+          <i aria-hidden="true">✻</i>
+          <span className="navlbl"><b>Ask Max</b><small>Your operations copilot</small></span>
+          <em className="navlbl">AI</em>
+        </button>
+      )}
       <div className="sideversion navlbl">OpsMatrix · Max Schedules hub</div>
     </aside>
   );

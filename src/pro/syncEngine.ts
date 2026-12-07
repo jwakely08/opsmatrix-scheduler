@@ -7,28 +7,61 @@
 // and writing it exactly as before, so nothing about the app's behavior
 // changes. The engine is a mirror that runs beside the app: pull-and-decide
 // on start, then push whenever the local fingerprint changes (ticked every
-// TICK_MS and on tab-hide). Conflicts (another device saved since we last
-// synced, AND this device has its own unsynced edits) are decided by the
-// user through the onConflict callback — never silently.
+// TICK_MS and on tab-hide).
+//
+// TWO DEVICES EDITING AT ONCE (Josh, 2026-12-05 — he and a partner, a tablet
+// each): when another device saved since this one last synced AND this device
+// has its own unsaved edits, nobody is asked to pick a side any more (either
+// answer threw one person's work away). The server's copy is taken in and
+// COMBINED with this device's, room by room and field by field
+// (workspaceMerge.ts), against the copy both last agreed on (syncBase.ts);
+// the result is saved back with push_workspace (migration 0006), which
+// refuses — writing nothing — when yet another save got in first. A page that
+// can show new data without restarting (the hub) is told through onApplied;
+// any other page reloads, as before.
 //
 // The decision logic is a pure function (decideSync) so the truth table is
-// unit-tested without a server.
+// unit-tested without a server; syncEngine.test.ts also runs two whole
+// devices against a pretend server.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { reloadWhenSaved } from "./reloadWhenSaved";
 import {
   WORKSPACE_KEYS, collectWorkspace, snapshotFingerprint, storeHash
 } from "./workspaceStore";
+import { mergeStore } from "./workspaceMerge";
+import { deviceBase, type BaseStore } from "./syncBase";
+import { guardMainStore, isGuarded, mayPush } from "./roleGuard";
+import { offlineIdentity, keepProfile } from "./deviceSession";
+
+/**
+ * The connection just came back. The sign-in library, after a renewal fails (no connection), will
+ * not try the same renewal again for a minute — so a tablet back in signal would sit "offline" with
+ * its work unsent for up to a minute more. Forget that wait: the very next request renews. Reaches
+ * into the library's own bookkeeping, so it is strictly best-effort — if a future version renames
+ * the field this does nothing and the upload simply starts within the minute, as before.
+ */
+export function renewSignInNow(sb: SupabaseClient): void {
+  try {
+    const auth = sb.auth as unknown as { lastRefreshFailure?: unknown };
+    if (auth && "lastRefreshFailure" in auth) auth.lastRefreshFailure = null;
+  } catch { /* the library's own timing applies */ }
+}
+
+const MAIN_STORE = "opsmatrix_v7";
 
 export const SYNC_META_KEY = "opsmatrix_sync_meta";
 /** one-shot marker: a sign-out happened; the sign-in screen must sweep the
  *  workspace off this device (classic's autosave can race direct clearing) */
 export const SIGNOUT_PENDING_KEY = "opsmatrix_signout_pending";
-const TICK_MS = 20_000;
+const TICK_MS = 8_000;
+/** after another device got its save in first: come back this soon to combine and try again */
+const RETRY_MS = 1_200;
 
 export interface SyncMeta {
   rev: number;                     // org state_rev this device last synced at
   fingerprint: string;             // workspace fingerprint at that moment
   hashes: Record<string, string>;  // per-store hash at that moment (delta pushes)
+  at?: string;                     // when this device and the server last agreed (shown to the person)
 }
 
 export type SyncDecision =
@@ -64,22 +97,12 @@ export function changedStores(
   return Object.keys(stores).filter((k) => storeHash(stores[k]) !== lastHashes[k]);
 }
 
-function loadMeta(): SyncMeta | null {
-  try {
-    const m = JSON.parse(localStorage.getItem(SYNC_META_KEY) ?? "null");
-    return m && typeof m.rev === "number" && typeof m.fingerprint === "string"
-      ? { rev: m.rev, fingerprint: m.fingerprint, hashes: m.hashes ?? {} }
-      : null;
-  } catch { return null; }
-}
-
-function saveMeta(meta: SyncMeta) {
-  localStorage.setItem(SYNC_META_KEY, JSON.stringify(meta));
-}
-
 export function clearSyncMeta() {
   localStorage.removeItem(SYNC_META_KEY);
+  try { void deviceBase().clear(); } catch { /* no IndexedDB here */ }
 }
+
+export { WORKSPACE_APPLIED_EVENT, LIVE_STORES } from "./syncEvents";
 
 export type SyncState = "idle" | "syncing" | "synced" | "offline" | "view-only" | "error";
 
@@ -87,10 +110,25 @@ export interface SyncEngineOptions {
   sb: SupabaseClient;
   orgId: string;
   userId: string;
-  role: string; // 'director' | 'supervisor' | 'staff' — staff never push (view-only)
-  /** both sides changed: resolve to "server" (load theirs) or "local" (keep ours) */
-  onConflict: () => Promise<"server" | "local">;
+  // 'director' (admin) | 'supervisor' (scheduler — held to roleGuard.ts) | 'staff' (view-only, never pushes)
+  role: string;
+  /** a scheduler's device had something put back (a deleted room, a setting) — say so, in plain words */
+  onGuard?: (fixed: string[]) => void;
+  /** no longer asked: both sides' changes are combined (workspaceMerge.ts) */
+  onConflict?: () => Promise<"server" | "local">;
   onState?: (state: SyncState, detail?: string) => void;
+  /**
+   * Another device's changes were just written into this device's workspace (the stores named).
+   * Return true when the page has shown them itself; anything else reloads the page so it reads
+   * them fresh. Called in the same breath as the write — nothing the page does can slip between.
+   */
+  onApplied?: (keys: string[]) => boolean | void;
+  /** where the last-agreed copy of each store is kept (this device's IndexedDB by default) */
+  base?: BaseStore;
+  /** the workspace's storage (this page's localStorage by default) */
+  storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  /** how often to look (default 8 s) */
+  tickMs?: number;
 }
 
 /**
@@ -106,69 +144,173 @@ export async function startBackgroundSync(deps: {
 }): Promise<SyncEngine | null> {
   const sb = deps.cloud();
   if (!sb) return null;
-  const { data } = await sb.auth.getSession();
-  if (!data.session) return null;
-  const aal = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
-  if (!aal.error && aal.data.nextLevel === "aal2" && aal.data.currentLevel !== "aal2") {
-    return null; // finish two-step verification in the hub first
+  // The device's own word first (deviceSession.ts): who it belongs to, as the hub's sign-in last
+  // confirmed it. Offline there is nobody else to ask — and the engine must still be running, so
+  // that the work done on this page uploads by itself when the connection returns.
+  let who: { userId: string; organization_id: string; role: string } | null = offlineIdentity();
+  if (!who) {
+    const { data } = await sb.auth.getSession();
+    if (!data.session) return null;
+    const aal = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (!aal.error && aal.data.nextLevel === "aal2" && aal.data.currentLevel !== "aal2") {
+      return null; // finish two-step verification in the hub first
+    }
+    const prof = await sb.from("profiles").select("organization_id, role")
+      .eq("user_id", data.session.user.id).maybeSingle();
+    if (prof.error || !prof.data) return null;
+    who = { userId: data.session.user.id, organization_id: String(prof.data.organization_id), role: String(prof.data.role) };
+    // fully confirmed by the server: remembered on the device, and told to the page (its menus
+    // follow the role — accountRole.ts)
+    keepProfile({ ...who, display_name: "" });
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("opsmatrix:role"));
   }
-  const prof = await sb.from("profiles").select("organization_id, role")
-    .eq("user_id", data.session.user.id).maybeSingle();
-  if (prof.error || !prof.data) return null;
   const engine = new SyncEngine({
     sb,
-    orgId: prof.data.organization_id,
-    userId: data.session.user.id,
-    role: String(prof.data.role),
-    onConflict: async () =>
-      confirm(
-        "This data was changed on another device since this one last synced.\n\n" +
-        "OK = load the newest version (recommended)\nCancel = keep THIS device's version"
-      ) ? "server" : "local",
+    orgId: who.organization_id,
+    userId: who.userId,
+    role: who.role,
     onState: deps.onState
   });
-  await engine.start();
+  // not waited for: with no connection the first look can take a long time to give up
+  void engine.start();
   return engine;
+}
+
+/** the API key inside opsmatrix_v7 never leaves the device — and never leaves it when a merged copy comes in */
+function keepDeviceKey(currentRaw: string | null, incoming: string): string {
+  try {
+    const key = currentRaw ? JSON.parse(currentRaw)?.settings?.maxApiKey : undefined;
+    if (!key) return incoming;
+    const v7 = JSON.parse(incoming);
+    if (!v7 || typeof v7 !== "object") return incoming;
+    v7.settings = { ...(v7.settings ?? {}), maxApiKey: key };
+    return JSON.stringify(v7);
+  } catch { return incoming; }
+}
+
+/** push_workspace isn't in this database yet (migration 0006 not run) */
+function rpcMissing(err: { code?: string; message?: string } | null): boolean {
+  if (!err) return false;
+  const msg = String(err.message ?? "");
+  return err.code === "PGRST202" || err.code === "42883" ||
+    (/push_workspace/.test(msg) && /(not find|does not exist|schema cache)/i.test(msg));
 }
 
 export class SyncEngine {
   private timer: number | null = null;
+  private retry: number | null = null;
   private running = false;
   private stopped = false;
+  private baseSeeded = false;
   private opts: SyncEngineOptions;
+  private base: BaseStore;
+  private store: Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-  constructor(opts: SyncEngineOptions) { this.opts = opts; }
+  constructor(opts: SyncEngineOptions) {
+    this.opts = opts;
+    this.base = opts.base ?? deviceBase();
+    this.store = opts.storage ?? localStorage;
+  }
 
   /** initial reconcile, then background ticks; resolves after the first sync */
   async start(): Promise<void> {
     await this.tick();
-    this.timer = window.setInterval(() => { void this.tick(); }, TICK_MS);
+    if (this.stopped) return;
+    this.timer = window.setInterval(() => { void this.tick(); }, this.opts.tickMs ?? TICK_MS);
     document.addEventListener("visibilitychange", this.onHide);
+    // the connection is back (Josh, 2026-12-07: long stretches offline): don't wait for the next look
+    window.addEventListener("online", this.onOnline);
+    window.addEventListener("offline", this.onOffline);
   }
 
   stop() {
     this.stopped = true;
     if (this.timer !== null) window.clearInterval(this.timer);
-    document.removeEventListener("visibilitychange", this.onHide);
+    if (this.retry !== null) window.clearTimeout(this.retry);
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onHide);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", this.onOnline);
+      window.removeEventListener("offline", this.onOffline);
+    }
   }
 
   private onHide = () => {
     if (document.visibilityState === "hidden") void this.tick();
   };
 
+  private onOnline = () => { renewSignInNow(this.opts.sb); void this.tick(); };
+  /** say so at once — the next look at the server can take half a minute to give up */
+  private onOffline = () => { this.setState("offline"); };
+
   /** push-now (used before sign-out) */
   async flush(): Promise<void> { await this.tick(); }
 
+  /** one look at the server, now (tests drive the engine with this) */
+  async syncNow(): Promise<void> { await this.tick(); }
+
   private setState(s: SyncState, detail?: string) { this.opts.onState?.(s, detail); }
+
+  private collect() { return collectWorkspace((k) => this.store.getItem(k)); }
+  private loadMeta(): SyncMeta | null {
+    try {
+      const m = JSON.parse(this.store.getItem(SYNC_META_KEY) ?? "null");
+      return m && typeof m.rev === "number" && typeof m.fingerprint === "string"
+        ? { rev: m.rev, fingerprint: m.fingerprint, hashes: m.hashes ?? {}, at: typeof m.at === "string" ? m.at : undefined }
+        : null;
+    } catch { return null; }
+  }
+  private saveMeta(meta: SyncMeta) {
+    this.store.setItem(SYNC_META_KEY, JSON.stringify({ ...meta, at: new Date().toISOString() }));
+  }
+
+  /**
+   * A scheduler's device: put back anything in the main store this login may not change (a deleted
+   * room, the shifts, a setting — roleGuard.ts), on the device itself, before anything is sent.
+   * Only against a last-agreed copy that is known to be the server's at the rev this device holds.
+   * True = the device's copy was corrected.
+   */
+  private async guard(stores: Record<string, string>, meta: SyncMeta | null): Promise<boolean> {
+    if (!isGuarded(this.opts.role) || !meta) return false;
+    const cur = stores[MAIN_STORE];
+    if (cur === undefined) return false;
+    const base = await this.base.get(MAIN_STORE);
+    if (base === null || storeHash(base) !== meta.hashes[MAIN_STORE]) return false;
+    const g = guardMainStore(cur, base);
+    if (g.content === cur) return false;
+    // ── nothing waits from here: no edit can land between the check and the write ──
+    if (this.collect().stores[MAIN_STORE] !== cur) return false; // edited meanwhile — next look
+    this.store.setItem(MAIN_STORE, keepDeviceKey(this.store.getItem(MAIN_STORE), g.content));
+    try { this.opts.onGuard?.(g.fixed); } catch { /* telling is a courtesy */ }
+    let shown: boolean | void = false;
+    try { shown = this.opts.onApplied?.([MAIN_STORE]); } catch { shown = false; }
+    if (shown !== true) reloadWhenSaved();
+    return true;
+  }
+
+  /** another device got in first, or this device was edited mid-sync: look again shortly */
+  private soon() {
+    if (this.stopped || this.retry !== null || typeof window === "undefined") return;
+    this.retry = window.setTimeout(() => { this.retry = null; void this.tick(); }, RETRY_MS);
+  }
 
   private async tick(): Promise<void> {
     if (this.running || this.stopped) return;
     this.running = true;
     try {
       const sb = this.opts.sb;
-      const local = collectWorkspace((k) => localStorage.getItem(k));
-      const localFp = snapshotFingerprint(local.stores);
-      const meta = loadMeta();
+      let local = this.collect();
+      let localFp = snapshotFingerprint(local.stores);
+      let meta = this.loadMeta();
+
+      if (await this.guard(local.stores, meta)) {
+        local = this.collect();
+        localFp = snapshotFingerprint(local.stores);
+      }
+
+      // no connection: say so NOW (the question below can take half a minute to give up while the
+      // sign-in is also due for renewal). It is still asked — a device can be wrong about being
+      // offline, and must never be stuck not syncing because of it.
+      if (typeof navigator !== "undefined" && navigator.onLine === false) this.setState("offline");
 
       const org = await sb.from("organizations").select("state_rev").eq("id", this.opts.orgId).single();
       if (org.error) { this.setState("offline", org.error.message); return; }
@@ -179,23 +321,35 @@ export class SyncEngine {
       if (probe.error) { this.setState("offline", probe.error.message); return; }
       const serverHasData = (probe.data ?? []).length > 0;
 
-      let decision = decideSync({ meta, serverRev, serverHasData, localFingerprint: localFp });
-      if (decision === "conflict") {
-        decision = (await this.opts.onConflict()) === "server" ? "apply-server" : "push";
+      const decision = decideSync({ meta, serverRev, serverHasData, localFingerprint: localFp });
+      // a tablet that synced with the older app has no last-agreed copy yet: while it holds
+      // exactly what it last synced, that IS the copy — keep it before anything changes
+      if (meta && localFp === meta.fingerprint && !this.baseSeeded) {
+        // (also heals a copy left behind by a save that was cut off before it could be written)
+        for (const k of Object.keys(local.stores)) {
+          if (meta.hashes[k] !== storeHash(local.stores[k]) || !mayPush(this.opts.role, k)) continue;
+          const kept = await this.base.get(k);
+          if (kept === null || storeHash(kept) !== meta.hashes[k]) await this.base.set(k, local.stores[k]);
+        }
+        this.baseSeeded = true;
       }
-
       if (decision === "in-sync") { this.setState("synced"); return; }
 
-      if (decision === "apply-server" || decision === "first-pull") {
+      if (decision === "apply-server" || decision === "first-pull" || decision === "conflict") {
+        // the server moved on (or this device is new to the organization): take its copy in —
+        // combined with this device's own unsaved changes when it has some
         this.setState("syncing", "downloading");
-        await this.applyServer(serverRev);
-        this.setState("synced");
-        return;
+        const took = await this.absorb(local.stores, serverRev, decision === "conflict");
+        if (!took) { this.soon(); return; }
+        local = this.collect();
+        localFp = snapshotFingerprint(local.stores);
+        meta = this.loadMeta();
+        if (meta && localFp === meta.fingerprint) { this.setState("synced"); return; }
+        // this device still holds changes the server doesn't: save them, below
       }
 
-      // push / first-push
       if (this.opts.role === "staff") {
-        // RLS would reject the write anyway — say it honestly instead
+        // the server would reject the write anyway — say it honestly instead
         this.setState("view-only");
         return;
       }
@@ -208,26 +362,59 @@ export class SyncEngine {
     }
   }
 
-  private async applyServer(serverRev: number): Promise<void> {
+  /**
+   * Take the server's copy into this device. With `combine`, a store this device also changed is
+   * merged with the server's against the last-agreed copy; otherwise the server's replaces it.
+   * False = something moved while it was being fetched; nothing was written, try again.
+   */
+  private async absorb(localStores: Record<string, string>, serverRev: number, combine: boolean): Promise<boolean> {
     const sb = this.opts.sb;
     const rows = await sb.from("workspaces").select("key, content");
     if (rows.error) throw new Error(rows.error.message);
-    const hashes: Record<string, string> = {};
+    // the rows must be the ones serverRev describes
+    const again = await sb.from("organizations").select("state_rev").eq("id", this.opts.orgId).single();
+    if (again.error) throw new Error(again.error.message);
+    if ((Number(again.data.state_rev) || 0) !== serverRev) return false;
+
+    const server: Record<string, string> = {};
     for (const row of rows.data ?? []) {
-      if (!(WORKSPACE_KEYS as readonly string[]).includes(row.key)) continue;
-      localStorage.setItem(row.key, row.content);
-      hashes[row.key] = storeHash(row.content);
+      if ((WORKSPACE_KEYS as readonly string[]).includes(row.key)) server[row.key] = String(row.content);
     }
-    // the API key stays whatever this device holds — synced rows never carry
-    // one, and healApiKey() reinstates the device key on next load
-    saveMeta({
-      rev: serverRev,
-      fingerprint: snapshotFingerprint(collectWorkspace((k) => localStorage.getItem(k)).stores),
-      hashes
-    });
-    // the app read localStorage at startup; a downloaded workspace needs a
-    // fresh read to be visible — one guarded reload, same pattern as imports
-    reloadWhenSaved();
+    const next: Record<string, string | null> = {};
+    for (const key of WORKSPACE_KEYS) {
+      const l = localStores[key] ?? null;
+      const s = server[key] ?? null;
+      if (s === null) { next[key] = l; continue; }           // the server has no such store: this device's stays
+      // a store this login may not change is the organization's, whatever this device holds
+      next[key] = combine && mayPush(this.opts.role, key) ? mergeStore(await this.base.get(key), l, s) : s;
+    }
+
+    // ── from here to the end of the writes nothing waits: no edit can land in between ──
+    const now = this.collect().stores;
+    if (snapshotFingerprint(now) !== snapshotFingerprint(localStores)) return false; // edited while fetching
+    const written: string[] = [];
+    for (const key of WORKSPACE_KEYS) {
+      const want = next[key];
+      if (want === (localStores[key] ?? null)) continue;
+      if (want === null) this.store.removeItem(key);
+      else this.store.setItem(key, key === "opsmatrix_v7" ? keepDeviceKey(this.store.getItem(key), want) : want);
+      written.push(key);
+    }
+    // this device now holds everything the server had at serverRev (plus its own unsaved changes,
+    // which the fingerprint below — the SERVER's — leaves showing as "still to save")
+    const hashes: Record<string, string> = {};
+    for (const k of Object.keys(server)) hashes[k] = storeHash(server[k]);
+    this.saveMeta({ rev: serverRev, fingerprint: snapshotFingerprint(server), hashes });
+    if (written.length) {
+      // the page shows the new data itself, or is reloaded to read it fresh
+      let shown: boolean | void = false;
+      try { shown = this.opts.onApplied?.(written); } catch { shown = false; }
+      if (shown !== true) reloadWhenSaved();
+    }
+    // ── the base follows LAST: an older base than the device's data only ever merges cautiously;
+    // a newer one would make the server's changes look like this device's deletions ──
+    for (const k of Object.keys(server)) await this.base.set(k, server[k]);
+    return true;
   }
 
   private async push(
@@ -237,17 +424,26 @@ export class SyncEngine {
     serverRev: number
   ): Promise<void> {
     const sb = this.opts.sb;
-    const dirty = changedStores(stores, meta?.hashes ?? {});
+    // a scheduler's device never sends Scope, the floor plans… (roleGuard.ts): whatever it holds
+    // there stays on the device, and is replaced the next time the organization's copy changes
+    const dirty = changedStores(stores, meta?.hashes ?? {}).filter((k) => mayPush(this.opts.role, k));
     if (dirty.length === 0) {
-      // fingerprint moved only because a store vanished locally (rare) —
+      // nothing this device may send (or a store vanished locally — rare):
       // re-baseline the meta without touching the server
       const hashes: Record<string, string> = {};
       for (const k of Object.keys(stores)) hashes[k] = storeHash(stores[k]);
-      saveMeta({ rev: serverRev, fingerprint: localFp, hashes });
+      this.saveMeta({ rev: serverRev, fingerprint: localFp, hashes });
       this.setState("synced");
       return;
     }
-    {
+    // one step on the server: checked against serverRev FIRST, written only if nobody saved since
+    const sending: Record<string, string> = {};
+    for (const k of dirty) sending[k] = stores[k];
+    let newRev: number;
+    const pushed = await sb.rpc("push_workspace", { expected_rev: serverRev, stores: sending });
+    if (pushed.error && rpcMissing(pushed.error)) {
+      // migration 0006 hasn't been run on this database: the old two steps (safe for one device
+      // at a time; two saving in the same second can overwrite each other)
       const rows = dirty.map((key) => ({
         organization_id: this.opts.orgId,
         key,
@@ -257,26 +453,33 @@ export class SyncEngine {
       }));
       const up = await sb.from("workspaces").upsert(rows);
       if (up.error) throw new Error(up.error.message);
+      const bump = await sb.rpc("bump_state_rev", { expected_rev: serverRev });
+      if (bump.error) throw new Error(bump.error.message);
+      newRev = Number(bump.data);
+    } else if (pushed.error) {
+      throw new Error(pushed.error.message);
+    } else {
+      newRev = Number(pushed.data);
     }
-    const bump = await sb.rpc("bump_state_rev", { expected_rev: serverRev });
-    if (bump.error) throw new Error(bump.error.message);
-    const newRev = Number(bump.data);
     if (newRev === -1) {
-      // someone saved between our read and our bump — next tick re-decides
-      this.setState("syncing", "raced — retrying");
+      // another device saved between our look and our save — nothing of ours was written;
+      // the next look takes theirs in, combines, and saves again
+      this.setState("syncing", "combining with another device's changes");
+      this.soon();
       return;
     }
     const hashes = { ...(meta?.hashes ?? {}) };
-    for (const k of dirty) hashes[k] = storeHash(stores[k]);
-    saveMeta({ rev: newRev, fingerprint: localFp, hashes });
-    if (dirty.length > 0) {
-      await sb.from("audit_log").insert({
-        organization_id: this.opts.orgId,
-        user_id: this.opts.userId,
-        action: "workspace_push",
-        detail: { stores: dirty, rev: newRev }
-      });
+    for (const k of Object.keys(stores)) {
+      if (dirty.includes(k) || !mayPush(this.opts.role, k)) hashes[k] = storeHash(stores[k]);
     }
+    this.saveMeta({ rev: newRev, fingerprint: localFp, hashes });
+    for (const k of dirty) await this.base.set(k, stores[k]);
+    await sb.from("audit_log").insert({
+      organization_id: this.opts.orgId,
+      user_id: this.opts.userId,
+      action: "workspace_push",
+      detail: { stores: dirty, rev: newRev }
+    });
     this.setState("synced");
   }
 }

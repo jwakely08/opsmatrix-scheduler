@@ -209,12 +209,15 @@ function paidShiftFor(data: ClassicData, sched: ClassicSchedule): { name: string
   const shifts = ((data.v7 as { shifts?: ClassicShift[] }).shifts ?? []).filter((s) => s.active !== false);
   const name = String(sched.shift ?? "").trim();
   const hit = shifts.find((s) => String(s.name ?? "").trim().toLowerCase() === name.toLowerCase());
+  // Until someone changes a shift, Admin Settings → Shifts SHOWS these hours without saving them — so
+  // these must be the same hours, or the printed sheet disagrees with the settings screen (it read
+  // 7:00 AM – 3:00 PM under a screen that said 3:30 PM).
   const fallback: Record<string, [string, string]> = {
-    "1st shift": ["7:00 AM", "3:00 PM"],
-    "2nd shift": ["3:00 PM", "11:00 PM"],
-    "3rd shift": ["11:00 PM", "7:00 AM"]
+    "1st shift": ["7:00 AM", "3:30 PM"],
+    "2nd shift": ["3:00 PM", "11:30 PM"],
+    "3rd shift": ["11:00 PM", "7:30 AM"]
   };
-  const fb = fallback[name.toLowerCase()] ?? ["7:00 AM", "3:00 PM"];
+  const fb = fallback[name.toLowerCase()] ?? ["7:00 AM", "3:30 PM"];
   const start = parseClock(hit?.start) ?? parseClock(fb[0])!;
   const end = parseClock(hit?.end) ?? parseClock(fb[1])!;
   return { name: name || (hit?.name ?? "1st Shift"), start, end };

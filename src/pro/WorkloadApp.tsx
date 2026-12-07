@@ -26,6 +26,7 @@ import {
   type WorkSpace, type WorkNode, type Totals
 } from "./workload";
 import { suggestRoomTypes } from "../bridge/roomTypeSuggest";
+import { aiEnabled } from "./edition";
 import { loadApiKey } from "./classicStore";
 import type { ClassicData, ClassicSpace } from "./classicStore";
 import { syncSpaceMinutes, refreshScheduleCoverage, applyRoomType, applyFloorType, FLOOR_TYPES } from "./classicStore";
@@ -393,9 +394,11 @@ function ValidationTab({ spaces, rules, commit }: {
           </select>
         </label>
         <span className="grow" />
-        <button className="pbtn small" onClick={askMax} disabled={ai.phase === "working"}>
-          {ai.phase === "working" ? "Asking Max…" : "✨ Ask Max about unclassified names"}
-        </button>
+        {aiEnabled && (
+          <button className="pbtn small" onClick={askMax} disabled={ai.phase === "working"}>
+            {ai.phase === "working" ? "Asking Max…" : "✨ Ask Max about unclassified names"}
+          </button>
+        )}
       </div>
 
       {ai.phase === "error" && <p className="warntext">⚠ {ai.msg}</p>}

@@ -20,6 +20,7 @@ import {
   autoTasksFor, tasksAfterFloorChange, typeIdFromLabel, isCarpet, spaceCleanability, includedTasksFor, type Rules
 } from "./rules";
 import { hasGeneralClean } from "./rules";
+import { useCan } from "./roleContext";
 
 const fmt = (n: number) => Math.round(n).toLocaleString();
 
@@ -275,6 +276,7 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit }: {
 }) {
   const [sortF, setSortF] = useState<SortField>("roomNumber");
   const [sortD, setSortD] = useState<1 | -1>(1);
+  const mayDelete = useCan("delete-spaces"); // deleting rooms is the admin's (accountRole.ts)
 
   const sorted = useMemo(() => {
     const val = (sp: ClassicSpace): string | number => {
@@ -343,11 +345,13 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit }: {
                 <td className="rowacts">
                   <button className="pbtn small" title="Edit" onClick={() => onEdit(sp)}>✏</button>
                   <button className="pbtn small" title="Duplicate" onClick={() => act(sp, (d) => { duplicateSpace(d, sp.id); })}>⧉</button>
-                  <button className="pbtn small danger" title="Delete" onClick={() => {
-                    if (confirm(`Delete ${sp.roomNumber || sp.roomName || "this room"}? It comes off every schedule too.`)) {
-                      act(sp, (d) => deleteSpace(d, sp.id));
-                    }
-                  }}>✕</button>
+                  {mayDelete && (
+                    <button className="pbtn small danger" title="Delete" onClick={() => {
+                      if (confirm(`Delete ${sp.roomNumber || sp.roomName || "this room"}? It comes off every schedule too.`)) {
+                        act(sp, (d) => deleteSpace(d, sp.id));
+                      }
+                    }}>✕</button>
+                  )}
                 </td>
               </tr>
             );
@@ -441,6 +445,9 @@ export function SpaceExplorerView({ data, rules, commit, onEdit }: {
   // which building's PICTURE is being chosen (Josh, 2026-09-01: every
   // building tile carries a picture — 8 preloaded renders, or your own photo)
   const [artFor, setArtFor] = useState<string | null>(null);
+  // deleting a building, and its picture (a setting), are the admin's (accountRole.ts)
+  const mayDelete = useCan("delete-spaces");
+  const maySettings = useCan("settings");
   const art = buildingArtMap(data);
 
   const level = path.dept !== null ? "rooms" : path.floor !== null ? "depts" : path.building !== null ? "floors" : "buildings";
@@ -562,11 +569,15 @@ export function SpaceExplorerView({ data, rules, commit, onEdit }: {
                   onClick={() => drill(t.name)}
                   onKeyDown={(e) => { if (e.key === "Enter") drill(t.name); }}>
                   <div className="bldgimg" style={{ backgroundImage: `url(${buildingArtUrl(t.name, art)})` }}>
-                    <button className="bldgart" aria-label="Change this building's picture"
-                      onClick={(e) => { e.stopPropagation(); setArtFor(t.name); }}>🖼 Picture</button>
-                    <button className="bldgdel" aria-label={`Delete ${t.label}`}
-                      title={`Delete ${t.label} — asks first`}
-                      onClick={(e) => { e.stopPropagation(); askDeleteBuilding(t.name, t.label); }}>✕</button>
+                    {maySettings && (
+                      <button className="bldgart" aria-label="Change this building's picture"
+                        onClick={(e) => { e.stopPropagation(); setArtFor(t.name); }}>🖼 Picture</button>
+                    )}
+                    {mayDelete && (
+                      <button className="bldgdel" aria-label={`Delete ${t.label}`}
+                        title={`Delete ${t.label} — asks first`}
+                        onClick={(e) => { e.stopPropagation(); askDeleteBuilding(t.name, t.label); }}>✕</button>
+                    )}
                   </div>
                   <div className="bldgbody">
                     <b>{t.label}</b>

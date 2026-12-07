@@ -4,113 +4,200 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { cloud, authStorageKey } from "./cloud";
-import { SyncEngine, clearSyncMeta, SYNC_META_KEY, SIGNOUT_PENDING_KEY, type SyncState } from "./syncEngine";
+import { schedulesOnly } from "./edition";
+import { SyncEngine, renewSignInNow, clearSyncMeta, SYNC_META_KEY, SIGNOUT_PENDING_KEY, WORKSPACE_APPLIED_EVENT, type SyncState } from "./syncEngine";
 import { WORKSPACE_KEYS } from "./workspaceStore";
+import {
+  offlineIdentity, storedSession, keepProfile, keptProfile, forgetProfile, hasUnsavedWork, within
+} from "./deviceSession";
+import { ROLE_EVENT, roleName } from "./accountRole";
+import { InstallHelp, OfflineReady } from "./InstallHelp";
 
 interface Profile { organization_id: string; role: string; display_name: string }
+interface Who { userId: string; email: string }
 
-type Step = "loading" | "signin" | "mfa-challenge" | "mfa-enroll" | "org-setup" | "ready" | "error";
+type Step = "loading" | "signin" | "mfa-challenge" | "mfa-enroll" | "org-setup" | "ready" | "error"
+  | "cant-confirm"   // signed in on this device, the server can't be reached, and nothing says whose device it is
+  | "other-org";     // this device holds another organization's unsaved work
+
+/** every trace of the organization's data, off this device */
+function sweepDevice() {
+  for (const k of WORKSPACE_KEYS) localStorage.removeItem(k);
+  clearSyncMeta();
+  forgetProfile();
+  localStorage.removeItem(SIGNOUT_PENDING_KEY);
+}
+
+const TIMED_OUT = { data: null, error: { message: "timed out" } } as const;
 
 export default function CloudGate({ children }: { children: React.ReactNode }) {
   const sb = cloud()!;
   const [step, setStep] = useState<Step>("loading");
-  const [session, setSession] = useState<Session | null>(null);
+  const [who, setWho] = useState<Who | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [err, setErr] = useState("");
   const [syncState, setSyncState] = useState<SyncState>("idle");
   const [syncDetail, setSyncDetail] = useState("");
+  // unsaved work is on this device from before the sign-in was lost — say it is safe
+  const [keptWork, setKeptWork] = useState(false);
+  // a scheduler's tablet just had something put back (roleGuard.ts)
+  const [guardNote, setGuardNote] = useState("");
   const engineRef = useRef<SyncEngine | null>(null);
   // did THIS page load walk through sign-in/setup screens? Then the person
   // just signed in — land them on the Dashboard (classic.html), the app's
   // real front page, instead of dropping them into the hub.
   const cameToSignIn = useRef(false);
+  // has the SERVER confirmed who this is, this page load? (false = let in on the device's own word)
+  const confirmed = useRef(false);
+
+  /** into the app, on what this device knows — no waiting on the network (deviceSession.ts) */
+  const enterFromDevice = useCallback((dev: Profile & { userId: string; email: string }) => {
+    setWho({ userId: dev.userId, email: dev.email });
+    setProfile({ organization_id: dev.organization_id, role: dev.role, display_name: dev.display_name });
+    setStep("ready");
+  }, []);
 
   const resolve = useCallback(async (s: Session | null) => {
     setErr("");
     if (!s) {
-      // no session, but this device HAD synced org data (sync meta exists):
-      // finish the sign-out's cleanup here — classic's own autosave can race
-      // the sign-out's clearing, and a shared computer must never keep a
-      // signed-out organization's data. (Never-synced local data is kept.)
-      if (localStorage.getItem(SYNC_META_KEY) !== null ||
-          localStorage.getItem(SIGNOUT_PENDING_KEY) !== null) {
-        for (const k of WORKSPACE_KEYS) localStorage.removeItem(k);
-        clearSyncMeta();
-        localStorage.removeItem(SIGNOUT_PENDING_KEY);
+      if (storedSession()) {
+        // This device IS signed in — the sign-in just can't be renewed right now (no connection).
+        // That is not "signed out": the work on this device stays, and the app opens on it.
+        const dev = offlineIdentity();
+        if (dev) enterFromDevice(dev);
+        else setStep("cant-confirm");
+        return;
       }
-      cameToSignIn.current = true; setStep("signin"); setProfile(null); return;
+      // No sign-in on this device at all. A device that HAD an organization's data is swept clean
+      // — a shared computer must never keep it (classic's own autosave can race the sign-out's
+      // clearing, so it is finished here) — with ONE exception: work that was never uploaded and
+      // that nobody chose to give up (the server ended the sign-in while the device was offline).
+      // That stays until its owner signs back in. (Never-synced local data is kept, as always.)
+      const signedOutOnPurpose = localStorage.getItem(SIGNOUT_PENDING_KEY) !== null;
+      if (signedOutOnPurpose) sweepDevice();
+      else if (localStorage.getItem(SYNC_META_KEY) !== null) {
+        if (hasUnsavedWork()) setKeptWork(true);
+        else sweepDevice();
+      }
+      cameToSignIn.current = true; setWho(null); setProfile(null); setStep("signin");
+      return;
     }
-    setSession(s);
+    setWho({ userId: s.user.id, email: s.user.email ?? "" });
     // MFA: if a verified TOTP factor exists but this session is still aal1,
     // the code must be entered before anything else
-    const aal = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+    const aal = await within(sb.auth.mfa.getAuthenticatorAssuranceLevel(), 8000, TIMED_OUT as never);
     if (!aal.error && aal.data.nextLevel === "aal2" && aal.data.currentLevel !== "aal2") {
       cameToSignIn.current = true;
       setStep("mfa-challenge");
       return;
     }
-    const prof = await sb.from("profiles").select("organization_id, role, display_name")
-      .eq("user_id", s.user.id).maybeSingle();
-    if (prof.error) { setErr(prof.error.message); setStep("error"); return; }
+    const prof = await within(
+      sb.from("profiles").select("organization_id, role, display_name").eq("user_id", s.user.id).maybeSingle(),
+      10000, TIMED_OUT as never);
+    if (prof.error) {
+      // the server can't be asked (weak signal, or it went away mid-question): the device's own
+      // word, if it has one for this very person
+      const dev = offlineIdentity();
+      if (dev && dev.userId === s.user.id) { enterFromDevice(dev); return; }
+      setErr(prof.error.message); setStep("error"); return;
+    }
     if (!prof.data) { cameToSignIn.current = true; setStep("org-setup"); return; }
-    setProfile(prof.data as Profile);
+    const p = prof.data as Profile;
     // directors must have two-step verification — enroll before entering
-    if ((prof.data as Profile).role === "director" &&
-        !(aal.error) && aal.data.nextLevel !== "aal2") {
+    if (p.role === "director" && !(aal.error) && aal.data.nextLevel !== "aal2") {
+      setProfile(p);
       cameToSignIn.current = true;
       setStep("mfa-enroll");
       return;
     }
-    if (cameToSignIn.current) {
-      // fresh sign-in → the Dashboard is the front door
+    // this device holds ANOTHER organization's data (its sign-in was lost, someone else signed in)
+    const before = keptProfile();
+    if (before && before.organization_id !== p.organization_id && localStorage.getItem(SYNC_META_KEY) !== null) {
+      if (hasUnsavedWork()) { setProfile(p); setStep("other-org"); return; }
+      sweepDevice();
+    }
+    setProfile(p);
+    setKeptWork(false);
+    // remembered on the device: who this is, for the next time the server can't be asked
+    keepProfile({ userId: s.user.id, organization_id: p.organization_id, role: p.role, display_name: p.display_name ?? "" });
+    confirmed.current = true;
+    window.dispatchEvent(new CustomEvent(ROLE_EVENT));
+    if (cameToSignIn.current && !schedulesOnly) {
+      // fresh sign-in → the Dashboard is the front door (the schedules edition has no Dashboard:
+      // it stays here, on Max Schedules)
       window.location.replace("./classic.html");
       return;
     }
+    cameToSignIn.current = false;
     setStep("ready");
-  }, [sb]);
+  }, [sb, enterFromDevice]);
 
   useEffect(() => {
-    void sb.auth.getSession().then(({ data }) => resolve(data.session));
-    const { data: sub } = sb.auth.onAuthStateChange((event, s) => {
-      if (event === "SIGNED_OUT") { setSession(null); setProfile(null); setStep("signin"); }
-      else if (event === "SIGNED_IN") void resolve(s);
+    // A device that knows who it belongs to opens AT ONCE — renewing the sign-in can take half a
+    // minute to give up when there is no connection, and a weak one is worse. The server's word
+    // follows as soon as it can be had.
+    const dev = localStorage.getItem(SIGNOUT_PENDING_KEY) === null ? offlineIdentity() : null;
+    if (dev) enterFromDevice(dev);
+    const check = () => sb.auth.getSession().then(({ data }) => {
+      if (data.session) return resolve(data.session);
+      if (!dev || !storedSession()) return resolve(null);
+      return undefined; // still offline: stay in, on the device's word
     });
-    return () => sub.subscription.unsubscribe();
+    void check();
+    const { data: sub } = sb.auth.onAuthStateChange((event, s) => {
+      if (event === "SIGNED_OUT") void resolve(null);
+      else if (event === "SIGNED_IN") void resolve(s);
+      else if (event === "TOKEN_REFRESHED" && s && !confirmed.current) void resolve(s);
+    });
+    // the connection is back: have the server confirm who this is (a role can change)
+    const online = () => { renewSignInNow(sb); void sb.auth.getSession().then(({ data }) => { if (data.session) void resolve(data.session); }); };
+    window.addEventListener("online", online);
+    return () => { sub.subscription.unsubscribe(); window.removeEventListener("online", online); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // the sync engine runs exactly while the app is visible
   useEffect(() => {
-    if (step !== "ready" || !session || !profile) return;
+    if (step !== "ready" || !who || !profile) return;
     const engine = new SyncEngine({
       sb,
       orgId: profile.organization_id,
-      userId: session.user.id,
+      userId: who.userId,
       role: profile.role,
-      onConflict: async () =>
-        confirm(
-          "This data was changed on another device since this one last synced.\n\n" +
-          "OK = load the newest version (recommended)\nCancel = keep THIS device's version"
-        ) ? "server" : "local",
+      // another device's changes just landed in this device's storage: a screen that can show them
+      // without restarting says so (the hub's maps and lists — MapsApp); otherwise the page reloads
+      onApplied: (keys) => {
+        const ev = new CustomEvent(WORKSPACE_APPLIED_EVENT, { detail: { keys }, cancelable: true });
+        return !window.dispatchEvent(ev);
+      },
+      onGuard: (fixed) => setGuardNote("This login can't delete rooms or change settings — " + fixed.join("; ") + "."),
       onState: (s, d) => { setSyncState(s); setSyncDetail(d ?? ""); }
     });
     engineRef.current = engine;
     void engine.start();
     return () => { engine.stop(); engineRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, profile?.organization_id, session?.user.id]);
+  }, [step, profile?.organization_id, profile?.role, who?.userId]);
 
   const signOut = async () => {
-    if (!confirm("Sign out? Synced data is removed from this device (it stays safe in your organization's account).")) return;
-    await engineRef.current?.flush();
+    try { await within(engineRef.current?.flush() ?? Promise.resolve(), 15000, undefined); } catch { /* asked below */ }
+    // Signing out sweeps the device. Work that hasn't reached the organization would go with it —
+    // offline for a week, that is a week of work. Never without the person saying so, knowing it.
+    if (hasUnsavedWork()) {
+      if (!confirm("STOP — this device has work that has NOT been uploaded yet (it is offline, or the upload has not finished).\n\n" +
+        "Signing out now ERASES that work for good.\n\n" +
+        "Press Cancel, connect to the internet and wait for “Saved to your organization”.\n\n" +
+        "Press OK only if you want to sign out and lose it.")) return;
+    } else if (!confirm("Sign out? Synced data is removed from this device (it stays safe in your organization's account).")) return;
     engineRef.current?.stop();
     localStorage.setItem(SIGNOUT_PENDING_KEY, "1");
-    try { await sb.auth.signOut(); } catch { /* still sign out locally */ }
+    try { await within(sb.auth.signOut(), 8000, undefined as never); } catch { /* still sign out locally */ }
     const authKey = authStorageKey();
     if (authKey) localStorage.removeItem(authKey);
     // a shared computer must not keep the previous org's data
     for (const k of WORKSPACE_KEYS) localStorage.removeItem(k);
     clearSyncMeta();
+    forgetProfile();
     window.location.reload();
   };
 
@@ -119,17 +206,43 @@ export default function CloudGate({ children }: { children: React.ReactNode }) {
       <>
         {children}
         <SyncPill state={syncState} detail={syncDetail} onSignOut={signOut}
-          email={session?.user.email ?? ""} role={profile?.role ?? ""} sb={sb} />
+          email={who?.email ?? ""} role={profile?.role ?? ""} sb={sb}
+          guardNote={guardNote} onGuardNoteSeen={() => setGuardNote("")} />
       </>
     );
   }
+  const retry = () => { setStep("loading"); void sb.auth.getSession().then(({ data }) => resolve(data.session)); };
   return (
     <div className="authshell">
       <div className="authcard">
         <h1>OpsMatrix</h1>
         {step === "loading" && <p className="pnote">Loading…</p>}
-        {step === "error" && <p className="warntext">⚠ {err} — refresh to try again.</p>}
-        {step === "signin" && <SignIn sb={sb} />}
+        {step === "error" && (<>
+          <p className="warntext">⚠ {err}</p>
+          <button className="pbtn primary wide" onClick={retry}>Try again</button>
+        </>)}
+        {step === "cant-confirm" && (<>
+          <h2>No connection</h2>
+          <p className="pnote">This device is signed in, but OpsMatrix needs to reach the internet once to confirm
+            whose it is. Anything already on this device is safe. Connect, then try again.</p>
+          <button className="pbtn primary wide" onClick={retry}>Try again</button>
+        </>)}
+        {step === "other-org" && (<>
+          <h2>This device holds someone else's unsaved work</h2>
+          <p className="pnote">Work from a different organization was never uploaded from this device. Sign in with
+            that organization's login to save it — or erase it to carry on with this one.</p>
+          <button className="pbtn primary wide" onClick={() => { void sb.auth.signOut(); }}>Sign out — I'll use the other login</button>
+          <button className="pbtn wide danger" onClick={() => {
+            if (!confirm("Erase the unsaved work on this device for good?")) return;
+            sweepDevice();
+            retry();
+          }}>Erase that work and continue</button>
+        </>)}
+        {step === "signin" && (<>
+          {keptWork && <p className="pnote keysaved">✓ The work on this device is safe. Sign in again and it uploads by itself.</p>}
+          <SignIn sb={sb} />
+          <InstallHelp />
+        </>)}
         {step === "mfa-challenge" && <MfaChallenge sb={sb} onDone={() => void sb.auth.getSession().then(({ data }) => resolve(data.session))} />}
         {step === "mfa-enroll" && <MfaEnroll sb={sb} onDone={() => void sb.auth.getSession().then(({ data }) => resolve(data.session))} />}
         {step === "org-setup" && <OrgSetup sb={sb} onDone={() => void sb.auth.getSession().then(({ data }) => resolve(data.session))} />}
@@ -329,19 +442,31 @@ function OrgSetup({ sb, onDone }: { sb: SupabaseClient; onDone: () => void }) {
 }
 
 // ── the little status pill: sync state + sign out, never in the way ─────────
-function SyncPill({ state, detail, email, role, sb, onSignOut }: {
+function lastInStep(): string {
+  try {
+    const at = JSON.parse(localStorage.getItem(SYNC_META_KEY) ?? "null")?.at;
+    if (!at) return "";
+    const d = new Date(at);
+    const today = new Date().toDateString() === d.toDateString();
+    return (today ? "today " : d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }) + ", ") +
+      d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  } catch { return ""; }
+}
+
+function SyncPill({ state, detail, email, role, sb, onSignOut, guardNote, onGuardNoteSeen }: {
   state: SyncState; detail: string; email: string; role: string;
   sb: SupabaseClient; onSignOut: () => void;
+  guardNote: string; onGuardNoteSeen: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [inviteRole, setInviteRole] = useState<"supervisor" | "staff">("staff");
+  const [inviteRole, setInviteRole] = useState<"supervisor" | "staff">("supervisor");
   const [inviteCode, setInviteCode] = useState("");
   const [inviteMsg, setInviteMsg] = useState("");
   const label =
     state === "synced" ? "☁ Saved to your organization" :
     state === "syncing" ? "☁ Saving…" :
     state === "view-only" ? "👁 View-only account" :
-    state === "offline" ? "⚠ Offline — changes stay on this device until the connection returns" :
+    state === "offline" ? "📴 Offline — your work is saved on this device and uploads when you're back online" :
     state === "error" ? "⚠ Sync problem" : "☁";
 
   const makeInvite = async () => {
@@ -350,24 +475,36 @@ function SyncPill({ state, detail, email, role, sb, onSignOut }: {
     if (r.error) setInviteMsg(r.error.message);
     else setInviteCode(String(r.data));
   };
+  const waiting = open && state !== "synced" && state !== "view-only" && hasUnsavedWork();
+  const last = open ? lastInStep() : "";
 
   return (
     <div className={"syncpill " + state}>
+      {guardNote && (
+        <p className="syncpill-note" role="status">
+          ↩ {guardNote} <button className="plink" onClick={onGuardNoteSeen}>OK</button>
+        </p>
+      )}
       <button onClick={() => setOpen(!open)}>{label}</button>
       {open && (
         <div className="syncpill-menu">
-          <p>{email}{role ? ` · ${role}` : ""}</p>
+          <p>{email}{role ? ` · ${roleName(role) || role}` : ""}</p>
           {state === "error" && detail && <p className="warntext">{detail}</p>}
+          {waiting && <p className="warntext">Changes on this device are waiting to upload. Don't sign out until this says “Saved”.</p>}
+          {last && <p>Last in step with your organization: {last}</p>}
           {role === "director" && (
             <div className="invitebox">
               <b>Invite a teammate</b>
               <div className="prow">
                 <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value as "supervisor" | "staff")}>
-                  <option value="staff">staff (view-only)</option>
-                  <option value="supervisor">supervisor (edits schedules)</option>
+                  <option value="supervisor">Scheduler</option>
+                  <option value="staff">View only</option>
                 </select>
                 <button className="pbtn small primary" onClick={() => void makeInvite()}>Create code</button>
               </div>
+              <p className="pnote">{inviteRole === "supervisor"
+                ? "Scheduler: rooms and schedules. No Scope, no Admin Settings, no importing, no deleting."
+                : "View only: can look, can't change anything."}</p>
               {inviteCode && (
                 <p className="pnote keysaved">
                   Code: <code>{inviteCode}</code>{" "}
@@ -378,6 +515,8 @@ function SyncPill({ state, detail, email, role, sb, onSignOut }: {
               {inviteMsg && <p className="warntext">⚠ {inviteMsg}</p>}
             </div>
           )}
+          <OfflineReady />
+          <InstallHelp compact />
           <button className="pbtn small" onClick={onSignOut}>Sign out</button>
         </div>
       )}

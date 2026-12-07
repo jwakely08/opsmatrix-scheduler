@@ -6,6 +6,13 @@
     <title>OpsMatrix — Max Schedules</title>
     <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
     <meta name="theme-color" content="#0f172a" />
+    <!-- add to the home screen and it is an app: full screen, its own icon, works offline (public/sw.js) -->
+    <link rel="manifest" href="./opsmatrix.webmanifest" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="OpsMatrix" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <!-- before anything can save: makes room when this device's storage is full -->
     <script src="./storage-room.js"></script>
   </head>
