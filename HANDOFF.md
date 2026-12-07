@@ -1003,7 +1003,7 @@ Josh: *"I wanna do it web based so we can have two different logins… I wanna d
 
 Josh: *"I want this installed on my iPad, and another on another iPad. I want my login to have the admin access, and the second login to have just scheduling access — can't change any of the scope or the admin settings, can't delete buildings or floor plans or anything. I want the ability to work offline without losing information, and upload when it goes back online; there may be periods where I work offline for a long time."*
 
-**STATUS: 759 tests green; proven in a real browser against a stand-in sign-in service in front of the REAL database rules (Postgres 16 with migrations 0001–0007): two logins side by side, network pulled, sign-in expired, edits made offline, reconnect, server-ended sign-in, clean sign-out. NOT yet run against the real Supabase — migration 0007 must be run there first (below).**
+**STATUS: 761 tests green; proven in a real browser against a stand-in sign-in service in front of the REAL database rules (Postgres 16 with migrations 0001–0007): two logins side by side, network pulled, sign-in expired, edits made offline, reconnect, server-ended sign-in, clean sign-out. NOT yet run against the real Supabase — migration 0007 must be run there first (below).**
 
 ### The two logins — no new database role
 `director` = **Admin** (everything). `supervisor` = **Scheduler**. `staff` = View only. (`roleName()` in `src/pro/accountRole.ts` — the words the app shows.) What a login may do is ONE table, `can(role, ability)`:
@@ -1031,7 +1031,7 @@ Now (`src/pro/deviceSession.ts`, `CloudGate.tsx`, `syncEngine.ts`, `src/bridge/f
 - **The pill** says `📴 Offline — your work is saved on this device and uploads when you're back online` the moment the connection drops; opened, it shows who is signed in and as what, "waiting to upload", "Last in step with your organization: …", and **✓ Ready to work offline on this device**.
 
 ### The app itself is on the device — `public/sw.js` (rewritten)
-`npm run build` now ends with `scripts/offline-list.cjs`, which stamps `dist/sw.js` with the build id and the list of EVERY file in the build (~50 files, ~9 MB). The worker saves them all on install; pages are network-first with a 4-second fallback to the saved copy (so a new deploy still shows up at once); hashed `/assets/` are cache-first; other origins and non-GET are never touched. `InstallHelp.tsx` → `OfflineReady` asks the worker how far along it is. The hub now registers the worker too (`mapsMain.tsx`, built sites only) and asks for persistent storage. For the schedules edition the worker's home page and the manifest's `start_url` are `maps.html`.
+`npm run build` now ends with `scripts/offline-list.cjs`, which stamps `dist/sw.js` with the build id and the list of EVERY file in the build (~50 files, ~9 MB). The worker saves them all on install; pages are network-first with a 4-second fallback to the saved copy (so a new deploy still shows up at once); hashed `/assets/` are cache-first; other origins and non-GET are never touched. `InstallHelp.tsx` → `OfflineReady` asks the worker how far along it is. The hub now registers the worker too (`mapsMain.tsx`, built sites only) and asks for persistent storage. **Cloudflare Pages serves `maps.html` at `/maps` and answers the `.html` address with a 308** — a browser refuses to open a page from an answer that arrived by a redirect, so the worker keeps each page as a plain copy under BOTH addresses (`plain()`, `pageKeys()`); without that the two main pages are never saved and "Ready to work offline" never shows on the sign-in sites. A local static server does NOT redirect like that — test offline against one that does (`offlineList.test.ts` covers the two helpers). For the schedules edition the worker's home page and the manifest's `start_url` are `maps.html`.
 
 ### Installing on an iPad
 There is no store and no download: Safari → Share → **Add to Home Screen** → open OpsMatrix **from the icon** and sign in there (the icon has its own storage, separate from Safari — and unlike Safari, iPadOS does not clear it after a week unused). `InstallHelp.tsx` says this under the sign-in and in the pill; `maps.html` carries the manifest + apple meta tags.
@@ -1049,7 +1049,7 @@ Not in the repo (they need a scratch Postgres): a stand-in for Supabase auth + R
 ## 13. BUILD & DEPLOY WORKFLOW
 
 ```
-npm test                                      # 759 tests must stay green
+npm test                                      # 761 tests must stay green
 npm run build:classic                         # rebuild public/classic.html (after fusion/bridge/rules changes!)
 npm run build                                 # MPA: index.html + maps.html
 git add -A && git commit && git push          # Pages deploys automatically (~35s)
