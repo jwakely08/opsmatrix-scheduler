@@ -41995,6 +41995,22 @@ ReactDOM.createRoot(document.getElementById('app-root')).render(/*#__PURE__*/Rea
           wiBtn.addEventListener("click", function () { window.location.href = "./maps.html#workload"; });
           b.parentNode.insertBefore(wiBtn, b.nextSibling);
         }
+        // …and, on the sign-in sites, ＋ add a teammate (Josh, 2026-12-07: "I was in my admin
+        // settings and I didn't see add a teammate"). The card itself lives on the hub
+        // (AddTeammate.tsx, beside the status pill) — this takes the Admin straight to it, open.
+        if (!document.getElementById("fusion-admin-teammate") && b.parentNode &&
+            window.OpsMatrixFusion && window.OpsMatrixFusion.cloudConfigured && roleCan("settings")) {
+          var tmBtn = document.createElement("button");
+          tmBtn.id = "fusion-admin-teammate";
+          tmBtn.type = "button";
+          tmBtn.className = b.className;
+          tmBtn.textContent = "＋ add a teammate";
+          tmBtn.addEventListener("click", function () {
+            try { sessionStorage.setItem("opsmatrix_open_teammate", "1"); } catch (e) { /* the pill still has it */ }
+            window.location.href = "./maps.html";
+          });
+          b.parentNode.appendChild(tmBtn);
+        }
         // …and Exporting (§12g): any slice of the inventory out as Excel —
         // a readable report, or a file ⬆ Import takes back losslessly
         if (!document.getElementById("fusion-admin-export") && b.parentNode) {
