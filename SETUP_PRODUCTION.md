@@ -214,7 +214,22 @@ staff console — only you can reach it, behind your dashboard MFA.
   Users → **Add user** → email + a generated password + "Auto Confirm User".
   Hand them the credentials; on first sign-in they create their organization
   and are required to set up two-step verification.
-- **Their teammates:** two halves, both required — YOU create the login the
+- **Their teammates — from inside the app (2026-12-07):** the Admin opens the ☁
+  status pill → **＋ Add a teammate** → name, email, Scheduler or View only, a
+  suggested password → **Create login**. The teammate signs in and is in the
+  organization: no dashboard, no code. This needs the `create-teammate` server
+  function switched on ONCE per Supabase project (it has no secrets of its own):
+  - from a computer with the repo:
+    `npx supabase@latest functions deploy create-teammate --no-verify-jwt --project-ref <PROJECT_REF>`
+  - or from any browser, an iPad included: Supabase dashboard → **Edge
+    Functions** → deploy a new function **via the editor** → name it exactly
+    `create-teammate` → paste the whole of
+    `supabase/functions/create-teammate/index.ts` → Deploy. If the function's
+    settings show a "Verify JWT" switch, turn it OFF (the function checks the
+    caller itself: a two-step-verified director, own organization only).
+  Until it is switched on, the form says so in plain words and opens the
+  invite-code way below, which keeps working.
+- **Their teammates — the older way:** two halves, both required — YOU create the login the
   same way, and THEIR DIRECTOR creates an invite code in the app (the ☁
   status pill, bottom-right → **Invite a teammate** → pick supervisor/staff
   → code). The teammate signs in with the credentials and enters the code;
