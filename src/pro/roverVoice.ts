@@ -10,8 +10,17 @@
 //   • go silently deaf after a sentence — no error, no end, the mic light still on;
 //   • end the instant it starts, forever, when it can't run at all.
 // So this class does not wait for the device to say a sentence is finished: words that have not
-// changed for a moment HAVE been said. And it never trusts one session for long: each room gets a
-// new recognizer, and one that has gone quiet after speech is told to stop and start over.
+// changed for a moment HAVE been said. And it never trusts one recognizer for long: each room gets
+// a new one, and so does every tap on the mic button and every tap on the screen while it's quiet.
+//
+// (2026-12-08, later the same day, Josh on the iPad: "it's listening better", but after tapping
+// something it "just stops listening altogether, even though it's on" until the room is closed
+// and opened again — and "it can't take the same command twice". The first version of this file
+// told a quiet session to stop and start over every 2.5 s, which was a guess and is GONE: nothing
+// here restarts a recognizer on a timer any more. The second complaint was real and was in
+// take(): a device that re-uses one result for every sentence had each new sentence treated as a
+// correction of the last one, and the same words said again treated as the device repeating
+// itself.)
 //
 // Two ways of switching on are known to work on Josh's iPads (they ran from September to December):
 // a NEW recognizer when a room is tapped, and the SAME recognizer switched straight back on when
@@ -34,6 +43,12 @@ export interface RecognizerLike {
   onresult: ((e: RecognizerEvent) => void) | null;
   onend: (() => void) | null;
   onerror: ((e: { error: string }) => void) | null;
+  // the device's own account of the microphone, where it gives one (only ever logged, and watched
+  // for sound that ends while the session says it is still running)
+  onaudiostart?: (() => void) | null;
+  onaudioend?: (() => void) | null;
+  onspeechstart?: (() => void) | null;
+  onspeechend?: (() => void) | null;
   start: () => void;
   stop: () => void;
   abort?: () => void;
@@ -70,11 +85,6 @@ export interface VoiceOptions {
   now?: () => number;
   /** ask the recognizer for this many guesses per sentence; unset leaves it alone (an iPad's is steadier that way) */
   alternatives?: number;
-  /**
-   * Start a recognizer over when it has heard speech and then nothing for this long (an iPad's can
-   * go deaf without saying so). Unset = only one that failed to finish its own sentence is.
-   */
-  freshAfterMs?: number;
   /** a line for the "what the mic heard" log — what the device really did, in order */
   onLog?: (line: string) => void;
 }
@@ -84,9 +94,11 @@ export const QUIET_MS = 15000;
 /** words that have not changed for this long have been said, whether or not the device says "finished" */
 export const SETTLE_MS = 1100;
 /** a repeat or a longer version of the last sentence, this soon after it, is the same sentence */
-const SAME_SENTENCE_MS = 2500;
-/** a recognizer that left a sentence unfinished, then heard nothing this long, is started over */
-const UNFINISHED_FRESH_MS = 2500;
+const SAME_SENTENCE_MS = 1200;
+/** a device correcting a sentence does it this soon after; later, different words are a new sentence */
+const CORRECTION_MS = 4000;
+/** a tap gives the mic a new recognizer only when nothing has been heard for this long (one that is hearing is left alone) */
+const REARM_QUIET_MS = 2500;
 /** told to stop, it has this long to say it has — then it is replaced */
 const STOP_WAIT_MS = 1500;
 /** a session that ends this fast didn't really run */
@@ -141,14 +153,19 @@ export class RoverVoice {
   // ── this session (one run of one recognizer) ──
   private sessionStartedAt = 0;
   private started = false;
-  /** per result of this session: the words already handed over (as written, and squashed), and where its current sentence starts */
-  private said = new Map<number, { text: string; sq: string; from: number }>();
+  /**
+   * per result of this session: the words already handed over (as written, and squashed), where
+   * its current sentence starts, when — and whether the result has shown other words since
+   * (`moved`: the same words coming back after that were SAID again, not handed over twice)
+   */
+  private said = new Map<number, { text: string; sq: string; from: number; at: number; moved: boolean }>();
   private lastIdx: number | null = null;
   /** words heard but not handed over yet, and since when they have not changed */
   private live: { idx: number; raw: string; text: string; since: number } | null = null;
   private lastResultAt = 0;
   private heardInSession = false;
-  private unfinished = false;
+  /** when the device said its sound ended (0 = it hasn't) — a session should end right after */
+  private audioEndedAt = 0;
   /** when this session was told to stop so it can start over (0 = it wasn't) */
   private stopAskedAt = 0;
 
@@ -197,7 +214,29 @@ export class RoverVoice {
     this.lastFinal = null;
     this.live = null;
     this.lastHeardAt = this.now();
-    if (this.wanted) { this.log("new room"); this.fresh(); }
+    if (!this.wanted) return;
+    // a tap on the room has just given it one (rearm) — not two in a row
+    if (this.rec && !this.heardInSession && this.now() - this.sessionStartedAt < 400) return;
+    this.log("new room");
+    this.fresh();
+  }
+
+  /**
+   * The walker tapped the screen. If the mic is on and has heard nothing for a moment, it gets a
+   * brand-new recognizer — the one way of switching on that has always worked on an iPad is a new
+   * recognizer right after a tap, and a recognizer can go deaf without saying so. One that is
+   * plainly hearing is left alone.
+   */
+  rearm(): void {
+    if (!this.wanted) return;
+    const now = this.now();
+    if (this.live || (this.heardInSession && now - this.lastResultAt < REARM_QUIET_MS)) return;
+    if (this.rec && now - this.sessionStartedAt < 1000) return; // it only just came on
+    this.log("tap — a new recognizer");
+    this.lastHeardAt = now;
+    this.startFails = 0;
+    this.fastEnds = 0;
+    this.fresh();
   }
 
   /** words said but not handed over yet are handed over NOW (the walker is leaving the room) */
@@ -213,6 +252,7 @@ export class RoverVoice {
   private drop(rec: RecognizerLike | null) {
     if (!rec) return;
     rec.onstart = rec.onresult = rec.onend = rec.onerror = null;
+    try { rec.onaudiostart = rec.onaudioend = rec.onspeechstart = rec.onspeechend = null; } catch { /* not there */ }
     try { if (rec.abort) rec.abort(); else rec.stop(); } catch { /* already stopped */ }
   }
 
@@ -246,7 +286,6 @@ export class RoverVoice {
     if (this.live && now - this.live.since >= SETTLE_MS) {
       const l = this.live;
       this.live = null;
-      this.unfinished = true;
       this.log("settled: “" + l.raw + "”");
       this.take(l.idx, [l.raw]);
       this.opts.onInterim("");
@@ -260,18 +299,14 @@ export class RoverVoice {
       this.fresh();
       return;
     }
-    // heard speech, then nothing: an iPad's recognizer can go deaf without a word — start it over
-    // while nobody is talking (one that left its own sentence unfinished always is). It is told to
-    // stop, and comes straight back on when it says it has; one that doesn't answer is replaced.
+    // The device said its sound ended, but not that the session did: the session is dead. Tell it
+    // to stop (it comes straight back on when it answers); one that doesn't answer is replaced.
     if (this.rec && this.stopAskedAt) {
       if (now - this.stopAskedAt >= STOP_WAIT_MS) { this.log("it did not stop — a new recognizer"); this.fresh(); }
-    } else if (this.rec && this.heardInSession && !this.live) {
-      const after = this.unfinished ? UNFINISHED_FRESH_MS : this.opts.freshAfterMs;
-      if (after !== undefined && now - this.lastResultAt >= after) {
-        this.log("quiet after speech — starting the recognizer over");
-        this.stopAskedAt = now;
-        try { this.rec.stop(); } catch { /* it will be replaced */ }
-      }
+    } else if (this.rec && this.audioEndedAt && now - this.audioEndedAt >= STOP_WAIT_MS) {
+      this.log("the sound ended but the session didn't — starting it over");
+      this.stopAskedAt = now;
+      try { this.rec.stop(); } catch { /* it will be replaced */ }
     }
     if (!this.opts.keepOpen() && now - this.lastHeardAt >= (this.opts.quietMs ?? QUIET_MS)) this.shut("off", "quiet");
   }
@@ -291,9 +326,16 @@ export class RoverVoice {
       this.startFails = 0;
       this.setState("listening");
     };
+    try {
+      rec.onaudiostart = () => { if (this.rec === rec) { this.audioEndedAt = 0; this.log("device: sound on"); } };
+      rec.onaudioend = () => { if (this.rec === rec) { this.audioEndedAt = this.now(); this.log("device: sound off"); } };
+      rec.onspeechstart = () => { if (this.rec === rec) this.log("device: speech"); };
+      rec.onspeechend = () => { if (this.rec === rec) this.log("device: speech over"); };
+    } catch { /* a recognizer without them */ }
     rec.onresult = (e) => {
       if (this.rec !== rec) return;
       const now = this.now();
+      this.audioEndedAt = 0;
       this.lastHeardAt = this.lastResultAt = now;
       this.fastEnds = 0;
       this.startFails = 0;
@@ -314,7 +356,7 @@ export class RoverVoice {
         const alts: string[] = [];
         const n = Math.max(1, Number(r.length) || 1);
         for (let k = 0; k < n; k++) {
-          const text = undouble(String(r[k]?.transcript ?? ""));
+          const text = String(r[k]?.transcript ?? "").trim();
           if (text && !alts.includes(text)) alts.push(text);
         }
         if (!alts.length) continue;
@@ -323,9 +365,14 @@ export class RoverVoice {
         this.take(i, alts);
         if (this.rec !== rec) return; // that sentence closed the mic or the room
       }
-      const raw = undouble(open.join(" "));
+      const raw = open.join(" ").replace(/\s+/g, " ").trim();
       const text = norm(raw);
-      if (!text || this.said.get(firstOpen)?.text === text) {
+      // the same words as were handed over from this result: nothing new — unless the result has
+      // shown other words in between, and then they were SAID again
+      const was = text ? this.said.get(firstOpen) : undefined;
+      const same = !!was && (was.text === text || was.sq === squash(text));
+      if (was && !same && !squash(text).startsWith(was.sq)) was.moved = true;
+      if (!text || (same && !was!.moved)) {
         this.live = null;
       } else if (!this.live || this.live.idx !== firstOpen || this.live.text !== text) {
         this.live = { idx: firstOpen, raw, text, since: now };
@@ -383,7 +430,7 @@ export class RoverVoice {
     this.lastIdx = null;
     this.live = null;
     this.heardInSession = false;
-    this.unfinished = false;
+    this.audioEndedAt = 0;
     this.stopAskedAt = 0;
     this.lastResultAt = this.sessionStartedAt;
     this.setState("starting");
@@ -407,11 +454,12 @@ export class RoverVoice {
   /**
    * A result's words, finished or settled → handed over once, as the sentence they belong to.
    *
-   * A result can change after its words were handed over: the device finishes a sentence that had
-   * settled, rewrites it, or — a recognizer that never ends its sentences — keeps adding to one
-   * long run. Words ADDED after a hand-over are a new sentence (they came after a pause; gluing
-   * them on would write "…elevator 3 okay let's go" into the room name). Words CHANGED are the
-   * same sentence again, corrected.
+   * A result can change after its words were handed over, and devices differ in why:
+   *   • the device finishes or rewrites a sentence that had settled — the same sentence, corrected;
+   *   • a recognizer that never ends its sentences keeps ADDING to one long run — the added words
+   *     are a new sentence (gluing them on wrote "…elevator 3 okay let's go" into room names);
+   *   • a recognizer re-uses the one result for every sentence — different words there are a NEW
+   *     sentence, and must not undo the last one; the same words again were said again.
    */
   private take(idx: number, alts: string[]) {
     const text = norm(alts[0]);
@@ -419,36 +467,52 @@ export class RoverVoice {
     const at = this.now();
     const sq = squash(text);
     const prev = this.said.get(idx);
-    if (prev && (prev.text === text || prev.sq === sq)) return; // already handed over (settled, then the device finished it)
     let out = alts;
     let replacesLast = false;
     let from = 0;
-    if (prev) {
+    if (prev && (prev.text === text || prev.sq === sq)) {
+      // handed over already (settled, then the device finished it) — unless the result showed
+      // other words in between: then the walker said the same thing again ("floor type … floor type")
+      if (!prev.moved) return;
+    } else if (prev) {
       const added = sq.startsWith(prev.sq) ? wordsFrom(alts[0], prev.sq.length) : null;
-      if (added !== null) {
+      const midWord = added === null && sq.startsWith(prev.sq);
+      // the sentence being said, before and now — alike enough, and soon enough, to be a correction?
+      const head = prev.sq.slice(0, prev.from);
+      const kept = sq.startsWith(head) ? wordsFrom(alts[0], prev.from) : null;
+      const a = prev.sq.slice(prev.from), b = kept === null ? sq : sq.slice(prev.from);
+      let alike = 0;
+      while (alike < a.length && alike < b.length && a[alike] === b[alike]) alike++;
+      const correction = at - prev.at < CORRECTION_MS && alike >= 0.6 * Math.max(a.length, b.length);
+      if (added !== null && !prev.moved) {
         from = prev.sq.length;
         out = [added];
-      } else {
-        // changed, or longer from the middle of a word ("…two off" → "…two office carpet")
-        const kept = sq.startsWith(prev.sq.slice(0, prev.from)) ? wordsFrom(alts[0], prev.from) : null;
+      } else if (!prev.moved ? midWord || correction : correction) {
+        // changed a little, or longer from the middle of a word ("…two off" → "…two office carpet")
         from = kept === null ? 0 : prev.from;
         if (kept !== null) out = [kept];
         replacesLast = this.lastIdx === idx;
       }
-      if (!norm(out[0])) { this.said.set(idx, { text, sq, from }); return; }
+      // …anything else is a new sentence in a re-used result: all of it, replacing nothing. (A
+      // result that showed other words in between — `moved` — was started again from nothing, so
+      // even words that begin like the last sentence are a sentence of their own.)
+      if (!norm(out[0])) { this.said.set(idx, { text, sq, from, at, moved: false }); return; }
     } else {
+      // "room number 12 room number 12": an iPad sometimes says a sentence twice in one result
+      out = alts.map(undouble);
+      const fresh = norm(out[0]);
       const last = this.lastFinal;
       const recent = !!last && at - last.at < SAME_SENTENCE_MS;
-      if (recent && last!.text === text) { // handed over twice
+      if (recent && last!.text === fresh) { // handed over twice
         last!.at = at;
-        this.said.set(idx, { text, sq, from: 0 });
+        this.said.set(idx, { text, sq, from: 0, at, moved: false });
         this.lastIdx = idx;
         return;
       }
       // longer, and beginning the same way — even mid-word ("…two off" → "…two office carpet")
-      replacesLast = recent && text.length > last!.text.length && text.startsWith(last!.text);
+      replacesLast = recent && fresh.length > last!.text.length && fresh.startsWith(last!.text);
     }
-    this.said.set(idx, { text, sq, from });
+    this.said.set(idx, { text, sq, from, at, moved: false });
     this.lastIdx = idx;
     this.lastFinal = { text: norm(out[0]), at };
     this.opts.onFinal(out, replacesLast);
