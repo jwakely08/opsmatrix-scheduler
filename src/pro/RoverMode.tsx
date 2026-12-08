@@ -104,7 +104,7 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
   const logMic = (line: string) => {
     const log = micLogRef.current;
     log.push(line);
-    if (log.length > 150) log.splice(0, log.length - 150);
+    if (log.length > 400) log.splice(0, log.length - 400);
   };
   const voiceRef = useRef<RoverVoice | null>(null);
   const [confirmedIds, setConfirmedIds] = useState<Set<string>>(new Set());
@@ -270,10 +270,8 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
     const voice = new RoverVoice({
       make: () => (RC ? new RC() : null),
       keepOpen: () => keepMicRef.current,
-      // an iPad's recognizer is left exactly as it comes, and started over when it has gone quiet
-      // after speech (it can go deaf without saying so); others offer their other guesses
+      // an iPad's recognizer is left exactly as it comes; others offer their other guesses
       alternatives: apple ? undefined : 3,
-      freshAfterMs: apple ? 2500 : undefined,
       onLog: logMic,
       onState: (st, why) => { setMicState(st); setMicWhy(why ?? ""); },
       onInterim: setHeard,
@@ -338,10 +336,66 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
     else voice.close();
   }, [selected?.id]);
 
+  // ── typing and the mic (Josh, 2026-12-08: "when I click on something … it just stops listening
+  // altogether, even though it's on", and only closing the room brought it back). On an iPad a
+  // field that has the cursor keeps it — tapping a button doesn't take it away — and while the
+  // keyboard owns the microphone the recognizer hears nothing and says nothing. So: a field with
+  // the cursor PAUSES the mic and says so; leaving the field brings it back with a new recognizer;
+  // and the 🎤 button always takes the cursor out of the field first.
+  const [typing, setTyping] = useState(false);
+  const resumeAfterTyping = useRef(false);
+  const isField = (el: EventTarget | null): el is HTMLElement =>
+    el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement ||
+    (el instanceof HTMLInputElement && el.type !== "checkbox" && el.type !== "radio" && el.type !== "button");
+  const fieldFocus = (e: React.FocusEvent) => {
+    if (!isField(e.target)) return;
+    const voice = voiceRef.current;
+    if (!typing) resumeAfterTyping.current = !!voice?.isOpen;
+    setTyping(true);
+    if (voice?.isOpen) { logMic("— a field has the cursor: mic paused"); voice.flush(); voice.close(); }
+  };
+  const fieldBlur = (e: React.FocusEvent) => {
+    if (!isField(e.target)) return;
+    // moving straight to another field is still typing
+    setTimeout(() => {
+      if (isField(document.activeElement)) return;
+      setTyping(false);
+      if (resumeAfterTyping.current && selRef.current && !voiceRef.current?.isOpen) {
+        logMic("— out of the field: mic back on");
+        voiceRef.current?.open();
+      }
+      resumeAfterTyping.current = false;
+    }, 0);
+  };
+  /** the cursor leaves whatever field has it (the keyboard goes away) */
+  const dropCursor = () => {
+    const el = document.activeElement;
+    if (isField(el)) el.blur();
+  };
+
+  /** 🎤: off → on is ALWAYS a brand-new recognizer, started by this tap, with no field holding the cursor */
   const toggleMic = () => {
     const voice = voiceRef.current;
     if (!voice) return;
-    if (voice.isOpen) voice.close(); else voice.open();
+    if (voice.isOpen) { logMic("— 🎤 tapped: off"); voice.close(); return; }
+    logMic("— 🎤 tapped: on");
+    resumeAfterTyping.current = false;
+    dropCursor();
+    setTyping(false);
+    voice.open();
+  };
+
+  // a tap anywhere else on the screen (the map, a button) while the mic is on and quiet gives it
+  // a new recognizer — see RoverVoice.rearm(). Not a drag, not a field, not the 🎤 button itself.
+  const tapRef = useRef<{ x: number; y: number; at: number } | null>(null);
+  const tapDown = (e: React.PointerEvent) => { tapRef.current = { x: e.clientX, y: e.clientY, at: Date.now() }; };
+  const tapUp = (e: React.PointerEvent) => {
+    const d = tapRef.current;
+    tapRef.current = null;
+    if (!d || Date.now() - d.at > 700 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 12) return;
+    const el = e.target instanceof Element ? e.target : null;
+    if (!el || el.closest(".rover-talk, .rover-fields, .rover-keep")) return;
+    voiceRef.current?.rearm();
   };
   const toggleKeepMic = (on: boolean) => {
     writeFlag(KEEP_MIC_KEY, on);
@@ -392,7 +446,7 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
   const typeId = draft.roomType ? typeIdFromLabelStrict(rules, draft.roomType) : null;
 
   return createPortal(
-    <div className="rover">
+    <div className="rover" onPointerDown={tapDown} onPointerUp={tapUp}>
       <header className="rover-head">
         <b className="rover-brand">🚙 Rover <span>Mode</span></b>
         <span className={"rover-mic " + micState}>
@@ -404,7 +458,7 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
                     micWhy === "no-connection" ? "VOICE NEEDS A CONNECTION HERE — typing still works" :
                       micWhy === "no-microphone" ? "NO MICROPHONE FOUND — typing still works" :
                         "VOICE STOPPED — tap 🎤 to try again, typing still works") :
-                    selected ? "MIC OFF — TAP 🎤 TO TALK" : "TAP A ROOM TO START"}
+                    selected ? (typing ? "MIC PAUSED WHILE YOU TYPE — TAP 🎤 TO TALK" : "MIC OFF — TAP 🎤 TO TALK") : "TAP A ROOM TO START"}
         </span>
         <span className="grow" />
         <button className={"pbtn small" + (clone.on ? " on" : "")}
@@ -474,7 +528,8 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
               <button className={"rover-talk " + micState} onClick={toggleMic}>
                 {micState === "listening" ? "🎤 Listening — tap to stop" :
                   micState === "starting" ? "🎤 One moment…" :
-                    "🎤 Mic is off — tap to talk"}
+                    typing ? "🎤 Paused while you type — tap to talk" :
+                      "🎤 Mic is off — tap to talk"}
               </button>
               <span className={"rover-heard" + (heard ? " live" : waiting && micState === "listening" ? " waiting" : "")}>
                 {heard ? heard :
@@ -489,7 +544,10 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
               </label>
             </div>
           )}
-          <div className="rover-fields">
+          <div className="rover-fields" onFocus={fieldFocus} onBlur={fieldBlur}
+            onKeyDown={(e) => { if (e.key === "Enter" && e.target instanceof HTMLInputElement) e.target.blur(); }}
+            // a choice made in a dropdown is done: the cursor leaves it, and the mic comes back
+            onChange={(e) => { if (e.target instanceof HTMLSelectElement) { const el = e.target; setTimeout(() => el.blur(), 0); } }}>
             <label>Room number
               <input value={draft.roomNumber ?? ""} placeholder="e.g. 102"
                 onChange={(e) => edit({ roomNumber: e.target.value })} />
@@ -533,7 +591,7 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
           </button>
           <small className="rover-say">Say what it is, then the answer: <b>“room number L 123”</b> · <b>“room name elevator 3”</b> · <b>“room type office”</b> · <b>“floor type carpet”</b> · <b>“2 fixtures”</b> · <b>“department imaging”</b> — then <b>“confirm”</b>. {keepMic
             ? "The mic stays on until you tap it."
-            : "The mic turns itself off after 15 quiet seconds — tap 🎤 to talk again."} Got it wrong? Tap ↩ Undo or say “undo”. Changes save when you tap the next room, ✕, or Save &amp; Exit — say “cancel” to throw them away. The department sticks for every room after, until you say a new one.</small>
+            : "The mic turns itself off after 15 quiet seconds — tap 🎤 to talk again."} Typing in a box pauses the mic; tap 🎤 (or anywhere off the box) and it's back. Got it wrong? Tap ↩ Undo or say “undo”. Changes save when you tap the next room, ✕, or Save &amp; Exit — say “cancel” to throw them away. The department sticks for every room after, until you say a new one.</small>
           {micState !== "unsupported" && (
             <button className="rover-miclog" onClick={copyMicLog}>📋 Mic acting up? Copy what the mic heard</button>
           )}
