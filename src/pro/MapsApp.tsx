@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { reloadWhenSaved } from "./reloadWhenSaved";
 import {
@@ -6,7 +6,7 @@ import {
   coverageMinutes, scheduleMinutes, createSchedule, deleteSchedule, scheduleColor, SCHED_COLORS,
   spaceIncomplete, FLOOR_TYPES, rectifyForDisplay, pathFrom, centroidOf, boundsOf, pointIn,
   moveInSchedule, spacePriority, PRIORITIES, PRIORITY_WORD, nonSpaceTaskMinutes, stripIncludedTasks, renameRoomTypes,
-  refreshScheduleCoverage,
+  refreshScheduleCoverage, adoptRenamedTypes, preloadShifts,
   type ClassicData, type ClassicSpace, type ClassicSchedule, type NonSpaceTask
 } from "./classicStore";
 import {
@@ -64,9 +64,12 @@ import {
   isEndOfDayTask, splitEndOfDay, hasGeneralClean, nonSpaceOccurrenceMinutes, FREQUENCIES, ISSA_CATEGORIES, DEFAULT_INCLUDED_TASKS, RATE_UNITS, computeMinutes,
   gcFormula, gcMinutesFor, gcBreakdown, generalCleanChoices, followsAccountGeneralClean, rateFromUnit, rateInUnit, includedTasksFor, includedConflicts, rawSpaceTasks,
   issaSourceLabel, categoryFor, resetToIssa, typeIdFromLabelStrict, RULES_KEY, exampleProcedure,
+  PRELOAD_ID, SHIFT_NAMES, breaksForShift, renamedTypeLabel,
   type Rules, type RoomTypeRule, type GcMethod, type GcFormula, type RateUnit,
   type DutyPosition, type ProcedureStep
 } from "./rules";
+import { RoomTypeOptions } from "./RoomTypeOptions";
+import { groupRoomTypes, orderedRoomTypes } from "./approvedTypes";
 
 const WALL_STROKE = 13;
 const GRAY = "#517299"; // unscheduled: holo slate-blue, not dead gray
@@ -385,15 +388,29 @@ export function MapsApp() {
   // the 2026-10-12 General Clean model re-times every room once: rules saved
   // before it are migrated on load (persist that), and any room whose stored
   // minutes or task list (old issa-* helper ids) disagree is brought in line
+  //
+  // The 2026-12-08 values come in the same way, once: a rulebook saved before them is stamped and
+  // persisted (loadRules already added the approved room types and each shift's break and lunch),
+  // rooms saved under a renamed built-in's old wording take the approved wording, and the shift
+  // hours are brought in (preloadShifts — hours somebody set are left alone).
   useEffect(() => {
+    // first time on these values: a rulebook saved before them, or a workspace that never saved one
+    // (it runs on the defaults, which ARE these values — its shift hours should agree with them)
+    let firstPreload = false;
     try {
       const stored = JSON.parse(localStorage.getItem(RULES_KEY) ?? "null");
-      if (stored && !(Number(stored.version) >= 2)) saveRules(rules);
+      firstPreload = !stored || stored.preload !== PRELOAD_ID;
+      if (stored && (!(Number(stored.version) >= 2) || firstPreload)) saveRules(rules);
     } catch { /* unreadable — loadRules already fell back to defaults */ }
     const stale = (sp: ClassicSpace) => sp.estimatedCleaningMinutes !== computeMinutes(rules, sp).total;
-    if (!(data.v7.spaces ?? []).some(stale)) return;
+    const renamed = (sp: ClassicSpace) => renamedTypeLabel(rules, sp.roomType) !== null;
+    const shiftsDue = preloadShifts(JSON.parse(JSON.stringify(data.v7)), firstPreload);
+    const all = data.v7.spaces ?? [];
+    if (!all.some(stale) && !all.some(renamed) && !shiftsDue) return;
     commit((d) => {
+      adoptRenamedTypes(d.v7.spaces ?? [], rules);
       for (const sp of d.v7.spaces ?? []) if (stale(sp)) syncSpaceMinutes(sp, rules);
+      preloadShifts(d.v7, firstPreload);
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -613,7 +630,7 @@ export function MapsApp() {
             </button>
           )}
           <Sel label="Room type" v={filters.rtype ?? ""} on={(v) => setFilters({ ...filters, rtype: v })}
-            opts={rules.roomTypes.map((rt) => [rt.id, rt.label])} />
+            opts={orderedRoomTypes(rules.roomTypes).map((rt) => [rt.id, rt.label])} />
           <Sel label="Task" v={filters.task ?? ""} on={(v) => setFilters({ ...filters, task: v })}
             opts={rules.tasks
               .filter((t) => tab !== "map" || !t.floorCare) // floor-care work is Max Floor Care's
@@ -1578,7 +1595,7 @@ function SpaceSidebar({ space, rules, deptOptions, onClose, onChange, onOpenEdit
           // the chips below update live before anything is saved
           set({ roomType: rt?.label ?? e.target.value, spaceTasks: autoTasksFor(rules, e.target.value, cur.floorType) });
         }}>
-          {rules.roomTypes.map((rt) => <option key={rt.id} value={rt.id}>{rt.label} · {rt.frequency}</option>)}
+          <RoomTypeOptions rules={rules} withFrequency />
         </select>
       </label>
       <div className="prow">
@@ -2158,7 +2175,8 @@ function BreakRow({ sched, rules, commit }: {
   commit: (mut: (d: ClassicData) => void) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const all = rules.breaks ?? [];
+  // its own shift's breaks, plus the ones every shift takes
+  const all = breaksForShift(rules, sched.shift);
   if (!all.length) return null;
 
   const overrides = (sched.breaks ?? []) as SchedBreak[];
@@ -2705,7 +2723,9 @@ function ScopeTab({ rules, onChange, onCleanIncluded, data, isAdmin }: {
       </div>
 
       <h3>Room types</h3>
-      {draft.roomTypes.map((rt) => {
+      {groupRoomTypes(draft.roomTypes).map((g) => (<Fragment key={g.label}>
+      <h4 className="ptypegroup">{g.label}</h4>
+      {g.types.map((rt) => {
         const norm = (s: string) => s.trim().toLowerCase();
         const nameTaken = draft.roomTypes.some((x) => x.id !== rt.id && norm(x.label) === norm(rt.label));
         const median = byType.median.get(rt.id);
@@ -2745,6 +2765,7 @@ function ScopeTab({ rules, onChange, onCleanIncluded, data, isAdmin }: {
             }} />
         );
       })}
+      </Fragment>))}
       <div className="prule add">
         <input placeholder="New room type name" value={newType.label}
           onChange={(e) => setNewType({ ...newType, label: e.target.value })} />
@@ -3074,6 +3095,14 @@ function ScopeTab({ rules, onChange, onCleanIncluded, data, isAdmin }: {
       {(draft.breaks ?? []).map((b) => (
         <div key={b.id} className="prule">
           <b>{b.label}</b>
+          <span>on <select value={b.shift ?? ""} aria-label="Which shift takes this break"
+            onChange={(e) => set((r) => {
+              const x = r.breaks.find((y) => y.id === b.id)!;
+              if (e.target.value) x.shift = e.target.value; else delete x.shift;
+            })}>
+            <option value="">every shift</option>
+            {[...new Set([...SHIFT_NAMES, ...(b.shift ? [b.shift] : [])])].map((n) => <option key={n} value={n}>{n}</option>)}
+          </select></span>
           <span>starts at <input value={b.start} style={{ width: 92 }}
             onChange={(e) => set((r) => { r.breaks.find((x) => x.id === b.id)!.start = e.target.value; })} /></span>
           <span>for <input type="number" min={0} value={b.minutes} style={{ width: 64 }}

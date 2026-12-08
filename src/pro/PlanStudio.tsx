@@ -39,6 +39,7 @@ import {
 import { loadApiKey, loadClassic, saveClassic, FLOOR_TYPES, type ClassicData } from "./classicStore";
 import { aiProxy } from "./aiTransport";
 import { type Rules } from "./rules";
+import { RoomTypeOptions } from "./RoomTypeOptions";
 
 export interface StudioPicture {
   dataUrl: string; width: number; height: number; aspect: number;
@@ -873,7 +874,7 @@ export function PlanStudio({ picture, account, building, floor, rules, existingS
                         patchShape(one.id, { roomType: rt?.label ?? "" });
                       }}>
                         <option value="">— pick room type —</option>
-                        {rules.roomTypes.map((rt) => <option key={rt.id} value={rt.id}>{rt.label}</option>)}
+                        <RoomTypeOptions rules={rules} />
                       </select>
                     </label>
                     <label className="pfield">Floor type

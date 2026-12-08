@@ -12,6 +12,7 @@ import {
   LETTER_ENDINGS, NAME_PRESETS, PLACEHOLDERS, applyRename, looksRough, planRename, renameGroups, typeKey, typeWord,
   undoRename, type LetterRule, type RenameChange, type TypeAbbr
 } from "./renameRooms";
+import { RoomTypeOptions } from "./RoomTypeOptions";
 
 /** the letters table is remembered per device — the same abbreviations come up building after building */
 const LETTERS_KEY = "om_rename_letters";
@@ -176,7 +177,7 @@ export function RenamePanel({ rename: r, rules, floorName }: { rename: RenameMod
       <label className="pfield">Room type
         <select value={r.typeId} onChange={(e) => r.setTypeId(e.target.value)} aria-label="Room type">
           <option value="">Every room type</option>
-          {rules.roomTypes.map((rt) => <option key={rt.id} value={rt.id}>{rt.label}</option>)}
+          <RoomTypeOptions rules={rules} />
         </select>
       </label>
       <label className="pfield checkline">
