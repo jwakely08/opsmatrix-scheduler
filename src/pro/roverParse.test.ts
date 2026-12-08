@@ -47,7 +47,7 @@ describe("Josh's terse form", () => {
 
   it("multi-word types win over their pieces", () => {
     const { draft } = parse("205 waiting room east waiting tile no fixtures");
-    expect(draft.roomType).toBe("Waiting Room");
+    expect(draft.roomType).toBe("Waiting Area"); // the approved name for it (2026-12-08)
     expect(draft.floorType).toBe("Hard floor — finished");
     expect(draft.fixtureCount).toBe(0);
   });
@@ -230,7 +230,8 @@ describe("numbers the facility writes, spoken the way people say them", () => {
 
   it("digits further in belong to the name, never the room number", () => {
     expect(say("exam room 2").draft).toEqual({ roomType: "Exam Room", roomName: "Exam Room 2" });
-    expect(say("med room 4 carpet").draft).toEqual({ floorType: "Carpet", roomName: "Med Room 4" });
+    // Med Room is a room type since the approved list (2026-12-08): one mention, both fields
+    expect(say("med room 4 carpet").draft).toEqual({ floorType: "Carpet", roomType: "Med Room", roomName: "Med Room 4" });
   });
 
   it("a number that isn't on this floor is kept as said", () => {

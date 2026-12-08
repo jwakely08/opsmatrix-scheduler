@@ -101,7 +101,9 @@ describe("intakeToScope — room types", () => {
     expect(type(rules, "patient-room")).toMatchObject({ frequency: "7x / week", cleanedOn: "1st, Weekends" });
     expect(type(rules, "exam-room")).toMatchObject({ frequency: "5x / week", cleanedOn: "2nd" });
     expect(type(rules, "office").frequency).toBe("4x / week");
-    expect(type(rules, "icu-room")).toMatchObject({ label: "ICU / Critical Care Room", frequency: "7x / week", beyondGeneral: true, issaCategory: "clinical" });
+    // the form's "ICU / critical care room" is the approved list's Critical Care Room — no second name for it
+    expect(type(rules, "critical-care-room")).toMatchObject({ label: "Critical Care Room", frequency: "7x / week", beyondGeneral: true, issaCategory: "clinical" });
+    expect(rules.roomTypes.some((t) => /icu/i.test(t.label))).toBe(false);
     // a type the form doesn't list prices at its nearest ISSA category
     expect(rules.roomTypes.find((t) => t.label === "Cardiac rehab gym")).toMatchObject({ frequency: "3x / week", issaCategory: "clinical" });
     // left blank on the form → not added
@@ -200,16 +202,19 @@ describe("intakeToScope — discharges, breaks, profile", () => {
     expect(rules.nonSpaceQualifiers.find((q) => q.id === "travel-time")!.minutes).toBe(6);
   });
 
-  it("breaks: the first shift's for every schedule, and a break schedule per shift", () => {
+  it("breaks: each shift's own, tied to its shift, and a break schedule per shift", () => {
     const { rules } = setup();
     expect(rules.breaks).toEqual([
-      { id: "intake-break-1", label: "Break", minutes: 15, start: "9:00 AM" },
-      { id: "intake-break-2", label: "Lunch", minutes: 30, start: "11:30 AM", unpaid: true },
-      { id: "intake-break-3", label: "Break 2", minutes: 15, start: "1:30 PM" }
+      { id: "intake-break-1", label: "Break", minutes: 15, start: "9:00 AM", shift: "1st Shift" },
+      { id: "intake-break-2", label: "Lunch", minutes: 30, start: "11:30 AM", unpaid: true, shift: "1st Shift" },
+      { id: "intake-break-3", label: "Break 2", minutes: 15, start: "1:30 PM", shift: "1st Shift" },
+      { id: "intake-break-4", label: "Lunch", minutes: 30, start: "7:00 PM", unpaid: true, shift: "2nd Shift" }
     ]);
-    const second = rules.breakSchedules.find((s) => s.label === "2nd shift")!;
-    expect(second.windows).toEqual([{ kind: "lunch", start: "19:00", minutes: 30, unpaid: true }]);
-    // 480 − 30 paid break minutes − 30 cart setup/teardown
+    // the form's "2nd shift" is the account's 2nd Shift break schedule — updated, not added beside it
+    const second = rules.breakSchedules.filter((s) => /^2nd shift$/i.test(s.label));
+    expect(second).toHaveLength(1);
+    expect(second[0]).toMatchObject({ id: "bs-shift2", label: "2nd Shift", windows: [{ kind: "lunch", start: "19:00", minutes: 30, unpaid: true }] });
+    // one worker takes one shift's breaks: 480 − 30 paid break minutes (the 1st shift's) − 30 cart setup/teardown
     expect(rules.general.productiveMinutes).toBe(420);
   });
 

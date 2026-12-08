@@ -109,9 +109,9 @@ describe("room type normalization (§24–25)", () => {
     expect(n("PAT. TLT.")).toBe("Restroom");
     expect(n("TLT.")).toBe("Restroom");
     expect(n("CORR.")).toBe("Corridor");
-    expect(n("NURSES STN.")).toBe("Nurses Station");
+    expect(n("NURSES STN.")).toBe("Nursing Station");
     expect(n("SOILED UTIL.")).toBe("Utility Room");
-    expect(n("MECH. RM.")).toBe("Mechanical Room");
+    expect(n("MECH. RM.")).toBe("Mechanical");
     expect(n("ELEC.")).toBe("Electrical Room");
     expect(n("TELECOM")).toBe("Data / Telecom Room");
     expect(n("STAIR")).toBe("Stairwell");
@@ -119,7 +119,7 @@ describe("room type normalization (§24–25)", () => {
     expect(n("STOR.")).toBe("Storage");
     expect(n("SHAFT")).toBe("Shaft");
     expect(n("OFFICE")).toBe("Office");
-    expect(n("WAITING")).toBe("Waiting Room");
+    expect(n("WAITING")).toBe("Waiting Area");
     expect(n("HSKPG.")).toBe("Utility Room");
   });
   it("believes an explicit SHELL/ROOF space definition", () => {
@@ -166,19 +166,19 @@ describe("Scope determines classification (Josh's rule)", () => {
   });
   it("knows the shorthand for types Scope already has", () => {
     const n = (name: string) => normalizeRoomType(rules, noAliases, name);
-    expect(n("VEST.")).toBe("Lobby");
+    expect(n("VEST.")).toBe("Vestibule");
     expect(n("RECEP.")).toBe("Office");
     expect(n("LKRS.")).toBe("Locker Room");
     expect(n("I.T.")).toBe("Data / Telecom Room");
     expect(n("SOILED HOLDING")).toBe("Utility Room");
-    expect(n("MEDS.")).toBe("Clean Supply / Med Room");
-    expect(n("DECONTAM.")).toBe("Utility Room");
-    expect(n("VENTS")).toBe("Mechanical Room");
-    expect(n("WATER TREATMENT")).toBe("Mechanical Room");
+    expect(n("MEDS.")).toBe("Med Room");
+    expect(n("DECONTAM.")).toBe("Decontamination Room");
+    expect(n("VENTS")).toBe("Mechanical");
+    expect(n("WATER TREATMENT")).toBe("Mechanical");
     expect(n("EQUIP. RM.")).toBe("Utility Room");
     expect(n("EQUIP. ALCOVE")).toBe("Utility Room");
-    expect(n("KITCHEN")).toBe("Break Room / Kitchen");
-    expect(n("VENDING")).toBe("Break Room / Kitchen");
+    expect(n("KITCHEN")).toBe("Kitchen");
+    expect(n("VENDING")).toBe("Vending Area");
     expect(n("CLASSROOM")).toBe("Office");
     expect(n("GROUP RM.")).toBe("Office");
     expect(n("ANTE")).toBe("Utility Room");
@@ -191,17 +191,18 @@ describe("Scope determines classification (Josh's rule)", () => {
     const n = (r: typeof rules, name: string) => normalizeRoomType(r, noAliases, name);
     expect(n(rules, "CONF. RM.")).toBe("Conference Room");
     expect(n(rules, "BOARD RM.")).toBe("Conference Room");
-    expect(n(rules, "BREAK RM.")).toBe("Break Room / Kitchen");
-    expect(n(rules, "CLEAN SUPPLY")).toBe("Clean Supply / Med Room");
-    expect(n(rules, "LAB")).toBe("Laboratory");
-    expect(n(rules, "PATHOLOGY")).toBe("Laboratory");
+    expect(n(rules, "BREAK RM.")).toBe("Break Room");
+    expect(n(rules, "CLEAN SUPPLY")).toBe("Supply Room");
+    expect(n(rules, "LAB")).toBe("Lab Room");
+    expect(n(rules, "PATHOLOGY")).toBe("Lab Room");
     expect(n(rules, "SOILED UTIL.")).toBe("Utility Room");      // soiled stays Utility
     const old = defaultRules();
     old.roomTypes = old.roomTypes.filter((rt) =>
       !["conference-room", "nurses-station", "break-room", "lab", "clean-utility"].includes(rt.id));
     expect(n(old, "NURSES STN.")).toBe("Office");
     expect(n(old, "CONF. RM.")).toBe("Office");
-    expect(n(old, "KITCHEN")).toBe("Lounge");
+    expect(n(old, "KITCHEN")).toBe("Kitchen");                   // its own approved type since 2026-12-08
+    expect(n(old, "BREAK RM.")).toBe("Lounge");
     expect(n(old, "MEDS.")).toBe("Utility Room");
     expect(n(old, "LAB")).toBeNull();                            // no stand-in → Needs review
   });

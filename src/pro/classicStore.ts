@@ -14,7 +14,7 @@
 import {
   computeMinutes, requiredTasks, toClassicRoomTasks, fromClassicRoomTasks,
   loadRules, autoTasksFor, tasksAfterFloorChange, typeIdFromLabel, typeIdFromLabelStrict, includedConflicts,
-  isFloorCareTask, ISSA_HELPER_TASK, type Rules
+  isFloorCareTask, ISSA_HELPER_TASK, renamedTypeLabel, type Rules
 } from "./rules";
 import { resolvePendingRoomTypes, loadAliases } from "./roomListImport";
 
@@ -220,6 +220,63 @@ export function healApiKey() {
 export function saveClassic(data: ClassicData) {
   localStorage.setItem(V7, JSON.stringify(data.v7));
   localStorage.setItem(NONSPACE, JSON.stringify(data.nonSpace));
+}
+
+/**
+ * The shift hours a workspace starts with (Josh, 2026-12-08, from the intake he supplied). Same
+ * shape as Admin Settings → Shifts keeps them; only the 2nd shift differs from what that screen
+ * showed before (it was 3:00 PM – 11:30 PM).
+ */
+export const PRELOAD_SHIFTS = [
+  { id: "sh1", name: "1st Shift", code: "1st", start: "7:00 AM", end: "3:30 PM", active: true },
+  { id: "sh2", name: "2nd Shift", code: "2nd", start: "4:00 PM", end: "12:30 AM", active: true },
+  { id: "sh3", name: "3rd Shift", code: "3rd", start: "11:00 PM", end: "7:30 AM", active: true }
+];
+const OLD_STOCK_SHIFT_HOURS: Record<string, [string, string]> = { "2nd shift": ["3:00 PM", "11:30 PM"] };
+
+interface ShiftRecord { id?: string; name?: string; code?: string; start?: string; end?: string; active?: boolean }
+
+/**
+ * Bring the preloaded shift hours into a workspace. A workspace that never saved its shifts gets
+ * them outright. With `replaceStock` (the one-time bring-in on a workspace from before 2026-12-08)
+ * a shift still on the old stock hours moves too; hours somebody set are never touched.
+ * Returns whether anything changed.
+ */
+export function preloadShifts(v7: ClassicData["v7"], replaceStock: boolean): boolean {
+  const box = v7 as { shifts?: ShiftRecord[] };
+  if (!Array.isArray(box.shifts) || box.shifts.length === 0) {
+    box.shifts = PRELOAD_SHIFTS.map((x) => ({ ...x }));
+    return true;
+  }
+  if (!replaceStock) return false;
+  let changed = false;
+  for (const sh of box.shifts) {
+    const key = String(sh.name ?? "").trim().toLowerCase();
+    const old = OLD_STOCK_SHIFT_HOURS[key];
+    const want = PRELOAD_SHIFTS.find((x) => x.name.toLowerCase() === key);
+    if (!old || !want || sh.start !== old[0] || sh.end !== old[1]) continue;
+    sh.start = want.start;
+    sh.end = want.end;
+    changed = true;
+  }
+  return changed;
+}
+
+/**
+ * Rooms saved under a built-in type's old wording ("Laboratory", "Nurses Station") take the
+ * approved wording the type carries now — the type itself is the same, so nothing re-prices.
+ * Returns how many rooms were relabeled.
+ */
+export function adoptRenamedTypes(spaces: ClassicSpace[], rules: Rules): number {
+  let n = 0;
+  for (const sp of spaces) {
+    const label = renamedTypeLabel(rules, sp.roomType);
+    if (!label) continue;
+    sp.roomType = label;
+    sp.updatedAt = new Date().toISOString();
+    n++;
+  }
+  return n;
 }
 
 /** apply the rules engine to one space (ALL its required tasks) for Classic */

@@ -63,10 +63,10 @@ describe("ISSA defaults", () => {
   it("adds the new hospital types", () => {
     const r = defaultRules();
     expect(type(r, "conference-room")).toMatchObject({ label: "Conference Room", frequency: "5x / week", issaCategory: "conference" });
-    expect(type(r, "nurses-station")).toMatchObject({ label: "Nurses Station", frequency: "7x / week", issaCategory: "clinical" });
-    expect(type(r, "break-room")).toMatchObject({ label: "Break Room / Kitchen", frequency: "7x / week", issaCategory: "break-room" });
-    expect(type(r, "lab")).toMatchObject({ label: "Laboratory", frequency: "7x / week", issaCategory: "lab" });
-    expect(type(r, "clean-utility")).toMatchObject({ label: "Clean Supply / Med Room", frequency: "7x / week", issaCategory: "clinical" });
+    expect(type(r, "nurses-station")).toMatchObject({ label: "Nursing Station", frequency: "7x / week", issaCategory: "clinical" });
+    expect(type(r, "break-room")).toMatchObject({ label: "Break Room", frequency: "7x / week", issaCategory: "break-room" });
+    expect(type(r, "lab")).toMatchObject({ label: "Lab Room", frequency: "7x / week", issaCategory: "lab" });
+    expect(type(r, "clean-utility")).toMatchObject({ label: "Med Room", frequency: "7x / week", issaCategory: "clinical" });
   });
 
   it("legacy labels land on the new types while the account has them", () => {
@@ -193,12 +193,19 @@ describe("Included in General Clean", () => {
 });
 
 /** a rulebook as saved before 2026-10-12: no formulas, the old qualifiers + floor rates */
+const PRE_FORMULA_TYPES = [
+  "office", "exam-room", "emergency-room", "patient-room", "lounge", "lobby", "waiting-room", "procedure-room",
+  "restroom", "operating-room", "corridor", "hallway", "stairwell", "elevator", "storage", "utility-room", "locker-room",
+  "mechanical-room", "electrical-room", "data-telecom", "shaft", "shell-space", "roof"
+];
+
 function preFormulaSave(): Rules {
   const r = defaultRules();
   r.version = 1;
   delete r.general.includedTasks; // the account's General Clean list didn't exist yet
+  // the built-ins of the day: none of the 2026-10-12 hospital types, none of the 2026-12-08 approved list
   r.roomTypes = r.roomTypes
-    .filter((rt) => !["conference-room", "nurses-station", "break-room", "lab", "clean-utility"].includes(rt.id))
+    .filter((rt) => PRE_FORMULA_TYPES.includes(rt.id))
     .map((rt) => ({ id: rt.id, label: rt.label, frequency: rt.frequency, cleanability: rt.cleanability, builtIn: true,
       qualifierMin: rt.id === "patient-room" ? 6 : 0 } as RoomTypeRule));
   r.roomTypes.push({ id: "rt-sim", label: "Simulation Room", qualifierMin: 2, frequency: "5x / week" });

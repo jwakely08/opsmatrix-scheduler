@@ -42,8 +42,15 @@ function fixture(): ClassicData {
 
 /** rules with no breaks — most tests are about rooms, not the clock stopping */
 const RULES: ReturnType<typeof defaultRules> = { ...defaultRules(), breaks: [] };
-/** the account's standard breaks, as a manager would set them up */
-const RULES_BREAKS = defaultRules();
+/** an account with three breaks for everyone (what every account started with before 2026-12-08) */
+const RULES_BREAKS: ReturnType<typeof defaultRules> = {
+  ...defaultRules(),
+  breaks: [
+    { id: "break-am", label: "Morning Break", minutes: 15, start: "9:30 AM", builtIn: true },
+    { id: "lunch", label: "Lunch", minutes: 30, start: "12:30 PM", builtIn: true },
+    { id: "break-pm", label: "Afternoon Break", minutes: 15, start: "2:00 PM", builtIn: true }
+  ]
+};
 const DATE = new Date(2026, 3, 14); // April 14 2026 — fixed so the doc is deterministic
 
 describe("clock helpers", () => {

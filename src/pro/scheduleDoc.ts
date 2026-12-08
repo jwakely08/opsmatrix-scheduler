@@ -22,7 +22,7 @@ import {
   type ClassicData, type ClassicSchedule, type ClassicSpace, type NonSpaceTask, type Priority
 } from "./classicStore";
 import {
-  computeMinutes, generalCleanLine, hasGeneralClean, includedTasksFor, includedTasksForRoom, splitEndOfDay,
+  breaksForShift, computeMinutes, generalCleanLine, hasGeneralClean, includedTasksFor, includedTasksForRoom, splitEndOfDay,
   typeIdFromLabel, type Rules, type BreakRule, type DutyPosition, type ProcedureStep
 } from "./rules";
 
@@ -246,7 +246,8 @@ export function resolveBreaks(
   const span = shiftSpan(shift.start, shift.end);
   const out: ResolvedBreak[] = [];
 
-  for (const b of rules.breaks ?? []) {
+  // a break tied to a shift is only that shift's; the rest are everyone's
+  for (const b of breaksForShift(rules, sched.shift)) {
     const ov = overrides.find((o) => o.id === b.id);
     if (ov?.off) continue;
     const minutes = Number(ov?.minutes ?? b.minutes) || 0;
