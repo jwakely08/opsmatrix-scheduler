@@ -130,11 +130,11 @@ describe("one mention serves both fields (Josh, 2026-09-01)", () => {
     expect(draft.fixtureCount).toBe(0);
   });
 
-  it("'12 exam room one tile one fixture' — Exam Room is the type, Exam Room One is the name", () => {
+  it("'12 exam room one tile one fixture' — Exam Room is the type, Exam Room 1 is the name", () => {
     const { draft } = parse("12 exam room one tile one fixture");
     expect(draft.roomNumber).toBe("12");
     expect(draft.roomType).toBe("Exam Room");
-    expect(draft.roomName).toBe("Exam Room One");
+    expect(draft.roomName).toBe("Exam Room 1"); // numbers in a name are digits (2026-12-08)
     expect(draft.floorType).toBe("Hard floor — finished");
     expect(draft.fixtureCount).toBe(1);
   });
@@ -326,5 +326,150 @@ describe("the recognizer's other guesses", () => {
   });
   it("one guess is just that guess", () => {
     expect(pickAlternative(["carpet"], rules, ctx).parse.draft.floorType).toBe("Carpet");
+  });
+});
+
+// Josh, 2026-12-08, after a demo went wrong: "the trigger word is the parameters — room name, then
+// I say the room name; when I say the room number it should use numbers, and if I say a letter it
+// includes letters, so L123" · "elevator three … put in the whole word instead of using a number"
+describe("the trigger word, then its value", () => {
+  it("room number: letters stay letters, numbers are digits — however the tablet writes it", () => {
+    for (const said of [
+      "room number L123", "room number L 123", "Room number l one two three", "room number L one twenty three",
+      "room number el 123", "room number L-123", "room number L, 1 2 3", "room number is L 1 23", "Room number: L123.",
+      "room no L 123", "roomnumber L123", "number L 123"
+    ]) expect(parse(said).draft.roomNumber, said).toBe("L123");
+    expect(parse("room number one two three").draft.roomNumber).toBe("123");
+    expect(parse("room number 123 B").draft.roomNumber).toBe("123B");
+    expect(parse("room number one oh two bee").draft.roomNumber).toBe("102B");
+    expect(parse("room number B 2 0 4").draft.roomNumber).toBe("B204");
+    expect(parse("room number three").draft.roomNumber).toBe("3");
+    expect(parse("room number twelve").draft.roomNumber).toBe("12");
+  });
+
+  it("the number never drags the next words in, and never leaves pieces behind as a name", () => {
+    const r = parse("room number L 123 room name elevator three");
+    expect(r.draft).toMatchObject({ roomNumber: "L123", roomName: "Elevator 3" });
+    expect(parse("room number 12 a carpet").draft).toEqual({ roomNumber: "12A", floorType: "Carpet" });
+    expect(parse("room number 304 a").draft).toEqual({ roomNumber: "304A" });
+    expect(parse("room number 12 a big closet").draft).toEqual({ roomNumber: "12" });
+    expect(parse("room number one hundred and two").draft).toEqual({ roomNumber: "102" });
+    expect(parse("room number M as in Mary 204").draft).toEqual({ roomNumber: "M204" });
+    // "room name" keeps its own words: the type and number steps can't take them
+    expect(parse("room name elevator").draft).toEqual({ roomName: "Elevator", roomType: "Elevator" });
+    expect(parse("the room name is elevator three").draft).toEqual({ roomName: "Elevator 3", roomType: "Elevator" });
+    expect(parse("room name lobby and floor type carpet").draft).toEqual({ roomName: "Lobby", roomType: "Lobby", floorType: "Carpet" });
+    expect(parse("room name elevator three carpet").draft).toEqual({ roomName: "Elevator 3", roomType: "Elevator", floorType: "Carpet" });
+    expect(parse("room name exam room 3 room type patient room").draft).toEqual({ roomName: "Exam Room 3", roomType: "Patient Room" });
+    expect(parse("room number L 123 elevator three").draft).toEqual({ roomNumber: "L123", roomName: "Elevator 3", roomType: "Elevator" });
+    expect(parse("fixture count three").draft).toEqual({ fixtureCount: 3 });
+    expect(parse("room number A 12 carpet").draft).toEqual({ roomNumber: "A12", floorType: "Carpet" });
+    expect(parse("room number L 123").draft.roomName).toBeUndefined();
+  });
+
+  it("a letter that was said is part of the number — and one that wasn't is not", () => {
+    const floor = { currentNumber: "123", floorNumbers: ["122", "123", "124"] };
+    expect(parseRoverUtterance("room number L 123", rules, floor).draft.roomNumber).toBe("L123");
+    expect(parseRoverUtterance("room number 124", rules, floor).draft.roomNumber).toBe("124");
+    const lettered = { currentNumber: "L123", floorNumbers: ["L122", "L123", "L124"] };
+    expect(parseRoverUtterance("room number 124", rules, lettered).draft.roomNumber).toBe("L124"); // this floor's own
+    expect(parseRoverUtterance("room number B 124", rules, lettered).draft.roomNumber).toBe("B124");
+    expect(parseRoverUtterance("L 123 office", rules, {}).draft).toMatchObject({ roomNumber: "L123", roomType: "Office" });
+  });
+
+  it("room name: everything after it, with numbers as digits", () => {
+    expect(parse("room name elevator three").draft.roomName).toBe("Elevator 3");
+    expect(parse("Room name: Elevator 3.").draft.roomName).toBe("Elevator 3");
+    expect(parse("room name stair two").draft.roomName).toBe("Stair 2");
+    expect(parse("room name exam room twelve").draft.roomName).toBe("Exam Room 12");
+    expect(parse("room name soiled utility").draft.roomName).toBe("Soiled Utility");
+    expect(parse("room name path to radiology").draft.roomName).toBe("Path To Radiology"); // "to" is a word here
+    expect(parse("roomname nurse station four").draft.roomName).toBe("Nurse Station 4");
+  });
+
+  it("floor type: the trigger, then what the floor is", () => {
+    for (const [said, floor] of [
+      ["floor type carpet", "Carpet"], ["floor type is carpet", "Carpet"], ["Floor type: carpeting", "Carpet"],
+      ["floor tight carpet", "Carpet"], ["floor types carpet", "Carpet"], ["floortype carpet", "Carpet"],
+      ["floor type tile", "Hard floor — finished"], ["floor type hard floor", "Hard floor — finished"],
+      ["floor type VCT", "Hard floor — finished"], ["floor type LVT", "Hard floor — finished"],
+      ["floor type wood", "Hard floor — finished"], ["floor type hardwood", "Hard floor — finished"],
+      ["floor type hard surface", "Hard floor — finished"], ["floor type hard", "Hard floor — finished"],
+      ["floor type concrete", "Hard floor — unfinished"], ["floor type cement", "Hard floor — unfinished"],
+      ["floor type unfinished", "Hard floor — unfinished"], ["floor type hard floor unfinished", "Hard floor — unfinished"]
+    ] as const) expect(parse(said).draft, said).toEqual({ floorType: floor });
+    // away from the trigger, "wood" is just a word
+    expect(parse("room name wood shop").draft).toEqual({ roomName: "Wood Shop" });
+  });
+
+  it("all of it in one breath, in his order", () => {
+    const r = parse("Room number L123, room name elevator three, room type office, floor type carpet, two fixtures. Confirm.");
+    expect(r.draft).toEqual({ roomNumber: "L123", roomName: "Elevator 3", roomType: "Office", floorType: "Carpet", fixtureCount: 2 });
+    expect(r.command).toBe("confirm");
+  });
+
+  it("a type read out of a spoken name is marked as a guess (the screen never lets it replace a type already set)", () => {
+    expect(parse("room name elevator three").typeFromName).toBe(true);
+    expect(parse("room name elevator three room type office").typeFromName).toBeUndefined();
+    expect(parse("room name elevator three room type office").draft.roomType).toBe("Office");
+    expect(parse("room type elevator").typeFromName).toBeUndefined();
+    expect(parse("elevator three").typeFromName).toBeUndefined();
+  });
+
+  it("with a trigger in the sentence, loose words never become the name", () => {
+    expect(parse("room number 12 and the door is locked").draft).toEqual({ roomNumber: "12" });
+    expect(parse("floor type carpet looks pretty worn").draft).toEqual({ floorType: "Carpet" });
+  });
+
+  it("talk after a floor or a fixture count is still just talk", () => {
+    expect(parse("two fixtures okay let's head down the hall").draft).toEqual({ fixtureCount: 2 });
+    expect(parse("carpet and then we go left").draft).toEqual({ floorType: "Carpet" });
+  });
+
+  it("talk that says nothing about the room writes nothing", () => {
+    for (const said of ["let's go get lunch", "hang on a second", "is this the right way", "where did everybody go", "three"]) {
+      expect(parse(said).draft.roomName, said).toBeUndefined();
+      expect(parse(said).draft.roomNumber, said).toBeUndefined();
+    }
+  });
+});
+
+describe("said twice in one breath, the last one counts", () => {
+  it("for every trigger", () => {
+    expect(parse("floor type carpet no floor type tile").draft.floorType).toBe("Hard floor — finished");
+    expect(parse("room name lobby room name front lobby").draft.roomName).toBe("Front Lobby");
+    expect(parse("room number 12 room number 14 B").draft).toEqual({ roomNumber: "14B" });
+    expect(parse("room type office room type exam room").draft.roomType).toBe("Exam Room");
+    const all = parse("room number L 1 2 3 room name elevator three room type office floor type carpet two fixtures okay let's head down the hall floor type tile");
+    expect(all.draft).toEqual({ roomNumber: "L123", roomName: "Elevator 3", roomType: "Office", floorType: "Hard floor — finished", fixtureCount: 2 });
+  });
+});
+describe("a pause after the trigger (the tablet ends the sentence there)", () => {
+  it("the sentence says it is waiting", () => {
+    expect(parse("room name").pending).toBe("name");
+    expect(parse("room number").pending).toBe("number");
+    expect(parse("room type").pending).toBe("type");
+    expect(parse("floor type").pending).toBe("floor");
+    expect(parse("fixtures").pending).toBe("fixtures");
+    expect(parse("department").pending).toBe("department");
+    expect(parse("room number 12 room name").pending).toBe("name");
+    expect(parse("room number 12 room name").draft).toEqual({ roomNumber: "12" });
+    expect(parse("two fixtures").pending).toBeUndefined();
+    expect(parse("room name elevator 3").pending).toBeUndefined();
+  });
+
+  it("and the next sentence is its value", () => {
+    const next = (said: string, carried: Parameters<typeof parseRoverUtterance>[3]) => parseRoverUtterance(said, rules, {}, carried).draft;
+    expect(next("elevator three", "name")).toMatchObject({ roomName: "Elevator 3" });
+    expect(next("soiled linen three", "name")).toEqual({ roomName: "Soiled Linen 3" });
+    expect(next("L one two three", "number")).toEqual({ roomNumber: "L123" });
+    expect(next("wood", "floor")).toEqual({ floorType: "Hard floor — finished" });
+    expect(next("office", "type")).toMatchObject({ roomType: "Office" });
+    expect(next("three", "fixtures")).toEqual({ fixtureCount: 3 });
+    expect(next("imaging", "department")).toEqual({ department: "Imaging" });
+    // a new trigger, or a command, is itself — not the waiting trigger's value
+    expect(next("floor type carpet", "name")).toEqual({ floorType: "Carpet" });
+    expect(parseRoverUtterance("undo", rules, {}, "name").command).toBe("undo");
+    expect(parseRoverUtterance("confirm", rules, {}, "name")).toMatchObject({ command: "confirm", draft: {} });
   });
 });

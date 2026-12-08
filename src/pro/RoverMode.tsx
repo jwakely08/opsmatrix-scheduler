@@ -8,12 +8,19 @@
 // Speed decisions (Josh: "seamless and quick, no loading"):
 //   • Speech: the device's OWN recognizer (Web Speech API) — on-device,
 //     streaming, free, works in dead zones. roverVoice.ts runs it: the mic
-//     opens with the room and CLOSES ITSELF after a few quiet seconds (Josh,
+//     opens with the room and CLOSES ITSELF after a quiet while (Josh,
 //     2026-12-05: "very, very touchy" — an always-open mic wrote the corridor's
 //     conversations into the rooms). 🎤 opens it again; "Keep listening" is the
 //     old hands-free way. Every sentence heard is shown, with ↩ Undo.
 //   • Parsing: roverParse.ts — a local grammar over Scope's own vocabulary.
 //     Zero network per room; the fields fill the moment a sentence lands.
+//     THE TRIGGER WORD IS THE FIELD (Josh, 2026-12-08): "room number L 123",
+//     "room name elevator three", "room type office", "floor type carpet",
+//     "two fixtures". A pause after the trigger is fine — the next words are
+//     its value.
+//   • 📋 "Copy what the mic heard" copies the device's own account of the last
+//     few minutes (what it heard, when it stopped and started) so a bad day
+//     with the mic can be sent to whoever is fixing it.
 //   • Saving: every ✓ Confirm commits immediately — and so does every way out of
 //     a room (Josh, 2026-10-28: "I hit save and exit and nothing happens"):
 //     tapping the next room, ✕, tapping the plan, another floor, Save & Exit,
@@ -29,7 +36,7 @@ import {
 } from "./classicStore";
 import { typeIdFromLabelStrict, type Rules } from "./rules";
 import { MapCanvas, BuildingBadge } from "./MapCanvas";
-import { pickAlternative, mergeDraft, type RoverDraft } from "./roverParse";
+import { pickAlternative, mergeDraft, type RoverDraft, type RoverTrigger } from "./roverParse";
 import { RoverVoice, type RecognizerLike, type VoiceState } from "./roverVoice";
 import { readFlag, writeFlag } from "./flags";
 import { useCloneMode, CloneBar } from "./CloneMode";
@@ -45,8 +52,23 @@ function getRecognizer(): (new () => RecognizerLike) | null {
 /** this device's choice: the mic stays open until switched off (off by default — it closes itself) */
 const KEEP_MIC_KEY = "om_rover_keepmic";
 
+/** Apple's recognizer (every browser on an iPad or iPhone, and Safari on a Mac) — the one that needs the most care */
+function appleRecognizer(): boolean {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || String(navigator.vendor ?? "").includes("Apple");
+}
+
 /** what the room's card held before the last sentence was heard — what ↩ Undo puts back */
-interface Before { draft: RoverDraft; touched: Set<keyof RoverDraft>; nameSpoken: boolean }
+interface Before { draft: RoverDraft; touched: Set<keyof RoverDraft>; nameSpoken: boolean; waiting: RoverTrigger | null }
+
+/** a trigger said with nothing after it waits this long for its value */
+const WAITING_MS = 12000;
+const WAITING_FOR: Record<RoverTrigger, string> = {
+  number: "Room number — say it now", name: "Room name — say it now", type: "Room type — say it now",
+  floor: "Floor type — carpet, tile or concrete?", department: "Department — say it now", fixtures: "Fixtures — how many?"
+};
+const FIELD_WORDS: Record<keyof RoverDraft, string> = {
+  roomNumber: "number", roomName: "name", roomType: "type", floorType: "floor", fixtureCount: "fixtures", department: "department"
+};
 
 export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, building, onExit }: {
   plan: ClassicPlan;
@@ -70,6 +92,21 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
   const keepMicRef = useRef(keepMic);
   keepMicRef.current = keepMic;
   const undoRef = useRef<Before | null>(null);
+  // "room name" … pause: the trigger waits for the next words (and when it was said)
+  const waitingRef = useRef<{ kind: RoverTrigger; at: number } | null>(null);
+  const [waiting, setWaiting] = useState<RoverTrigger | null>(null);
+  const setWaitingNow = (kind: RoverTrigger | null) => {
+    waitingRef.current = kind ? { kind, at: Date.now() } : null;
+    setWaiting(kind);
+  };
+  // what the device's recognizer really did, most recent last — for 📋 Copy what the mic heard
+  const micLogRef = useRef<string[]>([]);
+  const logMic = (line: string) => {
+    const log = micLogRef.current;
+    log.push(line);
+    if (log.length > 150) log.splice(0, log.length - 150);
+  };
+  const voiceRef = useRef<RoverVoice | null>(null);
   const [confirmedIds, setConfirmedIds] = useState<Set<string>>(new Set());
   const [placingMe, setPlacingMe] = useState(false);
   const [mePin, setMePin] = useState<{ x: number; y: number } | null>(null);
@@ -125,6 +162,8 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
   const saveOpen = useCallback((force = false): boolean => {
     const id = selRef.current;
     if (!id) return false;
+    // words said a moment ago that the mic hasn't handed over yet belong to this room
+    voiceRef.current?.flush();
     // leaving a room saves what the walker typed or said there; ✓ Confirm saves the whole card
     // (the sticky department rides only on a confirm, never on a room tapped just to look)
     const full = draftRef.current;
@@ -180,6 +219,7 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
     setLastHeard("");
     undoRef.current = null;
     setCanUndo(false);
+    setWaitingNow(null);
   }, [saveOpen]);
 
   const confirmRoom = useCallback(() => {
@@ -217,34 +257,51 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
     setDraftNow(was.draft);
     setCanUndo(false);
     setLastHeard("");
+    setWaitingNow(was.waiting);
   }, []);
   const undoHeardRef = useRef(undoHeard);
   undoHeardRef.current = undoHeard;
 
   // ── the mic (roverVoice.ts): opens with the room, closes itself when it's quiet ─────
-  const voiceRef = useRef<RoverVoice | null>(null);
   useEffect(() => {
     const RC = getRecognizer();
+    const apple = appleRecognizer();
+    logMic("— Rover opened · " + (RC ? (apple ? "Apple recognizer" : "browser recognizer") : "no recognizer") + " · " + navigator.userAgent.slice(0, 120));
     const voice = new RoverVoice({
       make: () => (RC ? new RC() : null),
       keepOpen: () => keepMicRef.current,
+      // an iPad's recognizer is left exactly as it comes, and started over when it has gone quiet
+      // after speech (it can go deaf without saying so); others offer their other guesses
+      alternatives: apple ? undefined : 3,
+      freshAfterMs: apple ? 2500 : undefined,
+      onLog: logMic,
       onState: (st, why) => { setMicState(st); setMicWhy(why ?? ""); },
       onInterim: setHeard,
       onFinal: (alternatives, replacesLast) => {
         const open = spacesRef.current.find((s) => s.id === selRef.current);
         if (!open) return;
         // the same sentence again with more on the end: start from the card as it was before it
+        const held = waitingRef.current;
         const before: Before = replacesLast && undoRef.current ? undoRef.current : {
-          draft: draftRef.current, touched: new Set(touchedRef.current), nameSpoken: nameSpokenRef.current
+          draft: draftRef.current, touched: new Set(touchedRef.current), nameSpoken: nameSpokenRef.current,
+          waiting: held && Date.now() - held.at < WAITING_MS ? held.kind : null
         };
         // the open room's own number and this floor's: "297" and "F V 4 297" mean FV4-297
         const { text, parse } = pickAlternative(alternatives, rulesRef.current, {
           currentNumber: String(open.roomNumber ?? ""),
           floorNumbers: spacesRef.current.map((s) => String(s.roomNumber ?? "")).filter(Boolean)
-        });
-        const { draft: said, command, nameLabeled } = parse;
+        }, before.waiting ?? undefined);
+        const { command, nameLabeled } = parse;
+        const said = { ...parse.draft };
+        // "room name elevator three" names the room; it only sets the type of a room that has none
+        if (parse.typeFromName && String(before.draft.roomType ?? "").trim()) delete said.roomType;
+        logMic("   → " + (command ? "“" + command + "” " : "") +
+          ((Object.keys(said) as (keyof RoverDraft)[]).map((k) => FIELD_WORDS[k] + " = " + String(said[k])).join(" · ") ||
+            (parse.pending ? "waiting for the " + parse.pending : command ? "" : "nothing for the card")) +
+          (replacesLast ? " (the last sentence again, longer)" : "") + (before.waiting ? " (after “" + before.waiting + "”)" : ""));
         if (command === "undo") { undoHeardRef.current(); return; }
         if (command === "cancel") { closeRef.current(false); return; }
+        setWaitingNow(parse.pending ?? null);
         const keepName = before.nameSpoken;
         const nameTaken = said.roomName !== undefined &&
           (!!nameLabeled || !keepName || said.roomName.trim().split(/\s+/).length >= 2);
@@ -293,11 +350,30 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
     if (on && selRef.current) voiceRef.current?.open();
   };
 
+  /** 📋 the device's own account of the mic, onto the clipboard */
+  const copyMicLog = () => {
+    const text = "OpsMatrix Rover — what the mic heard\n" + micLogRef.current.join("\n");
+    const done = () => { setFlash("📋 Copied — paste it into a message"); setTimeout(() => setFlash(""), 2200); };
+    const byHand = () => {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); done(); } catch { /* nothing more to try */ }
+      ta.remove();
+    };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, byHand); else byHand();
+  };
+
   const openRoom = (sp: ClassicSpace) => {
     nameSpokenRef.current = false;
     touchedRef.current = new Set();
     undoRef.current = null;
     setCanUndo(false);
+    setWaitingNow(null);
+    logMic("— room " + (String(sp.roomNumber ?? "") || "(no number)") + " opened");
     setLastHeard("");
     setSelId(sp.id);
     // start from what the room already knows — speak only what changes
@@ -398,12 +474,13 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
               <button className={"rover-talk " + micState} onClick={toggleMic}>
                 {micState === "listening" ? "🎤 Listening — tap to stop" :
                   micState === "starting" ? "🎤 One moment…" :
-                    "🎤 Tap to talk"}
+                    "🎤 Mic is off — tap to talk"}
               </button>
-              <span className={"rover-heard" + (heard ? " live" : "")}>
+              <span className={"rover-heard" + (heard ? " live" : waiting && micState === "listening" ? " waiting" : "")}>
                 {heard ? heard :
-                  lastHeard ? "Heard: “" + lastHeard + "”" :
-                    micState === "listening" ? "speak the room's details…" : ""}
+                  waiting && micState === "listening" ? WAITING_FOR[waiting] :
+                    lastHeard ? "Heard: “" + lastHeard + "”" :
+                      micState === "listening" ? "say “room number…”, “room name…”, “floor type…”" : ""}
               </span>
               {canUndo && <button className="pbtn small rover-undo" onClick={undoHeard}>↩ Undo</button>}
               <label className="rover-keep">
@@ -454,9 +531,12 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
           <button className="pbtn primary rover-confirm" onClick={confirmRoom}>
             ✓ Confirm — save this room
           </button>
-          <small className="rover-say">Say it plainly: “102, office, Dr Smith's office, carpet, zero fixtures, department imaging”. {keepMic
+          <small className="rover-say">Say what it is, then the answer: <b>“room number L 123”</b> · <b>“room name elevator 3”</b> · <b>“room type office”</b> · <b>“floor type carpet”</b> · <b>“2 fixtures”</b> · <b>“department imaging”</b> — then <b>“confirm”</b>. {keepMic
             ? "The mic stays on until you tap it."
-            : "The mic turns itself off after a few quiet seconds — tap 🎤 to talk again."} Got it wrong? Tap ↩ Undo or say “undo”. Changes save when you tap the next room, ✕, or Save &amp; Exit — say “cancel” to throw them away. The department sticks for every room after, until you say a new one.</small>
+            : "The mic turns itself off after 15 quiet seconds — tap 🎤 to talk again."} Got it wrong? Tap ↩ Undo or say “undo”. Changes save when you tap the next room, ✕, or Save &amp; Exit — say “cancel” to throw them away. The department sticks for every room after, until you say a new one.</small>
+          {micState !== "unsupported" && (
+            <button className="rover-miclog" onClick={copyMicLog}>📋 Mic acting up? Copy what the mic heard</button>
+          )}
         </div>
       )}
     </div>,

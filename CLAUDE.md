@@ -6,7 +6,7 @@
 
 ## What this is
 
-OpsMatrix is Josh Wakely's hospital EVS (Environmental Services) operations platform: floor plans in (magicplan scans, pictures, PDFs), rooms auto-detected, cleaning workloads calculated from healthcare production rates, visual staff schedules built on the floor plan, printable daily schedule sheets out. Josh demos it live to potential clients from GitHub Pages.
+OpsMatrix is Josh Wakely's hospital EVS (Environmental Services) operations platform: floor plans in (magicplan scans, pictures, PDFs), rooms auto-detected, cleaning workloads calculated from healthcare production rates, visual staff schedules built on the floor plan, printable daily schedule sheets out. As of 2026-12-08 it is an INTERNAL tool (Josh and his partner, on iPads) for front-loading space inventory and building schedules — no longer shown to clients.
 
 **Guiding UX principle: a 60-year-old EVS manager who barely uses computers must be able to run it without training.** Plain language, no jargon, consumer-tile aesthetic.
 
@@ -22,7 +22,7 @@ OpsMatrix is Josh Wakely's hospital EVS (Environmental Services) operations plat
 ## Commands
 
 ```
-npm test               # vitest — 775 tests, must stay green
+npm test               # vitest — 810 tests, must stay green
 npm run build:classic  # REQUIRED after touching src/bridge/*, src/pro/rules.ts, or scripts/fusion-*.js — else classic.html ships stale (the #1 gotcha)
 npm run build          # MPA build: index.html + maps.html
 npm run dev            # vite dev server on 5173 (serves /classic.html and /test-fixtures/* too)

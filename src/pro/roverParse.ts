@@ -24,12 +24,36 @@ export interface RoverDraft {
 /** spoken commands that drive the flow instead of filling fields */
 export type RoverCommand = "confirm" | "clear" | "cancel" | "undo" | null;
 
+/** the trigger words: say one, then its value ("room number … L123", "room name … elevator 3") */
+export type RoverTrigger = "number" | "name" | "type" | "floor" | "department" | "fixtures";
+
 export interface RoverParse {
   draft: RoverDraft;      // ONLY the fields this utterance mentioned
   command: RoverCommand;
   /** the name was said with a label ("room name …", "called …"), not left over */
   nameLabeled?: boolean;
+  /**
+   * The sentence ended on a trigger with nothing after it ("room name" … pause): the NEXT
+   * sentence is that trigger's value. A tablet's recognizer ends a sentence at every pause, and
+   * people pause right after the trigger.
+   */
+  pending?: RoverTrigger;
+  /**
+   * The type was only read out of a spoken NAME ("room name elevator three" → Elevator): a guess
+   * for a room that has no type yet, never a reason to change one that has.
+   */
+  typeFromName?: boolean;
 }
+
+const TRIGGER_WORDS: Record<RoverTrigger, string> = {
+  number: "room number", name: "room name", type: "room type", floor: "floor type", department: "department", fixtures: "fixtures"
+};
+const STARTS_WITH_TRIGGER = /^\s*(?:room (?:number|name|type)|number|name is|named|called|floor type|department|fixtures?)\b/;
+const ENDS_ON_TRIGGER: [RegExp, RoverTrigger][] = [
+  [/\b(?:room number|number)\s*$/, "number"], [/\b(?:room name|name is|named|called)\s*$/, "name"],
+  [/\broom type\s*$/, "type"], [/\bfloor type\s*$/, "floor"], [/\bdepartment(?: is)?\s*$/, "department"],
+  [/\bfixtures?\s*$/, "fixtures"]
+];
 
 /**
  * What the walker is standing in (Josh, 2026-10-28: Fairview's CAD numbers are "FV4-297" —
@@ -99,8 +123,25 @@ function spokenNumbers(t: string): string {
   return " " + out.join(" ") + " ";
 }
 
+/** the trigger words as a recognizer sometimes writes them */
+const TRIGGER_FIXES: [RegExp, string][] = [
+  [/\broom ?(?:numbers?|no|num)\b/g, "room number"],
+  [/\broom ?(?:names?)\b/g, "room name"],
+  [/\broom ?(?:types?|typed|tight)\b/g, "room type"],
+  [/\b(?:floor ?(?:types?|typed|tight)|flooring type|flor type|for type)\b/g, "floor type"]
+];
+
 function normalize(text: string): string {
-  const t = " " + text.toLowerCase().replace(/#/g, " number ").replace(/[.,!?;:()"']/g, " ").replace(/\s+/g, " ").trim() + " ";
+  let t = " " + text.toLowerCase().replace(/#/g, " number ").replace(/[.,!?;:()"']/g, " ")
+    // "twenty-three", "one-two-three", "l-one": the words, not one hyphenated lump (codes like 4e-210 keep theirs)
+    .replace(/([a-z])-(?=[a-z])/g, "$1 ")
+    // "L-123" is L123: one letter, a dash, digits (a code like 4E-210 starts with a digit and keeps its dash)
+    .replace(/(^|\s)([a-z])-(?=\d)/g, "$1$2 ")
+    .replace(/\s+/g, " ").trim() + " ";
+  for (const [re, to] of TRIGGER_FIXES) t = t.replace(re, to);
+  // "one hundred and two" is 102; "M as in Mary" is M
+  t = t.replace(/\bhundred and (?=(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b)/g, "hundred ")
+    .replace(/\b([a-z]) as in [a-z]+\b/g, "$1");
   return spokenNumbers(t);
 }
 
@@ -109,26 +150,34 @@ function normalize(text: string): string {
 const alnum = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
 const digitsOf = (s: string) => s.replace(/\D/g, "");
 
-/** the room number a spoken code means: one on this floor, the open room's own, or as said */
-function resolveNumber(letters: string, groups: string[], tail: string, ctx: RoverContext, anyRoom: boolean): string | null {
+/**
+ * The room number a spoken code means: one on this floor, the open room's own, or as said.
+ * Letters that were SAID are part of the number (Josh, 2026-12-08: "if I say a letter, then it
+ * includes letters — L123"): "L 123" never lands on a room "123", and "123" never gains an L.
+ */
+function resolveNumber(letters: string, groups: string[], tail: string, ctx: RoverContext, anyRoom: boolean, asSaid?: string): string | null {
   const said = alnum(letters + groups.join("") + tail);
   const d = digitsOf(groups.join(""));
+  const lead = /^[A-Z]+/.exec(said)?.[0] ?? "";
   const cur = String(ctx.currentNumber ?? "").trim();
-  const curDigits = digitsOf(cur);
+  // a room matches when the digits said are its digits (or its last ones) and every letter said is its own
+  const fits = (n: string, minTail: number) => {
+    const an = alnum(n), dn = digitsOf(n);
+    if (an === said) return true;
+    return !!d && (dn === d || (d.length >= minTail && dn.endsWith(d))) && (!tail || an.endsWith(tail)) && (!lead || an.startsWith(lead));
+  };
   // the open room's own number, said in full or by its last digits
-  if (cur && (alnum(cur) === said || (d && (curDigits === d || (d.length >= 2 && curDigits.endsWith(d)))) && (!tail || alnum(cur).endsWith(tail)))) {
-    return cur;
-  }
+  if (cur && fits(cur, 2)) return cur;
   if (!anyRoom) return null;
   const nums = (ctx.floorNumbers ?? []).map((n) => String(n ?? "").trim()).filter(Boolean);
   const exact = nums.filter((n) => alnum(n) === said);
   if (exact.length === 1) return exact[0];
-  let hits = nums.filter((n) => d && (digitsOf(n) === d || (d.length >= 3 && digitsOf(n).endsWith(d))) && (!tail || alnum(n).endsWith(tail)));
-  if (hits.length > 1 && letters) hits = hits.filter((n) => alnum(n).startsWith(letters));
+  const hits = nums.filter((n) => fits(n, 3));
   if (hits.length === 1) return hits[0];
   // not on this floor: written the way this floor writes its numbers ("F V 4 3 1 0" → FV4-310)
   const styled = inFloorStyle(letters, d, tail, nums);
   if (styled) return styled;
+  if (asSaid) return asSaid;
   // …or as said: "F V 4 297" → FV4-297, "102" → 102, "12 b" → 12B
   const parts = groups.every((g) => /^\d$/.test(g)) ? [groups.join("")] : groups;
   return letters + parts.join("-") + tail;
@@ -172,6 +221,11 @@ function codeRuns(t: string, ctx: RoverContext): { start: number; end: number; l
       letters += words[j].toUpperCase();
       j++;
     }
+    // one letter said right before the digits belongs to the number too: "L 123" → L123
+    if (!letters && j + 1 < words.length && /^[b-hj-z]$/.test(words[j]) && /^\d/.test(words[j + 1])) {
+      letters = words[j].toUpperCase();
+      j++;
+    }
     // then the pieces that carry digits: "4", "297", "4-297", "fv4", "4e-210", "12b"
     const groups: string[] = [];
     while (j < words.length && /^[a-z]{0,3}\d[a-z0-9]*(?:-[a-z0-9]+)*$/.test(words[j])) {
@@ -185,6 +239,49 @@ function codeRuns(t: string, ctx: RoverContext): { start: number; end: number; l
     i = j - 1;
   }
   return runs;
+}
+
+/** a letter's name as a recognizer writes it ("el 123" = L123) — only ever read right after "room number" */
+const LETTER_SOUNDS: Record<string, string> = {
+  ay: "A", bee: "B", cee: "C", see: "C", sea: "C", dee: "D", ee: "E", eff: "F", ef: "F", gee: "G", aitch: "H",
+  jay: "J", kay: "K", el: "L", ell: "L", em: "M", en: "N", pee: "P", cue: "Q", queue: "Q", ar: "R", are: "R",
+  ess: "S", tee: "T", tea: "T", vee: "V", ex: "X", why: "Y", zee: "Z", zed: "Z"
+};
+/** sounds that are also everyday words: a letter only when a digit follows straight after */
+const WEAK_SOUNDS = new Set(["see", "sea", "are", "why", "tea", "ee", "ay", "en", "em", "ex", "be"]);
+const SMALL_NUMBERS: Record<string, number> = {
+  ...NUM_WORDS, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90
+};
+
+/**
+ * "room number …": the letters and numbers said straight after the trigger, as ONE code — numbers
+ * as digits, letters as letters, nothing else ("L one two three" → L123, "one oh two B" → 102B,
+ * "4E-210" stays). Stops at the first word that is neither. Returns null when no digit was said.
+ */
+function labeledCode(words: string[], from: number): { end: number; pieces: string[] } | null {
+  const pieces: string[] = [];
+  let j = from;
+  while (j < words.length && (words[j] === "is" || words[j] === "it's" || words[j] === "its" || words[j] === "the")) j++;
+  const digitish = (w: string | undefined) => !!w && (/^\d/.test(w) || /^[a-z]{1,3}\d/.test(w) || (w in SMALL_NUMBERS && w !== "oh"));
+  for (; j < words.length; j++) {
+    const w = words[j], next = words[j + 1];
+    if (/^\d+(?:-\d+)*$/.test(w)) pieces.push(w);
+    else if (/^[a-z]{0,3}\d[a-z0-9]*(?:-[a-z0-9]+)*$/.test(w)) pieces.push(w.toUpperCase());
+    else if (w in SMALL_NUMBERS && (w !== "oh" || pieces.length > 0)) pieces.push(String(SMALL_NUMBERS[w]));
+    else if ((w === "dash" || w === "hyphen") && pieces.length > 0 && digitish(next)) pieces.push("-");
+    else if (/^[a-z]$/.test(w)) {
+      // "a" and "i" are words unless a number follows ("a 12" = A12) or they close the number
+      // ("room number 304 a", "…304 a, room name…"); "12 a big closet" is not 12A
+      const closes = pieces.some((x) => /\d/.test(x)) && (next === undefined || next === MARK || next === "room" || next === "floor" || next === "department" || next === "number");
+      if ((w === "a" || w === "i") && !digitish(next) && !closes) break;
+      pieces.push(w.toUpperCase());
+    }
+    else if (w in LETTER_SOUNDS && (digitish(next) || (!WEAK_SOUNDS.has(w) && pieces.length > 0))) pieces.push(LETTER_SOUNDS[w]);
+    else break;
+  }
+  while (pieces.length && pieces[pieces.length - 1] === "-") pieces.pop();
+  if (!pieces.some((x) => /\d/.test(x))) return null;
+  return { end: j, pieces };
 }
 
 /** what a count sounds like when the recognizer writes a word instead ("to fixtures" = two) */
@@ -201,6 +298,12 @@ const FLOOR_PATTERNS: [RegExp, string][] = [
   [/\bcarpet(ed)?\b/, "Carpet"],
   [/\b(hard floors? unfinished|unfinished(?: hard)? floors?|concrete|bare floors?)\b/, "Hard floor — unfinished"],
   [/\b(hard floors?(?: finished)?|finished(?: hard)? floors?|tiled?|vct|vinyl|linoleum|terrazzo|waxed floors?)\b/, "Hard floor — finished"]
+];
+/** read only straight after "floor type" */
+const FLOOR_AFTER_TRIGGER: [RegExp, string][] = [
+  [/\b(carpeting|carpets|rug)\b/, "Carpet"],
+  [/\b(cement|unsealed|unfinished|unwaxed|raw|bare)\b/, "Hard floor — unfinished"],
+  [/\b(hard(?: ?wood| surface)?|wood|laminate|lvt|lvp|ceramic|porcelain|marble|granite|stone|epoxy|rubber|sheet|resilient|finished)\b/, "Hard floor — finished"]
 ];
 void FLOOR_TYPES; // documented source of the three labels above
 
@@ -237,8 +340,11 @@ function typeVocabulary(rules: Rules): [string, string][] {
   return out.sort((a, b) => b[0].length - a[0].length);
 }
 
+/** left where a floor type or a fixture count was said — so what came BEFORE it can be told from what came after */
+const MARK = "¦";
+
 const FILLERS = new Set([
-  "room", "name", "number", "type", "floor", "department", "the", "is", "a", "an", "it",
+  MARK, "room", "name", "number", "type", "floor", "department", "the", "is", "a", "an", "it",
   "its", "it's", "this", "that", "with", "and", "uh", "um", "of", "for", "has"
 ]);
 
@@ -247,10 +353,18 @@ const FILLERS = new Set([
  * draft yourself), plus any spoken command. Handles both the labeled form
  * and the terse form, including "…zero fixtures confirm" in one breath.
  */
-export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContext = {}): RoverParse {
+export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContext = {}, carried?: RoverTrigger): RoverParse {
   const draft: RoverDraft = {};
   let command: RoverCommand = null;
   let t = normalize(text);
+  // the last sentence ended on a trigger ("room name" … pause): this one is its value
+  if (carried && t.trim() && !STARTS_WITH_TRIGGER.test(t) && !/^\s*(confirm(ed)?|save it|clear|start over|reset|cancel|never mind|nevermind|close|undo|undo that|scratch that|take that back)\s*$/.test(t)) {
+    t = normalize(TRIGGER_WORDS[carried] + " " + t.trim());
+  }
+  // a trigger was said: this is dictation, and only "room name" names the room (no loose words)
+  const triggered = /\b(?:room (?:number|name|type)|number|name is|named|called|floor type|department)\b/.test(t);
+  // …and a sentence that ENDS on a trigger is waiting for its value in the next one
+  let pending: RoverTrigger | undefined;
 
   // spoken commands — alone, or trailing after the data. "confirm" and "save it" always count.
   // "next" and "looks good" are everyday talk too ("who's next?"), so at the end of a sentence
@@ -286,28 +400,74 @@ export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContex
   t = t.replace(/\b(no|\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty) (fixtures?|sinks?)\b/,
     (_m, n: string) => {
       draft.fixtureCount = n === "no" ? 0 : wordToCount(n) ?? 0;
-      return " ";
+      return " ¦ ";
     });
-  t = t.replace(/\bfixtures? (\d+|zero|none|one|two|three|four|five|six|seven|eight|nine|ten)\b/, (_m, n: string) => {
+  t = t.replace(/\bfixtures? (?:count )?(?:is |are )?(\d+|zero|none|one|two|three|four|five|six|seven|eight|nine|ten)\b/, (_m, n: string) => {
     draft.fixtureCount = n === "none" ? 0 : wordToCount(n) ?? 0;
-    return " ";
+    return " ¦ ";
   });
   // a count the recognizer wrote as the word it sounds like: "to fixtures" (two), "for sinks" (four)
   if (draft.fixtureCount === undefined) {
     t = t.replace(/\b(a|won|to|too|tree|free|for|fore|ate) (fixtures?|sinks?)\b/, (_m, n: string) => {
       draft.fixtureCount = SOUNDS_LIKE[n];
-      return " ";
+      return " ¦ ";
     });
   }
 
-  // 2 · floor type — keyworded, with or without the "floor type" label
-  t = t.replace(/\bfloor type\b/g, " ");
-  for (const [re, label] of FLOOR_PATTERNS) {
+  // a trigger left hanging at the end ("…room name") waits for the next sentence
+  for (const [re, kind] of ENDS_ON_TRIGGER) {
+    if (re.test(t)) { pending = kind; t = t.replace(re, " "); break; }
+  }
+
+  // "room name …" — everything up to the next trigger is the name, taken out BEFORE the other
+  // steps so none of them can take its words ("room name elevator three" is not a type and a 3)
+  // Said twice in one breath ("room name lobby — no, room name front lobby"), the LAST one counts;
+  // that goes for every trigger below too.
+  const NAME_TRIGGER = /\b(?:room name|name is|named|called)\b (?:is |it's |its )?(.+?)(?= room (?:type|number|name)\b| number\b| floor type\b| department\b| ¦|\s*$)/g;
+  let labeledName = false;
+  let nameRaw = "";
+  for (const m of [...t.matchAll(NAME_TRIGGER)]) {
+    const said = m[1].trim().split(/\s+/).filter((w) => w !== "um" && w !== "uh" && w !== MARK);
+    while (said.length && NAME_EDGES.has(said[said.length - 1])) said.pop();
+    while (said.length && NAME_EDGES.has(said[0])) said.shift();
+    if (!said.length) continue;
+    nameRaw = said.join(" ");
+    labeledName = true;
+  }
+  t = t.replace(NAME_TRIGGER, " ");
+
+  // 2 · floor type — keyworded, with or without the "floor type" label. Straight after the
+  // trigger more words count ("floor type wood", "floor type LVT") than anywhere else, where
+  // "wood" or "stone" is as likely part of a name.
+  {
+    const parts = t.split(/\bfloor type\b/);
+    for (let k = 1; k < parts.length; k++) {
+      const said = /^\s*(?:is |it's |its )?((?:[a-z]+ ?){1,3})/.exec(parts[k]);
+      if (!said) continue;
+      for (const [re, label] of [...FLOOR_PATTERNS, ...FLOOR_AFTER_TRIGGER]) {
+        const hit = re.exec(said[1]);
+        if (!hit) continue;
+        draft.floorType = label; // a later "floor type …" in the same breath replaces this
+        parts[k] = " " + said[1].replace(hit[0], " ¦ ") + " " + parts[k].slice(said[0].length);
+        break;
+      }
+    }
+    t = parts.join(" ");
+  }
+  for (const [re, label] of draft.floorType === undefined ? FLOOR_PATTERNS : []) {
     if (re.test(t)) {
       draft.floorType = label;
-      t = t.replace(re, " ");
+      t = t.replace(re, " ¦ ");
       break;
     }
+  }
+  // the floor said at the very end of a name with no trigger of its own ("room name elevator three carpet")
+  for (const [re, label] of draft.floorType === undefined && nameRaw.includes(" ") ? FLOOR_PATTERNS : []) {
+    const end = new RegExp(re.source + "\\s*$").exec(nameRaw);
+    if (!end || !nameRaw.slice(0, end.index).trim()) continue;
+    draft.floorType = label;
+    nameRaw = nameRaw.slice(0, end.index).trim();
+    break;
   }
 
   // 3 · room number — said after "number", or first thing in the breath ("102 office…",
@@ -318,7 +478,22 @@ export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContex
     const runs = codeRuns(t, ctx);
     const lead = (() => { let i = 0; while (i < words.length && FILLERS.has(words[i])) i++; return i; })();
     let taken: { start: number; end: number; value: string } | null = null;
-    for (const r of runs) {
+    // the trigger first: "room number" / "number", then the code — letters and digits as said
+    const gone = new Set<number>();
+    for (let k = 0; k < words.length; k++) {
+      if (words[k] !== "number") continue;
+      const code = labeledCode(words, k + 1);
+      if (!code) continue;
+      const said = code.pieces.join("");
+      const letters = /^[A-Z]+/.exec(said)?.[0] ?? "";
+      const tail = /\d([A-Z])$/.exec(said)?.[1] ?? "";
+      const body = said.slice(letters.length, said.length - tail.length);
+      const value = resolveNumber(letters, [body], tail, ctx, true, said) ?? said;
+      taken = { start: k > 0 && words[k - 1] === "room" ? k - 1 : k, end: code.end, value }; // the last one said counts
+      for (let x = taken.start; x < taken.end; x++) gone.add(x);
+      k = code.end - 1;
+    }
+    for (const r of taken ? [] : runs) {
       const labeled = r.start > 0 && words[r.start - 1] === "number";
       const first = r.start === lead || (labeled && words.slice(0, r.start - 1).every((w) => FILLERS.has(w)));
       const value = resolveNumber(r.letters, r.groups, r.tail, ctx, labeled || first);
@@ -329,7 +504,8 @@ export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContex
     }
     if (taken) {
       draft.roomNumber = taken.value;
-      t = " " + [...words.slice(0, taken.start), ...words.slice(taken.end)].join(" ") + " ";
+      for (let x = taken.start; x < taken.end; x++) gone.add(x);
+      t = " " + words.filter((_w, x) => !gone.has(x)).join(" ") + " ";
     }
   }
 
@@ -337,17 +513,18 @@ export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContex
   // first occurrence is consumed, so "office … dr smith's office" keeps the
   // second "office" for the room's NAME.
   const vocab = typeVocabulary(rules);
-  const labeledType = /\broom type ([a-z][a-z /-]*?)(?=\broom\b|$)/.exec(t);
   let typed = false;
-  if (labeledType) {
-    const said = labeledType[1].trim();
+  let tagged = "";
+  let typeFromName = false;
+  for (const m of [...t.matchAll(/\broom type (?:is |it's |its )?([a-z][a-z /-]*?)(?=\broom (?:number|name|type)\b|\bnumber\b|¦|$)/g)]) {
+    const said = m[1].trim();
     const hit = vocab.find(([spoken]) => said.startsWith(spoken)) ??
       vocab.find(([spoken]) => said.includes(spoken));
-    if (hit) {
-      draft.roomType = hit[1];
-      t = t.replace("room type " + hit[0], " ");
-      typed = true;
-    }
+    if (!hit) continue;
+    draft.roomType = hit[1]; // the last "room type …" said counts
+    const at = m[0].indexOf(hit[0]);
+    t = t.replace(m[0].slice(0, at + hit[0].length), " ");
+    typed = true;
   }
   if (!typed) {
     let best: { at: number; spoken: string; label: string } | null = null;
@@ -376,6 +553,8 @@ export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContex
       const beforeIsWord = !!before && !FILLERS.has(before) && !/^\d/.test(before);
       const afterIsTag = !!after && (/^\d+$/.test(after) || after in NUM_WORDS || /^[a-z]$/.test(after));
       const keepInName = hits === 1 && (beforeIsWord || afterIsTag);
+      // "room number L 123, elevator three": a type and its tag name the room even in a trigger sentence
+      if (hits === 1 && afterIsTag && !beforeIsWord) tagged = best.spoken + " " + after;
       if (!keepInName) {
         t = t.slice(0, best.at) + " " + t.slice(best.at + best.spoken.length + 1);
       } else {
@@ -387,16 +566,33 @@ export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContex
     }
   }
 
-  // 5 · room name — labeled phrase wins ("room name …", "name is …", "called …"); otherwise the
-  // meaningful words left over ("dr smith s office"), minus the talk around them ("okay…", "so…")
-  const labeledName = /\b(?:room name|name is|named|called)\b (.+?)(?=\broom (?:type|number)\b|$)/.exec(t);
-  let nameRaw = labeledName ? labeledName[1] : "";
-  if (labeledName) t = t.replace(labeledName[0], " ");
-  if (!nameRaw) {
+  // …and a room named for what it is says its type too ("room name elevator three" is an Elevator)
+  if (draft.roomType === undefined && nameRaw) {
+    const hay = " " + nameRaw + " ";
+    let best: { at: number; spoken: string; label: string } | null = null;
+    for (const [spoken, label] of vocab) {
+      const at = hay.indexOf(" " + spoken + " ");
+      if (at < 0) continue;
+      if (best === null || at < best.at || (at === best.at && spoken.length > best.spoken.length)) best = { at, spoken, label };
+    }
+    if (best) { draft.roomType = best.label; typeFromName = true; }
+  }
+
+  // 5 · room name — the labeled phrase wins ("room name …", "name is …", "called …", taken above);
+  // otherwise the meaningful words left over ("dr smith s office"), minus the talk around them
+  if (!nameRaw && triggered && tagged) nameRaw = tagged;
+  // Loose words name the room only in the quick form ("102 office dr smith's clinic carpet"):
+  // never when a trigger was said, and never from talk that carried no detail of the room.
+  // The quick form says the number or the type, or names the room BEFORE its floor or fixtures
+  // ("med room 4, carpet"); words after those are talk ("two fixtures, okay let's head down the hall").
+  const led = draft.roomNumber !== undefined || draft.roomType !== undefined;
+  const carriedDetail = led || draft.floorType !== undefined || draft.fixtureCount !== undefined;
+  if (!nameRaw && !triggered && carriedDetail) {
     // "room" after a name word is the name's ("Med Room", "Clean Room"); on its own it's talk
     const left: string[] = [];
     for (const w of t.split(/\s+/)) {
       if (!w) continue;
+      if (w === MARK && !led) break;
       if (!FILLERS.has(w) || (w === "room" && left.length > 0 && !TALK.has(left[left.length - 1]))) left.push(w);
     }
     while (left.length && TALK.has(left[0])) left.shift();
@@ -404,7 +600,9 @@ export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContex
     // a lone number or number word is never a name
     if (!(left.length === 1 && (/^\d+$/.test(left[0]) || left[0] in NUM_WORDS))) nameRaw = left.join(" ");
   }
-  nameRaw = nameRaw.replace(/~/g, " ").replace(/\s+s\b/g, "'s").replace(/\s+/g, " ").trim();
+  nameRaw = nameRaw.replace(/[~¦]/g, " ").replace(/\s+s\b/g, "'s").replace(/\s+/g, " ").trim();
+  // numbers in a name are digits (Josh, 2026-12-08: "elevator three" is Elevator 3)
+  nameRaw = nameRaw.split(" ").map((w) => (w in SMALL_NUMBERS && w !== "oh" ? String(SMALL_NUMBERS[w]) : w)).join(" ");
   if (nameRaw) {
     // Title Case, keeping possessives ("dr smith's office" → "Dr Smith's Office")
     draft.roomName = nameRaw.split(" ")
@@ -413,7 +611,7 @@ export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContex
 
   // "…next" / "…looks good" saved the room only if the sentence said something about the room
   if (soft && (draft.roomNumber !== undefined || draft.roomType !== undefined || draft.floorType !== undefined ||
-    draft.fixtureCount !== undefined || draft.department !== undefined || (labeledName && nameRaw))) {
+    draft.fixtureCount !== undefined || draft.department !== undefined || labeledName)) {
     command = "confirm";
   } else if (soft) {
     // "who's next?" — a sentence that ends that way and says nothing about the room is someone
@@ -421,7 +619,8 @@ export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContex
     return { draft: {}, command: null };
   }
 
-  return { draft, command, ...(labeledName && nameRaw ? { nameLabeled: true } : {}) };
+  return { draft, command, ...(labeledName ? { nameLabeled: true } : {}), ...(pending && !command ? { pending } : {}),
+    ...(typeFromName ? { typeFromName: true } : {}) };
 }
 
 /**
@@ -430,12 +629,12 @@ export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContex
  * count beats one that leaves the same sounds over as loose words ("102 offers" vs "102 office").
  * Ties go to the recognizer's own first choice.
  */
-export function pickAlternative(alternatives: string[], rules: Rules, ctx: RoverContext = {}): { text: string; parse: RoverParse } {
+export function pickAlternative(alternatives: string[], rules: Rules, ctx: RoverContext = {}, carried?: RoverTrigger): { text: string; parse: RoverParse } {
   const onFloor = new Set((ctx.floorNumbers ?? []).map((n) => alnum(String(n ?? ""))));
   if (ctx.currentNumber) onFloor.add(alnum(ctx.currentNumber));
   let best: { text: string; parse: RoverParse; score: number } | null = null;
   for (const text of alternatives) {
-    const parse = parseRoverUtterance(text, rules, ctx);
+    const parse = parseRoverUtterance(text, rules, ctx, carried);
     const d = parse.draft;
     let score = 0;
     if (d.roomNumber !== undefined) score += onFloor.has(alnum(d.roomNumber)) ? 2 : 1;
@@ -450,6 +649,9 @@ export function pickAlternative(alternatives: string[], rules: Rules, ctx: Rover
   }
   return best ? { text: best.text, parse: best.parse } : { text: "", parse: { draft: {}, command: null } };
 }
+
+/** joining words left at either end of a spoken name ("room name lobby and floor type…") */
+const NAME_EDGES = new Set(["and", "with", "then", "also", "the", "is", "a", "an", "um", "uh", "plus", "comma", "period"]);
 
 /** talk around the data that never belongs in a room name, at either end of what's left */
 const TALK = new Set([
