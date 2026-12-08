@@ -312,13 +312,55 @@ const TYPE_ALIASES: [string, string][] = [
   ["or room", "Operating Room"], ["operating room", "Operating Room"],
   ["er room", "Emergency Room"], ["emergency room", "Emergency Room"],
   ["patient room", "Patient Room"], ["exam room", "Exam Room"],
-  ["break room", "Lounge"], ["conference room", "Office"],
-  ["nurses station", "Office"], ["isolation room", "Patient Room"],
+  ["isolation room", "Patient Room"],
   ["bathroom", "Restroom"], ["rest room", "Restroom"],
-  ["utility room", "Utility Room"], ["waiting room", "Waiting Room"],
+  ["utility room", "Utility Room"],
   ["locker room", "Locker Room"], ["procedure room", "Procedure Room"],
-  ["mechanical room", "Mechanical Room"], ["electrical room", "Electrical Room"]
+  ["electrical room", "Electrical Room"],
+  // the approved list (2026-12-08): the other ways people say its types
+  ["waiting room", "Waiting Area"], ["mechanical room", "Mechanical"],
+  ["nurses station", "Nursing Station"], ["nurse station", "Nursing Station"], ["nurse s station", "Nursing Station"],
+  ["laboratory", "Lab Room"], ["lab", "Lab Room"],
+  ["medication room", "Med Room"], ["meds room", "Med Room"],
+  ["private patient room", "Patient Room Private"], ["private room", "Patient Room Private"],
+  ["semi private patient room", "Patient Room Semi-Private"], ["semi private room", "Patient Room Semi-Private"],
+  ["semiprivate room", "Patient Room Semi-Private"],
+  ["icu room", "Critical Care Room"], ["i c u room", "Critical Care Room"], ["intensive care room", "Critical Care Room"],
+  ["patient restroom", "Patient Room Restroom"], ["patient bathroom", "Patient Room Restroom"],
+  ["patient room bathroom", "Patient Room Restroom"],
+  ["postpartum room", "Post Partum Room"], ["nursery", "Nursery Room"],
+  ["pre op", "Pre Op Room"], ["preop room", "Pre Op Room"], ["pre operative room", "Pre Op Room"],
+  ["post op", "Post Op Room"], ["postop room", "Post Op Room"], ["recovery room", "Post Op Room"],
+  ["pacu", "PACU Room"], ["hyperbaric room", "Hyperbaric Spaces"], ["hyperbaric space", "Hyperbaric Spaces"],
+  ["ir room", "IR Room / Scrub Sink"], ["i r room", "IR Room / Scrub Sink"], ["scrub sink", "IR Room / Scrub Sink"],
+  ["interventional radiology room", "IR Room / Scrub Sink"],
+  ["ct room", "Cat-Scan Room"], ["c t room", "Cat-Scan Room"], ["ct scan room", "Cat-Scan Room"],
+  ["cat scan", "Cat-Scan Room"], ["catscan room", "Cat-Scan Room"],
+  ["m r i room", "MRI Room"], ["pet scan room", "PetScan Room"], ["pet scan", "PetScan Room"],
+  ["x ray room", "Imaging Room"], ["xray room", "Imaging Room"], ["radiology room", "Imaging Room"],
+  ["decon room", "Decontamination Room"], ["er decon room", "ER Decontamination Room"],
+  ["emergency decontamination room", "ER Decontamination Room"],
+  ["clean central sterile", "Central Sterile: Clean"], ["dirty central sterile", "Central Sterile: Dirty"],
+  ["pharmacy", "Pharmacy Room"], ["meeting room set up", "Meeting Room Setup"],
+  ["pantry", "Pantry / Nourishment"], ["nourishment room", "Pantry / Nourishment"], ["nourishment", "Pantry / Nourishment"],
+  ["open area", "Open / Shared Areas"], ["shared area", "Open / Shared Areas"], ["open shared area", "Open / Shared Areas"],
+  ["stairs", "Stairwell"], ["stairway", "Stairwell"], ["stair well", "Stairwell"],
+  ["vending", "Vending Area"], ["vending room", "Vending Area"],
+  ["gym", "Fitness Room"], ["fitness center", "Fitness Room"],
+  ["pt room", "PT / OT Room"], ["ot room", "PT / OT Room"], ["p t o t room", "PT / OT Room"],
+  ["physical therapy room", "PT / OT Room"], ["occupational therapy room", "PT / OT Room"], ["therapy room", "PT / OT Room"],
+  ["linen chute", "Linen Room - Chute"], ["linen chute room", "Linen Room - Chute"],
+  ["supply closet", "Supply Room"], ["storage room", "Storage"],
+  ["e v s closet", "EVS Closet"], ["janitor closet", "EVS Closet"], ["janitors closet", "EVS Closet"],
+  ["housekeeping closet", "EVS Closet"], ["e v s equipment room", "EVS Equipment Room"],
+  ["trash room", "Trash Room - Chute"], ["trash chute", "Trash Room - Chute"], ["trash chute room", "Trash Room - Chute"],
+  ["compactor", "Compactor / Waste Area"], ["compactor room", "Compactor / Waste Area"], ["waste area", "Compactor / Waste Area"],
+  ["hazardous waste", "Hazardous Waste Room"], ["biohazard room", "Hazardous Waste Room"],
+  ["loading dock", "Dock Area"], ["dock", "Dock Area"]
 ];
+
+/** labels too ordinary a word to be heard as a type in passing — said after "room type" they still count */
+const LABELED_ONLY = new Set(["Other"]);
 
 /** every way a room type can be said, longest phrasing first */
 function typeVocabulary(rules: Rules): [string, string][] {
@@ -512,13 +554,14 @@ export function parseRoverUtterance(text: string, rules: Rules, ctx: RoverContex
   // 4 · room type — labeled, else the EARLIEST vocabulary hit. Only that
   // first occurrence is consumed, so "office … dr smith's office" keeps the
   // second "office" for the room's NAME.
-  const vocab = typeVocabulary(rules);
+  const allVocab = typeVocabulary(rules);
+  const vocab = allVocab.filter(([, label]) => !LABELED_ONLY.has(label));
   let typed = false;
   let tagged = "";
   let typeFromName = false;
   for (const m of [...t.matchAll(/\broom type (?:is |it's |its )?([a-z][a-z /-]*?)(?=\broom (?:number|name|type)\b|\bnumber\b|¦|$)/g)]) {
     const said = m[1].trim();
-    const hit = vocab.find(([spoken]) => said.startsWith(spoken)) ??
+    const hit = allVocab.find(([spoken]) => said.startsWith(spoken)) ??
       vocab.find(([spoken]) => said.includes(spoken));
     if (!hit) continue;
     draft.roomType = hit[1]; // the last "room type …" said counts

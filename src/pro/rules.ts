@@ -4,6 +4,7 @@
 // estimates, not gospel). Persisted under its own key; classic app data is
 // kept in sync by writing each space's estimatedCleaningMinutes.
 import type { IntakeProfile } from "./intakeScope";
+import { APPROVED_ROOM_TYPES, approvedType } from "./approvedTypes";
 
 export interface TaskRule {
   id: string;
@@ -238,7 +239,22 @@ export interface BreakRule {
    * lunch runs 7:00 AM – 3:30 PM. Absent = paid, as before.
    */
   unpaid?: boolean;
+  /**
+   * The shift this break belongs to, by the shift's name ("2nd Shift") — only schedules on that
+   * shift take it (Josh, 2026-12-08: each shift has its own break and lunch). Absent = every shift.
+   */
+  shift?: string;
   builtIn?: boolean;
+}
+
+/** the shift names a break can be tied to (Admin Settings → Shifts) */
+export const SHIFT_NAMES = ["1st Shift", "2nd Shift", "3rd Shift"];
+
+const shiftKey = (s: string | undefined) => String(s ?? "").trim().toLowerCase();
+
+/** the account breaks a schedule on `shift` takes: its own shift's, plus the ones for every shift */
+export function breaksForShift(rules: Rules, shift: string | undefined): BreakRule[] {
+  return (rules.breaks ?? []).filter((b) => !shiftKey(b.shift) || !shiftKey(shift) || shiftKey(b.shift) === shiftKey(shift));
 }
 
 /** minutes in one paid shift — a shift is 8 paid hours */
@@ -250,8 +266,12 @@ export const PAID_SHIFT_MINUTES = 480;
  * Unpaid breaks don't come out of it — they lengthen the day instead.
  */
 export function productiveFromScope(rules: Rules): number {
-  const paidBreaks = (rules.breaks ?? []).filter((b) => !b.unpaid)
-    .reduce((s, b) => s + (Number(b.minutes) || 0), 0);
+  // one worker takes one shift's breaks: the ones for every shift, plus the longest single shift's own
+  const paid = (rules.breaks ?? []).filter((b) => !b.unpaid);
+  const sum = (list: BreakRule[]) => list.reduce((s, b) => s + (Number(b.minutes) || 0), 0);
+  const perShift = new Map<string, BreakRule[]>();
+  for (const b of paid) if (shiftKey(b.shift)) perShift.set(shiftKey(b.shift), [...(perShift.get(shiftKey(b.shift)) ?? []), b]);
+  const paidBreaks = sum(paid.filter((b) => !shiftKey(b.shift))) + Math.max(0, ...[...perShift.values()].map(sum));
   const duties = rules.nonSpaceDefs.filter((d) => d.position === "start" || d.position === "end")
     .reduce((s, d) => s + nonSpaceOccurrenceMinutes(rules, d), 0);
   return PAID_SHIFT_MINUTES - paidBreaks - duties;
@@ -326,6 +346,8 @@ export interface Rules {
   breaks: BreakRule[];
   breakSchedules: BreakSchedule[];
   procedure: CleaningProcedure;
+  /** which preloaded set this rulebook has taken in (PRELOAD_ID) — see applyPreload */
+  preload?: string;
   /** the intake form Scope was set up from — kept for reference (intakeScope.ts) */
   intake?: IntakeProfile;
 }
@@ -367,7 +389,9 @@ export const ISSA_TYPE_CATEGORY: Record<string, string> = {
   lab: "lab", "locker-room": "locker",
   // infrastructure is rarely cleaned; when it is, it prices like storage
   "mechanical-room": "office", "electrical-room": "office", "data-telecom": "office",
-  shaft: "office", "shell-space": "office", roof: "office"
+  shaft: "office", "shell-space": "office", roof: "office",
+  // the approved room types (approvedTypes.ts) — each starts at its nearest category
+  ...Object.fromEntries(APPROVED_ROOM_TYPES.map((x) => [x.id, x.issa]))
 };
 
 /** what ISSA rates already cover, so these never add time on top (default list) */
@@ -764,32 +788,14 @@ export function defaultRules(): Rules {
     ],
     // each type's General Clean formula — ISSA midpoints by default (2026-10-12)
     roomTypes: [
-      issaType("office", "Office", "5x / week"),
-      issaType("exam-room", "Exam Room", "7x / week"),
+      // the approved list (Josh, 2026-12-08), in the workbook's order…
+      ...APPROVED_ROOM_TYPES.map((x) =>
+        issaType(x.id, x.label, x.frequency, x.cleanability ? { cleanability: x.cleanability } : undefined)),
+      // …then the older built-ins it doesn't list: the CAD importer and intake forms still name them
       issaType("emergency-room", "Emergency Room", "7x / week"),
-      issaType("patient-room", "Patient Room", "7x / week"),
-      issaType("lounge", "Lounge", "7x / week"),
-      issaType("lobby", "Lobby", "7x / week"),
-      issaType("waiting-room", "Waiting Room", "7x / week"),
-      issaType("procedure-room", "Procedure Room", "7x / week"),
-      issaType("restroom", "Restroom", "7x / week"),
-      issaType("operating-room", "Operating Room", "7x / week"),
-      issaType("corridor", "Corridor", "7x / week"),
       issaType("hallway", "Hallway", "7x / week"),
-      // spaces a hospital CAD export names that EVS still cleans
-      issaType("stairwell", "Stairwell", "2x / week"),
-      issaType("elevator", "Elevator", "7x / week"),
-      issaType("storage", "Storage", "1x / week"),
       issaType("utility-room", "Utility Room", "7x / week"),
-      issaType("locker-room", "Locker Room", "7x / week"),
-      issaType("conference-room", "Conference Room", "5x / week"),
-      issaType("nurses-station", "Nurses Station", "7x / week"),
-      issaType("break-room", "Break Room / Kitchen", "7x / week"),
-      issaType("lab", "Laboratory", "7x / week"),
-      issaType("clean-utility", "Clean Supply / Med Room", "7x / week"),
       // infrastructure: real square footage, but not normal EVS workload
-      issaType("mechanical-room", "Mechanical Room", "1x / week", { cleanability: "non-cleanable" }),
-      issaType("electrical-room", "Electrical Room", "1x / week", { cleanability: "non-cleanable" }),
       issaType("data-telecom", "Data / Telecom Room", "1x / week", { cleanability: "non-cleanable" }),
       issaType("shaft", "Shaft", "1x / week", { cleanability: "non-cleanable" }),
       issaType("shell-space", "Shell Space", "1x / week", { cleanability: "non-cleanable" }),
@@ -808,23 +814,68 @@ export function defaultRules(): Rules {
     nonSpaceQualifiers: [
       { id: "travel-time", label: "Travel time", minutes: 5, builtIn: true }
     ],
-    breaks: [
-      { id: "break-am", label: "Morning Break", minutes: 15, start: "9:30 AM", builtIn: true },
-      { id: "lunch", label: "Lunch", minutes: 30, start: "12:30 PM", builtIn: true },
-      { id: "break-pm", label: "Afternoon Break", minutes: 15, start: "2:00 PM", builtIn: true }
-    ],
-    // one starter so the picker never opens empty; delete it and it stays gone
-    breakSchedules: [
-      {
-        id: "bs-a", label: "Break Schedule A",
-        windows: [
-          { kind: "break", start: "09:00", minutes: 15 },
-          { kind: "lunch", start: "11:15", minutes: 45 }
-        ]
-      }
-    ],
-    procedure: exampleProcedure()
+    // each shift's own break and lunch (Josh, 2026-12-08)
+    breaks: shiftBreaks(),
+    // …and the same times as break schedules, for the client schedule export
+    breakSchedules: shiftBreakSchedules(),
+    procedure: exampleProcedure(),
+    preload: PRELOAD_ID
   };
+}
+
+/**
+ * The break and lunch each shift takes (Josh, 2026-12-08, from the intake he supplied): a 20-minute
+ * paid break and a 30-minute unpaid lunch. One table feeds the account's breaks and its break schedules.
+ */
+const SHIFT_BREAKS: { shift: string; n: number; windows: BreakWindow[] }[] = [
+  { shift: "1st Shift", n: 1, windows: [{ kind: "break", start: "09:00", minutes: 20 }, { kind: "lunch", start: "11:00", minutes: 30, unpaid: true }] },
+  { shift: "2nd Shift", n: 2, windows: [{ kind: "break", start: "18:00", minutes: 20 }, { kind: "lunch", start: "20:00", minutes: 30, unpaid: true }] },
+  { shift: "3rd Shift", n: 3, windows: [{ kind: "break", start: "01:00", minutes: 20 }, { kind: "lunch", start: "03:00", minutes: 30, unpaid: true }] }
+];
+
+/** "18:00" → "6:00 PM" (account breaks are written the way a person reads them) */
+function clock12(hhmm: string): string {
+  const [h, m] = hhmm.split(":").map(Number);
+  return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
+function shiftBreaks(): BreakRule[] {
+  return SHIFT_BREAKS.flatMap(({ shift, n, windows }) => windows.map((w): BreakRule => ({
+    id: `shift${n}-${w.kind}`, label: w.kind === "lunch" ? "Lunch" : "Break", minutes: w.minutes,
+    start: clock12(w.start), ...(w.unpaid ? { unpaid: true } : {}), shift, builtIn: true
+  })));
+}
+
+function shiftBreakSchedules(): BreakSchedule[] {
+  return SHIFT_BREAKS.map(({ shift, n, windows }) => ({ id: `bs-shift${n}`, label: shift, windows: windows.map((w) => ({ ...w })) }));
+}
+
+/** the three breaks every account started with before 2026-12-08 */
+const OLD_STOCK_BREAKS = [["break-am", "9:30 AM", 15], ["lunch", "12:30 PM", 30], ["break-pm", "2:00 PM", 15]] as const;
+
+/** stamped on a rulebook once the 2026-12-08 values have been brought in — they are never forced twice */
+export const PRELOAD_ID = "2026-12-08";
+
+/**
+ * Bring a rulebook saved before 2026-12-08 up to the preloaded break times, ONCE: breaks nobody
+ * touched become each shift's break and lunch (changed ones are the account's own and stay), and
+ * the three shift break schedules join whatever the account has. Room types need nothing here —
+ * loadRules adds every built-in the account lacks.
+ */
+export function applyPreload(rules: Rules): Rules {
+  if (rules.preload === PRELOAD_ID) return rules;
+  const cur = rules.breaks ?? [];
+  const untouched = cur.length === OLD_STOCK_BREAKS.length && OLD_STOCK_BREAKS.every(([id, start, minutes]) =>
+    cur.some((b) => b.id === id && b.start === start && Number(b.minutes) === minutes && !b.unpaid && !b.shift));
+  if (untouched) rules.breaks = shiftBreaks();
+  const label = (s: string) => s.trim().toLowerCase();
+  const have = rules.breakSchedules ?? [];
+  rules.breakSchedules = [
+    ...have,
+    ...shiftBreakSchedules().filter((bs) => !have.some((x) => x.id === bs.id || label(x.label) === label(bs.label)))
+  ];
+  rules.preload = PRELOAD_ID;
+  return rules;
 }
 
 /** ids of built-ins the account deliberately deleted — stamped by saveRules
@@ -861,7 +912,8 @@ export function loadRules(): Rules {
       procedure: parsed.procedure && Array.isArray(parsed.procedure.steps)
         ? { show: parsed.procedure.show !== false, example: parsed.procedure.example === true, steps: parsed.procedure.steps }
         : def.procedure,
-      ...(parsed.intake && typeof parsed.intake === "object" ? { intake: parsed.intake } : {})
+      ...(parsed.intake && typeof parsed.intake === "object" ? { intake: parsed.intake } : {}),
+      ...(typeof parsed.preload === "string" ? { preload: parsed.preload } : {})
     };
     rules.nonSpaceDefs = Array.isArray(parsed.nonSpaceDefs) ? parsed.nonSpaceDefs : def.nonSpaceDefs;
     // Sanitation Route retired 2026-08-31: the Max Sanitation engine builds
@@ -898,6 +950,13 @@ export function loadRules(): Rules {
     }
     for (const rt of rules.roomTypes) {
       if (!rt.frequency) rt.frequency = def.roomTypes.find((x) => x.id === rt.id)?.frequency ?? "7x / week";
+      // the approved list renamed a few built-ins ("Laboratory" → "Lab Room"): a label nobody
+      // changed moves to the approved wording, unless the account already has a type by that name
+      const approved = approvedType(rt.id);
+      if (approved?.was && rt.label === approved.was &&
+        !rules.roomTypes.some((x: RoomTypeRule) => x !== rt && x.label === approved.label)) {
+        rt.label = approved.label;
+      }
     }
     for (const ns of def.nonSpaceDefs) {
       if (!rules.nonSpaceDefs.some((x: NonSpaceDef) => x.id === ns.id) && !gone.nonSpaceDefs?.includes(ns.id)) {
@@ -925,8 +984,8 @@ export function loadRules(): Rules {
         if (pos) ns.position = pos;
       }
     }
-    // the 2026-10-12 General Clean model: per-type formulas + included tasks
-    return migrateRules(rules);
+    // the 2026-10-12 General Clean model: per-type formulas + included tasks; then the 2026-12-08 values
+    return applyPreload(migrateRules(rules));
   } catch {
     return defaultRules();
   }
@@ -971,7 +1030,19 @@ export function typeIdFromLabel(rules: Rules, label: string): string {
     orroom: "operating-room", utilityroom: "utility-room", storage: "storage", other: "office",
     erroom: "emergency-room"
   };
-  return m[norm(label)] ?? legacyNewType(rules, norm(label)) ?? "office";
+  return oldLabelType(rules, norm(label)) ?? m[norm(label)] ?? legacyNewType(rules, norm(label)) ?? "office";
+}
+
+/**
+ * A built-in's label from before the approved list ("Laboratory", "Clean Supply / Med Room") →
+ * its id, while the account still has that type — so a room saved under the old wording stays
+ * the same type. An account type that carries the wording itself wins (matched before this).
+ */
+const OLD_LABEL = new Map(APPROVED_ROOM_TYPES.filter((x) => x.was)
+  .map((x) => [x.was!.toLowerCase().replace(/[^a-z]+/g, ""), x.id]));
+function oldLabelType(rules: Rules, key: string): string | undefined {
+  const id = OLD_LABEL.get(key);
+  return id && rules.roomTypes.some((rt) => rt.id === id) ? id : undefined;
 }
 
 /**
@@ -987,6 +1058,20 @@ function legacyNewType(rules: Rules, key: string): string | undefined {
   const pair = LEGACY_NEW_TYPES[key];
   if (!pair) return undefined;
   return rules.roomTypes.some((rt) => rt.id === pair[0]) ? pair[0] : pair[1];
+}
+
+/**
+ * A room saved under a built-in's old wording ("Laboratory") → the label that type carries now
+ * ("Lab Room"); null when the label is current, unknown, or the account has its own type by that name.
+ */
+export function renamedTypeLabel(rules: Rules, label: string | undefined): string | null {
+  const raw = String(label ?? "").trim();
+  if (!raw) return null;
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, "");
+  if (rules.roomTypes.some((rt) => norm(rt.label) === norm(raw))) return null;
+  const id = oldLabelType(rules, norm(raw));
+  const rt = id ? rules.roomTypes.find((x) => x.id === id) : undefined;
+  return rt && rt.label !== raw ? rt.label : null;
 }
 
 export function isCarpet(floorType: string | undefined): boolean {
@@ -1008,7 +1093,7 @@ export function typeIdFromLabelStrict(rules: Rules, label: string | undefined): 
     orroom: "operating-room", utilityroom: "utility-room", storage: "storage",
     erroom: "emergency-room", isolationroom: "patient-room"
   };
-  return m[norm(raw)] ?? legacyNewType(rules, norm(raw)) ?? null;
+  return oldLabelType(rules, norm(raw)) ?? m[norm(raw)] ?? legacyNewType(rules, norm(raw)) ?? null;
 }
 
 /** "7x / week" → 7, "Every other week" → 0.5, "Monthly" → 12/52, "As needed" → 0. */

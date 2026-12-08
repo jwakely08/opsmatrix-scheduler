@@ -12,7 +12,7 @@
 // Everything else the form holds (shifts, discharge volume, staffing, services…) is kept as the
 // facility's profile, shown in Scope for building schedules.
 import {
-  DEFAULT_INCLUDED_TASKS, ISSA_CATEGORIES, freqPerWeek, productiveFromScope, resetToIssa,
+  DEFAULT_INCLUDED_TASKS, ISSA_CATEGORIES, SHIFT_NAMES, freqPerWeek, productiveFromScope, resetToIssa,
   type BreakRule, type BreakSchedule, type FloorKind, type ProcedureStep, type RoomTypeRule, type Rules
 } from "./rules";
 
@@ -108,14 +108,18 @@ export function intakeFrequency(s: unknown): string | null {
 
 interface NewType { id: string; label: string; cat: string; cleanability?: "non-cleanable" }
 
-/** the form's room types → Scope's own (`use`) or a new one (`add`), at its ISSA category */
+/**
+ * The form's room types → Scope's own (`use`) or a new one (`add`), at its ISSA category. Since
+ * 2026-12-08 the form's names land on the APPROVED room types wherever the approved list has one
+ * (approvedTypes.ts), so setting up from an intake never adds a second name for the same room.
+ */
 const INTAKE_ROOM_TYPES: Record<string, { use?: string[]; add?: NewType }> = {
   "patient room": { use: ["patient-room"] },
-  "semi-private patient room": { add: { id: "semi-private-room", label: "Semi-Private Patient Room", cat: "clinical" } },
-  "icu / critical care room": { add: { id: "icu-room", label: "ICU / Critical Care Room", cat: "clinical" } },
+  "semi-private patient room": { use: ["patient-room-semi-private"] },
+  "icu / critical care room": { use: ["critical-care-room"] },
   "isolation / negative-pressure room": { add: { id: "isolation-room", label: "Isolation Room", cat: "clinical" } },
   "emergency department bay": { use: ["emergency-room"] },
-  "trauma bay": { add: { id: "trauma-bay", label: "Trauma Bay", cat: "clinical" } },
+  "trauma bay": { use: ["trauma-room"] },
   "exam room": { use: ["exam-room"] },
   "procedure room": { use: ["procedure-room"] },
   "operating room": { use: ["operating-room"] },
@@ -124,26 +128,26 @@ const INTAKE_ROOM_TYPES: Record<string, { use?: string[]; add?: NewType }> = {
   "sterile processing (spd)": { add: { id: "sterile-processing", label: "Sterile Processing (SPD)", cat: "lab" } },
   "cath lab / interventional suite": { add: { id: "cath-lab", label: "Cath Lab / Interventional", cat: "clinical" } },
   "endoscopy / gi suite": { add: { id: "endoscopy", label: "Endoscopy / GI Suite", cat: "clinical" } },
-  "pre-op / pacu bay": { add: { id: "pacu-bay", label: "Pre-op / PACU Bay", cat: "clinical" } },
-  "labor & delivery room": { add: { id: "labor-delivery", label: "Labor & Delivery Room", cat: "clinical" } },
+  "pre-op / pacu bay": { use: ["pre-op-room", "pacu-room"] },
+  "labor & delivery room": { use: ["delivery-room"] },
   "c-section or": { add: { id: "c-section-or", label: "C-Section OR", cat: "clinical" } },
   "nicu": { add: { id: "nicu", label: "NICU", cat: "clinical" } },
-  "nursery": { add: { id: "nursery", label: "Nursery", cat: "clinical" } },
+  "nursery": { use: ["nursery-room"] },
   "dialysis bay": { add: { id: "dialysis-bay", label: "Dialysis Bay", cat: "clinical" } },
   "infusion bay": { add: { id: "infusion-bay", label: "Infusion Bay", cat: "clinical" } },
-  "imaging room (mri / ct / x-ray)": { add: { id: "imaging-room", label: "Imaging Room (MRI / CT / X-ray)", cat: "clinical" } },
+  "imaging room (mri / ct / x-ray)": { use: ["imaging-room", "mri-room", "cat-scan-room"] },
   "radiology reading room": { add: { id: "reading-room", label: "Radiology Reading Room", cat: "office" } },
   "laboratory": { use: ["lab"] },
-  "pharmacy": { add: { id: "pharmacy", label: "Pharmacy", cat: "lab" } },
+  "pharmacy": { use: ["pharmacy-room"] },
   "nurse station": { use: ["nurses-station"] },
   "medication room": { use: ["clean-utility"] },
-  "clean utility / clean supply": { use: ["clean-utility"] },
+  "clean utility / clean supply": { use: ["supply-room"] },
   "soiled utility": { use: ["utility-room"] },
-  "nourishment / pantry": { add: { id: "nourishment", label: "Nourishment / Pantry", cat: "break-room" } },
-  "patient restroom": { use: ["restroom"] },
+  "nourishment / pantry": { use: ["pantry-nourishment"] },
+  "patient restroom": { use: ["patient-room-restroom"] },
   "public restroom": { use: ["restroom"] },
   "staff restroom": { use: ["restroom"] },
-  "shower / tub room": { add: { id: "shower-room", label: "Shower / Tub Room", cat: "restroom" } },
+  "shower / tub room": { use: ["shower-room"] },
   "locker room": { use: ["locker-room"] },
   "office": { use: ["office"] },
   "conference room": { use: ["conference-room"] },
@@ -154,20 +158,20 @@ const INTAKE_ROOM_TYPES: Record<string, { use?: string[]; add?: NewType }> = {
   "corridor / hallway": { use: ["corridor", "hallway"] },
   "elevator": { use: ["elevator"] },
   "stairwell": { use: ["stairwell"] },
-  "vestibule / entrance": { add: { id: "vestibule", label: "Vestibule / Entrance", cat: "lobby-corridor" } },
-  "chapel": { add: { id: "chapel", label: "Chapel", cat: "conference" } },
-  "cafeteria / dining": { add: { id: "cafeteria", label: "Cafeteria / Dining", cat: "break-room" } },
-  "kitchen": { add: { id: "kitchen", label: "Kitchen", cat: "break-room" } },
-  "gift shop": { add: { id: "gift-shop", label: "Gift Shop", cat: "office" } },
-  "rehab / therapy gym": { add: { id: "rehab-gym", label: "Rehab / Therapy Gym", cat: "clinical" } },
-  "morgue": { add: { id: "morgue", label: "Morgue", cat: "lab" } },
-  "linen room": { add: { id: "linen-room", label: "Linen Room", cat: "office" } },
+  "vestibule / entrance": { use: ["vestibule"] },
+  "chapel": { use: ["chapel"] },
+  "cafeteria / dining": { use: ["cafeteria"] },
+  "kitchen": { use: ["kitchen"] },
+  "gift shop": { use: ["gift-shop"] },
+  "rehab / therapy gym": { use: ["pt-ot-room"] },
+  "morgue": { use: ["morgue"] },
+  "linen room": { use: ["linen-room"] },
   "storage room": { use: ["storage"] },
-  "supply closet": { use: ["storage"] },
-  "janitor / evs closet": { add: { id: "janitor-closet", label: "Janitor / EVS Closet", cat: "office" } },
+  "supply closet": { use: ["supply-room"] },
+  "janitor / evs closet": { use: ["evs-closet"] },
   "general closet": { use: ["storage"] },
   "trash / soiled holding": { add: { id: "trash-holding", label: "Trash / Soiled Holding", cat: "clinical" } },
-  "loading dock": { add: { id: "loading-dock", label: "Loading Dock", cat: "lobby-corridor" } },
+  "loading dock": { use: ["dock-area"] },
   "mechanical room": { use: ["mechanical-room"] },
   "electrical room": { use: ["electrical-room"] },
   "data / telecom room": { use: ["data-telecom"] },
@@ -213,9 +217,9 @@ function floorTasks(text: string): string[] {
 /** the form's floor-care areas → Scope room types (only those Scope has) */
 const AREA_TYPES: Record<string, string[]> = {
   "corridors / hallways": ["corridor", "hallway"],
-  "patient rooms": ["patient-room", "semi-private-room"],
+  "patient rooms": ["patient-room", "patient-room-private", "patient-room-semi-private", "semi-private-room"],
   "lobbies / public areas": ["lobby", "waiting-room", "vestibule"],
-  "emergency department": ["emergency-room", "trauma-bay"],
+  "emergency department": ["emergency-room", "trauma-room", "trauma-bay"],
   "operating rooms": ["operating-room"],
   "offices": ["office"]
 };
@@ -497,16 +501,22 @@ export function intakeToScope(current: Rules, intake: IntakeData, now = new Date
   if (byShift.size) {
     const order = [...byShift.keys()].sort((a, b) =>
       (shiftNames.indexOf(a) < 0 ? 99 : shiftNames.indexOf(a)) - (shiftNames.indexOf(b) < 0 ? 99 : shiftNames.indexOf(b)));
-    const first = order[0];
-    const seen = new Map<string, number>();
-    rules.breaks = byShift.get(first)!.map((b, i): BreakRule => {
-      const base = otherText(b.type) || "Break";
-      const n = (seen.get(base) ?? 0) + 1;
-      seen.set(base, n);
-      return {
-        id: `intake-break-${i + 1}`, label: n > 1 ? `${base} ${n}` : base, minutes: Number(b.minutes),
-        start: String(b.start ?? "").trim(), ...(/^n/i.test(String(b.paid ?? "")) ? { unpaid: true } : {})
-      };
+    // each shift's own break and lunch (2026-12-08): a break belongs to its shift, so a
+    // 2nd-shift schedule prints the 2nd shift's times and never the 1st's
+    const shiftName = (x: string) => SHIFT_NAMES.find((n) => key(n) === key(x)) ?? x;
+    let at = 0;
+    rules.breaks = order.flatMap((sh) => {
+      const seen = new Map<string, number>();
+      return byShift.get(sh)!.map((b): BreakRule => {
+        const base = otherText(b.type) || "Break";
+        const n = (seen.get(base) ?? 0) + 1;
+        seen.set(base, n);
+        return {
+          id: `intake-break-${++at}`, label: n > 1 ? `${base} ${n}` : base, minutes: Number(b.minutes),
+          start: String(b.start ?? "").trim(), ...(/^n/i.test(String(b.paid ?? "")) ? { unpaid: true } : {}),
+          shift: shiftName(sh)
+        };
+      });
     });
     const schedules: BreakSchedule[] = [...(rules.breakSchedules ?? [])];
     for (const s of order) {
@@ -517,7 +527,7 @@ export function intakeToScope(current: Rules, intake: IntakeData, now = new Date
       })).filter((w) => w.start);
       const at = schedules.findIndex((x) => key(x.label) === key(s));
       const id = at >= 0 ? schedules[at].id : `bs-intake-${s.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-      if (at >= 0) schedules[at] = { ...schedules[at], windows }; else schedules.push({ id, label: s, windows });
+      if (at >= 0) schedules[at] = { ...schedules[at], windows }; else schedules.push({ id, label: shiftName(s), windows });
     }
     rules.breakSchedules = schedules;
     rules.general.productiveMinutes = productiveFromScope(rules);
@@ -525,8 +535,8 @@ export function intakeToScope(current: Rules, intake: IntakeData, now = new Date
     changes.push({
       title: "Breaks and lunches",
       lines: [
-        `Every schedule's breaks (the ${first}'s): ${rules.breaks.map(fmt).join(" · ")}.`,
-        `Break schedules for ${order.join(", ")} — a schedule picks its own in Max Schedules.`,
+        ...order.map((sh) => `${shiftName(sh)}: ${rules.breaks.filter((b) => b.shift === shiftName(sh)).map(fmt).join(" · ")}.`),
+        `A schedule takes its own shift's breaks. Break schedules for ${order.map(shiftName).join(", ")} too — for the client export.`,
         `${rules.general.productiveMinutes} productive minutes in an 8-hour shift (paid breaks and cart setup/teardown out).`
       ]
     });

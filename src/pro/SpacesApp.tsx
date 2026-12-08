@@ -21,6 +21,7 @@ import {
 } from "./rules";
 import { hasGeneralClean } from "./rules";
 import { useCan } from "./roleContext";
+import { RoomTypeOptions } from "./RoomTypeOptions";
 
 const fmt = (n: number) => Math.round(n).toLocaleString();
 
@@ -174,7 +175,7 @@ export function RoomEditor({ data, rules, space, onClose, commit }: {
           <label className="pfield grow">Room type
             <select value={typeId} onChange={(e) => setType(e.target.value)}>
               <option value="">— pick room type —</option>
-              {rules.roomTypes.map((rt) => <option key={rt.id} value={rt.id}>{rt.label} · {rt.frequency}</option>)}
+              <RoomTypeOptions rules={rules} withFrequency />
             </select>
           </label>
           <label className="pfield">Floor type

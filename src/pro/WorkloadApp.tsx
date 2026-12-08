@@ -30,6 +30,8 @@ import { aiEnabled } from "./edition";
 import { loadApiKey } from "./classicStore";
 import type { ClassicData, ClassicSpace } from "./classicStore";
 import { syncSpaceMinutes, refreshScheduleCoverage, applyRoomType, applyFloorType, FLOOR_TYPES } from "./classicStore";
+import { RoomTypeOptions } from "./RoomTypeOptions";
+import { orderedRoomTypes } from "./approvedTypes";
 
 const norm = (s: unknown) => String(s ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
 
@@ -423,7 +425,7 @@ function ValidationTab({ spaces, rules, commit }: {
           <b>{sel.size} selected —</b>
           <select value={bulkType} onChange={(e) => setBulkType(e.target.value)}>
             <option value="">Room type…</option>
-            {rules.roomTypes.map((rt) => <option key={rt.id} value={rt.id}>{rt.label}</option>)}
+            <RoomTypeOptions rules={rules} />
           </select>
           <select value={bulkFloor} onChange={(e) => setBulkFloor(e.target.value)}>
             <option value="">Floor type…</option>
@@ -672,7 +674,7 @@ function AssumptionsTab({ rules, commitRules }: {
           <table className="wi-table">
             <thead><tr><th>Room type</th><th>General Clean</th><th>Included in General Clean</th><th>Frequency</th><th>Counts toward EVS workload</th></tr></thead>
             <tbody>
-              {rules.roomTypes.map((rt) => (
+              {orderedRoomTypes(rules.roomTypes).map((rt) => (
                 <tr key={rt.id}>
                   <td>{rt.label}</td>
                   <td>{formulaWords(rules, rt)}</td>

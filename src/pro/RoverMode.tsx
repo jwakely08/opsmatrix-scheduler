@@ -40,6 +40,7 @@ import { pickAlternative, mergeDraft, type RoverDraft, type RoverTrigger } from 
 import { RoverVoice, type RecognizerLike, type VoiceState } from "./roverVoice";
 import { readFlag, writeFlag } from "./flags";
 import { useCloneMode, CloneBar } from "./CloneMode";
+import { RoomTypeOptions } from "./RoomTypeOptions";
 
 type Shapes = Map<string, { pts: { x: number; y: number }[]; path: string; c: { x: number; y: number } }>;
 
@@ -562,7 +563,7 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
                 edit({ roomType: rt?.label });
               }}>
                 <option value="">{draft.roomType ? draft.roomType + " (?)" : "— say or pick —"}</option>
-                {rules.roomTypes.map((rt) => <option key={rt.id} value={rt.id}>{rt.label}</option>)}
+                <RoomTypeOptions rules={rules} />
               </select>
             </label>
             <label>Floor type

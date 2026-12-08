@@ -249,22 +249,38 @@ export function scopeTypeMatch(rules: Rules, sourceName: string): string | null 
     for (const ch of b) if (ch === a[i]) i++;
     return i === a.length && a.length >= 2;
   };
+  // a one-word label ("Cafeteria", "Other") is not matched by two scattered letters ("CT", "OR") —
+  // the approved list added enough one-word types that those would land by accident
+  const loose = (a: string, lab: string[]) => lab.length === 1 && a.length < 3 && !lab[0].startsWith(a);
   const src = tokens(sourceName);
   if (!src.length) return null;
   const hits: string[] = [];
   for (const rt of rules.roomTypes) {
     const lab = tokens(rt.label);
     if (lab.length !== src.length) continue;
-    if (src.every((t, i) => tokMatch(t, lab[i]))) hits.push(rt.id);
+    if (src.every((t, i) => tokMatch(t, lab[i]) && !loose(t, lab))) hits.push(rt.id);
   }
   return hits.length === 1 ? hits[0] : null;
 }
+
+// Short clinical codes a drawing uses for approved-list types (2026-12-08). Checked BEFORE the
+// loose label match below, which would read "CT RM." as Chart Room.
+const CODE_RULES: [RegExp, string[]][] = [
+  [/\b(icu|ccu|critical\s*care|intensive\s*care)\b.*\b(rm|room|bed|bay)\b|^(icu|ccu)\.?$/i, ["critical-care-room", "patient-room"]],
+  [/\bmri\b/i, ["mri-room"]],
+  [/\bct\s*scan|cat.?scan|^c\.?t\.?(\s*(rm|room))?\.?$/i, ["cat-scan-room"]],
+  [/pet.?scan/i, ["petscan-room"]],
+  [/\bpacu\b/i, ["pacu-room"]],
+  [/pharmacy|^pharm\.?$/i, ["pharmacy-room"]]
+];
 
 // a rule may name a preferred type and a stand-in: the dedicated built-ins
 // added 2026-10-12 (Nurses Station, Conference Room, Break Room / Kitchen,
 // Laboratory, Clean Supply / Med Room) win while the account has them
 const TYPE_RULES: [RegExp, string | string[]][] = [
   [/\b(pat|patient)\b.*\b(tlt|toilet|bath)|^pat\.?\s*tlt/i, "restroom"],
+  // approved-list types (2026-12-08) a drawing names outright; each falls back to where it went before
+  [/^(?!.*(tlt|toilet|restroom)).*(shwr|shower)/i, ["shower-room", "restroom"]],
   [/tlt|toilet|restroom|bathroom|lavat|shwr|shower|\bwc\b/i, "restroom"],
   [/\b(pat|patient)\b|patient\s*(rm|room)|^pt\.?\s*(rm|room)/i, "patient-room"],
   [/isolation/i, "patient-room"],
@@ -276,14 +292,20 @@ const TYPE_RULES: [RegExp, string | string[]][] = [
   [/hallway|\bhall\b/i, "hallway"],
   [/\blab\b|laboratory|pathology|histology|cytology|blood\s*bank/i, ["lab"]],
   [/nurses?\s*stn|nurses?\s*station/i, ["nurses-station", "office"]],
-  [/nourish|\bdictation\b|work\s*(area|rm|room)|\bcopy\b|recep(tion)?\b/i, "office"],
+  [/nourish|pantry/i, ["pantry-nourishment", "office"]],
+  [/\bdictation\b|work\s*(area|rm|room)|\bcopy\b|recep(tion)?\b/i, "office"],
   [/conf(erence)?|meeting\s*(rm|room)|board\s*(rm|room)/i, ["conference-room", "office"]],
   [/office|\bofc\b|dietitian|social\s*work|admin|consult|interview|registrar|classroom|class\s*rm|group\s*rm|training/i, "office"],
   [/waiting|\bwait\b/i, "waiting-room"],
   [/lobby|vest(ibule)?\.?\b|entry|entrance/i, "lobby"],
-  [/break\s*(rm|room)|kitchen|vending/i, ["break-room", "lounge"]],
+  [/vending/i, ["vending-area", "break-room", "lounge"]],
+  [/break\s*(rm|room)|kitchen/i, ["break-room", "lounge"]],
   [/lounge|staff\s*rm|on.?call|sleep|respite|family\s*rm/i, "lounge"],
-  [/clean\s*(util|supply)|med\.?\s*(rm|room)|meds\.?\b|medication/i, ["clean-utility", "utility-room"]],
+  [/clean\s*(util|supply)/i, ["supply-room", "clean-utility", "utility-room"]],
+  [/med\.?\s*(rm|room)|meds\.?\b|medication/i, ["clean-utility", "utility-room"]],
+  [/decontam/i, ["decontamination-room", "utility-room"]],
+  [/^(?!.*soil).*\blinen\b/i, ["linen-room", "utility-room"]],
+  [/(hskpg|housekeeping|\bevs\b|janitor|\bjan\b)\.?\s*(cl|clo|clos|closet)\b/i, ["evs-closet", "utility-room"]],
   [/soiled|\butil(ity)?\b|hskpg|housekeeping|\bevs\b|janitor|decontam|^ante\b|\blinen\b|equip\.?(ment)?\s*(rm|room|stor|alcove)/i, "utility-room"],
   [/locker|lkrs?\.?\b/i, "locker-room"],
   [/stor(age)?\.?$|^stor|closet|\bsupply\b/i, "storage"],
@@ -344,6 +366,11 @@ export function normalizeRoomType(
   }
   const exact = typeIdFromLabelStrict(rules, raw);
   if (exact) return labelFor(rules, exact);
+  for (const [re, ids] of CODE_RULES) {
+    if (!re.test(raw)) continue;
+    const id = ids.find((x) => rules.roomTypes.some((rt) => rt.id === x));
+    if (id) return labelFor(rules, id);
+  }
   // the Scope library itself: a type the manager added is recognized here
   const scoped = scopeTypeMatch(rules, raw);
   if (scoped) return labelFor(rules, scoped);
