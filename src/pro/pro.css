@@ -1450,6 +1450,10 @@ body {
 .rover-heard { flex: 1; min-width: 120px; color: var(--dim); font-size: 13px; font-style: italic; min-height: 16px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rover-heard.live { color: var(--teal); }
+.rover-heard.waiting { color: #fbbf24; font-style: normal; font-weight: 700; }
+.rover-talk.off, .rover-talk.trouble { color: #fecaca; border-color: rgba(248, 113, 113, 0.7); background: rgba(127, 29, 29, 0.35); }
+.rover-miclog { display: block; margin: 8px auto 0; background: none; border: 0; color: var(--dim); font-size: 11.5px;
+  text-decoration: underline; cursor: pointer; padding: 6px 10px; }
 /* the mic row: one big button that says what the mic is doing, what it heard, and Undo */
 .rover-voice { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .rover-talk {

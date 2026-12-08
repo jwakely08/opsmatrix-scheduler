@@ -1,6 +1,8 @@
-// Rover Mode's microphone, driven by a pretend recognizer that misbehaves the way an iPad's does.
+// Rover Mode's microphone, driven by pretend recognizers that misbehave the ways an iPad's does.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { RoverVoice, QUIET_MS, type RecognizerLike, type RecognizerEvent, type VoiceState } from "./roverVoice";
+import { RoverVoice, QUIET_MS, SETTLE_MS, undouble, type RecognizerLike, type RecognizerEvent, type VoiceState } from "./roverVoice";
+
+type FakeResult = { texts: string[]; isFinal: boolean };
 
 class FakeRec implements RecognizerLike {
   lang = ""; continuous = false; interimResults = false; maxAlternatives = 1;
@@ -8,34 +10,67 @@ class FakeRec implements RecognizerLike {
   onresult: ((e: RecognizerEvent) => void) | null = null;
   onend: (() => void) | null = null;
   onerror: ((e: { error: string }) => void) | null = null;
-  started = false; stopped = false;
-  start() { this.started = true; }
+  starts = 0; stopped = false; aborted = false;
+  refuseStart = false;
+  results: FakeResult[] = [];
+  start() {
+    if (this.refuseStart) throw Object.assign(new Error("no"), { name: "InvalidStateError" });
+    this.starts++; this.results = [];
+  }
   stop() { this.stopped = true; }
-  // what the device does
+  abort() { this.aborted = true; }
+  // ── what the device does ──
   begin() { this.onstart?.(); }
-  hear(text: string, isFinal = true, ...others: string[]) {
-    const r = Object.assign([{ transcript: text }, ...others.map((t) => ({ transcript: t }))], { isFinal });
-    this.onresult?.({ resultIndex: 0, results: [r] } as unknown as RecognizerEvent);
+  private fire(from: number) {
+    const results = this.results.map((r) => Object.assign(r.texts.map((t) => ({ transcript: t })), { isFinal: r.isFinal }));
+    this.onresult?.({ resultIndex: from, results } as unknown as RecognizerEvent);
+  }
+  /** the words so far of the sentence being said (not finished) */
+  saying(text: string) {
+    const last = this.results[this.results.length - 1];
+    if (last && !last.isFinal) last.texts = [text]; else this.results.push({ texts: [text], isFinal: false });
+    this.fire(this.results.length - 1);
+  }
+  /** the device finishes the sentence being said (or hands over a whole new one) */
+  finish(text: string, ...others: string[]) {
+    const last = this.results[this.results.length - 1];
+    if (last && !last.isFinal) { last.texts = [text, ...others]; last.isFinal = true; }
+    else this.results.push({ texts: [text, ...others], isFinal: true });
+    this.fire(this.results.length - 1);
+  }
+  /** set one result outright — for the odd things devices do */
+  put(idx: number, text: string, isFinal: boolean) {
+    this.results[idx] = { texts: [text], isFinal };
+    this.fire(idx);
   }
   end() { this.onend?.(); }
   fail(error: string) { this.onerror?.({ error }); }
 }
 
-function rig(opts: { keepOpen?: boolean; none?: boolean } = {}) {
+function rig(opts: { keepOpen?: boolean; none?: boolean; alternatives?: number; freshAfterMs?: number } = {}) {
   const recs: FakeRec[] = [];
   const states: VoiceState[] = [];
   const whys: string[] = [];
   const finals: { alts: string[]; replacesLast: boolean }[] = [];
   const interims: string[] = [];
+  const log: string[] = [];
   let keepOpen = !!opts.keepOpen;
+  let prepare: ((r: FakeRec) => void) | null = null;
   const voice = new RoverVoice({
-    make: () => { if (opts.none) return null; const r = new FakeRec(); recs.push(r); return r; },
+    make: () => { if (opts.none) return null; const r = new FakeRec(); prepare?.(r); recs.push(r); return r; },
     onState: (s, why) => { states.push(s); whys.push(why ?? ""); },
     onInterim: (t) => interims.push(t),
     onFinal: (alts, replacesLast) => finals.push({ alts, replacesLast }),
-    keepOpen: () => keepOpen
+    keepOpen: () => keepOpen,
+    alternatives: opts.alternatives,
+    freshAfterMs: opts.freshAfterMs,
+    onLog: (line) => log.push(line)
   });
-  return { voice, recs, states, whys, finals, interims, last: () => recs[recs.length - 1], setKeep: (k: boolean) => { keepOpen = k; } };
+  return {
+    voice, recs, states, whys, finals, interims, log, last: () => recs[recs.length - 1],
+    said: () => finals.map((f) => f.alts[0]),
+    setKeep: (k: boolean) => { keepOpen = k; }, onMake: (f: (r: FakeRec) => void) => { prepare = f; }
+  };
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -47,9 +82,16 @@ describe("the mic says what it is really doing", () => {
     r.voice.open();
     expect(r.states).toEqual(["starting"]);
     expect(r.last().continuous).toBe(true);
-    expect(r.last().maxAlternatives).toBe(3);
+    expect(r.last().interimResults).toBe(true);
     r.last().begin();
     expect(r.states).toEqual(["starting", "listening"]);
+  });
+
+  it("asks for extra guesses only where told to (an iPad's recognizer is left as it comes)", () => {
+    const a = rig(); a.voice.open();
+    expect(a.last().maxAlternatives).toBe(1);
+    const b = rig({ alternatives: 3 }); b.voice.open();
+    expect(b.last().maxAlternatives).toBe(3);
   });
 
   it("a device with no recognizer is 'unsupported'", () => {
@@ -74,6 +116,26 @@ describe("the mic says what it is really doing", () => {
     const b = rig(); b.voice.open(); b.last().fail("audio-capture");
     expect(b.voice.current).toBe("trouble"); expect(b.whys[b.whys.length - 1]).toBe("no-microphone");
   });
+
+  it("one that never starts hearing is replaced, and after three tries says so", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open();
+    vi.advanceTimersByTime(4300);
+    expect(r.recs.length).toBe(2);
+    expect(r.recs[0].aborted).toBe(true);
+    expect(r.voice.current).toBe("starting");
+    r.last().begin(); // the second one works
+    expect(r.voice.current).toBe("listening");
+    vi.advanceTimersByTime(60000);
+    expect(r.recs.length).toBe(2);
+
+    const dead = rig({ keepOpen: true });
+    dead.voice.open();
+    vi.advanceTimersByTime(20000);
+    expect(dead.voice.current).toBe("trouble");
+    expect(dead.whys[dead.whys.length - 1]).toBe("wont-stay-on");
+    expect(dead.recs.length).toBe(3);
+  });
 });
 
 describe("it closes itself when it's quiet", () => {
@@ -85,14 +147,19 @@ describe("it closes itself when it's quiet", () => {
     vi.advanceTimersByTime(1200);
     expect(r.voice.isOpen).toBe(false);
     expect(r.voice.current).toBe("off");
-    expect(r.last().stopped).toBe(true);
+    expect(r.whys[r.whys.length - 1]).toBe("quiet");
+    expect(r.last().aborted).toBe(true);
+  });
+
+  it("gives the walker time to look at the room first — 15 seconds, not 7", () => {
+    expect(QUIET_MS).toBeGreaterThanOrEqual(15000);
   });
 
   it("talking keeps it open — the quiet time counts from the last word", () => {
     const r = rig();
     r.voice.open(); r.last().begin();
     vi.advanceTimersByTime(QUIET_MS - 1000);
-    r.last().hear("one oh", false);
+    r.last().finish("room number 12");
     vi.advanceTimersByTime(QUIET_MS - 1000);
     expect(r.voice.isOpen).toBe(true);
     vi.advanceTimersByTime(2000);
@@ -110,29 +177,45 @@ describe("it closes itself when it's quiet", () => {
     const r = rig();
     r.voice.open(); const rec = r.last(); rec.begin();
     r.voice.close();
-    rec.hear("who's next");
+    rec.finish("who's next");
+    vi.advanceTimersByTime(5000);
     expect(r.finals.length).toBe(0);
   });
 });
 
 describe("the iPad ends at every pause", () => {
-  it("starts again by itself, showing 'starting' in the gap", () => {
+  it("the same recognizer goes straight back on, showing 'starting' in the gap", () => {
     const r = rig();
     r.voice.open(); r.last().begin();
     vi.advanceTimersByTime(2000);
-    r.last().hear("102 office");
+    r.last().finish("102 office");
+    r.last().end();
+    expect(r.voice.current).toBe("starting");
+    expect(r.recs.length).toBe(1);
+    expect(r.last().starts).toBe(2); // no waiting: the first words of the next sentence are not lost
+    r.last().begin();
+    expect(r.voice.current).toBe("listening");
+    r.last().finish("carpet");
+    expect(r.said()).toEqual(["102 office", "carpet"]);
+  });
+
+  it("one that refuses to go back on is replaced by a new one", () => {
+    const r = rig();
+    r.voice.open(); r.last().begin();
+    vi.advanceTimersByTime(2000);
+    r.last().refuseStart = true;
     r.last().end();
     expect(r.voice.current).toBe("starting");
     vi.advanceTimersByTime(200);
     expect(r.recs.length).toBe(2);
-    r.last().begin();
-    expect(r.voice.current).toBe("listening");
+    r.last().begin(); r.last().finish("carpet");
+    expect(r.said()).toEqual(["carpet"]);
   });
 
   it("a recognizer that ends the moment it starts is stopped, not retried forever", () => {
     const r = rig({ keepOpen: true });
     r.voice.open();
-    for (let i = 0; i < 10 && r.voice.isOpen; i++) { r.last().end(); vi.advanceTimersByTime(200); }
+    for (let i = 0; i < 10 && r.voice.isOpen; i++) { r.last().end(); vi.advanceTimersByTime(700); }
     expect(r.voice.isOpen).toBe(false);
     expect(r.voice.current).toBe("trouble");
     expect(r.whys[r.whys.length - 1]).toBe("wont-stay-on");
@@ -143,64 +226,336 @@ describe("the iPad ends at every pause", () => {
     const r = rig({ keepOpen: true });
     r.voice.open();
     for (let i = 0; i < 12; i++) {
-      r.last().begin(); r.last().hear("room " + i); r.last().end(); vi.advanceTimersByTime(200);
+      r.last().begin(); r.last().finish("room number " + i); r.last().end(); vi.advanceTimersByTime(700);
     }
     expect(r.voice.isOpen).toBe(true);
+    expect(r.finals.length).toBe(12);
+  });
+
+  it("words it heard but never finished before stopping are still handed over — once", () => {
+    const r = rig();
+    r.voice.open(); r.last().begin();
+    r.last().saying("room name elevator three");
+    r.last().end();
+    expect(r.said()).toEqual(["room name elevator three"]);
+    r.last().begin();
+    vi.advanceTimersByTime(3000);
+    expect(r.finals.length).toBe(1);
+  });
+});
+
+// Josh, 2026-12-08: "it just kept listening … it didn't really work at all"
+describe("an iPad that never says a sentence is finished", () => {
+  it("words that stop changing are taken as said", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open(); r.last().begin();
+    r.last().saying("room");
+    vi.advanceTimersByTime(300);
+    r.last().saying("room number L");
+    vi.advanceTimersByTime(300);
+    r.last().saying("room number L 123");
+    expect(r.finals.length).toBe(0); // still talking
+    vi.advanceTimersByTime(SETTLE_MS - 300);
+    expect(r.finals.length).toBe(0);
+    vi.advanceTimersByTime(500);
+    expect(r.finals).toEqual([{ alts: ["room number L 123"], replacesLast: false }]);
+    expect(r.interims[r.interims.length - 1]).toBe("");
+    vi.advanceTimersByTime(1000);
+    expect(r.finals.length).toBe(1);
+  });
+
+  it("words said after a pause are their own sentence — never glued onto the last one", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open(); r.last().begin();
+    r.last().saying("room name");
+    vi.advanceTimersByTime(SETTLE_MS + 300);
+    expect(r.said()).toEqual(["room name"]);
+    r.last().saying("room name elevator three");
+    vi.advanceTimersByTime(SETTLE_MS + 300);
+    r.last().saying("room name elevator three okay let's head down the hall");
+    vi.advanceTimersByTime(SETTLE_MS + 300);
+    expect(r.finals).toEqual([
+      { alts: ["room name"], replacesLast: false },
+      { alts: ["elevator three"], replacesLast: false },   // the screen knows "room name" was waiting
+      { alts: ["okay let's head down the hall"], replacesLast: false }
+    ]);
+  });
+
+  it("the device finishing it afterwards is not a second sentence — however it rewrites the words", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open(); r.last().begin();
+    r.last().saying("room number l one two three");
+    vi.advanceTimersByTime(SETTLE_MS + 300);
+    r.last().finish("Room number L123.");
+    expect(r.finals.length).toBe(1);
+    r.last().saying("floor type carpet");
+    vi.advanceTimersByTime(SETTLE_MS + 300);
+    r.last().finish("Floor type: carpet, 2 fixtures"); // …and what it added is the next sentence
+    r.last().saying("room type offers");
+    vi.advanceTimersByTime(SETTLE_MS + 300);
+    r.last().finish("Room type office."); // a real correction: the same sentence again
+    expect(r.finals.map((f) => [f.alts[0], f.replacesLast])).toEqual([
+      ["room number l one two three", false],
+      ["floor type carpet", false],
+      ["2 fixtures", false],
+      ["room type offers", false],
+      ["Room type office.", true]
+    ]);
+  });
+
+  it("it is started over once the walker has gone quiet: told to stop, then straight back on", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open(); r.last().begin();
+    r.last().saying("floor type carpet");
+    vi.advanceTimersByTime(SETTLE_MS + 300);
+    expect(r.last().stopped).toBe(false);
+    vi.advanceTimersByTime(1500);
+    expect(r.last().stopped).toBe(true);
+    // told to stop, the device finishes the sentence it never finished — not a second sentence
+    r.last().finish("Floor type carpet.");
+    r.last().end();
+    expect(r.recs.length).toBe(1);
+    expect(r.last().starts).toBe(2);
+    expect(r.voice.current).toBe("starting");
+    r.last().begin(); r.last().saying("two fixtures");
+    vi.advanceTimersByTime(SETTLE_MS + 300);
+    expect(r.said()).toEqual(["floor type carpet", "two fixtures"]);
+  });
+
+  it("…and one that doesn't even answer 'stop' is replaced", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open(); r.last().begin();
+    r.last().saying("floor type carpet");
+    vi.advanceTimersByTime(SETTLE_MS + 300 + 1500);
+    expect(r.recs.length).toBe(1);
+    vi.advanceTimersByTime(1800);
+    expect(r.recs.length).toBe(2);
+    expect(r.recs[0].aborted).toBe(true);
+    // the old one's late words go nowhere; the new one's are heard
+    r.recs[0].onresult?.({ resultIndex: 0, results: [] } as unknown as RecognizerEvent);
+    r.last().begin(); r.last().saying("two fixtures");
+    vi.advanceTimersByTime(SETTLE_MS + 300);
+    expect(r.said()).toEqual(["floor type carpet", "two fixtures"]);
+  });
+
+  it("one long run of words: each addition is handed over once, on its own", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open(); r.last().begin();
+    const run = (text: string) => { r.last().saying(text); vi.advanceTimersByTime(SETTLE_MS + 300); };
+    run("room number L 1 2 3");
+    run("room number L 1 2 3 room name soiled utility");
+    run("Room number L123 room name soiled utility floor type carpet");  // rewritten on the way
+    run("Room number L123 room name soiled utility floor type carpet floor type tile");
+    run("Room number L123 room name soiled utility floor type carpet floor type tile confirm");
+    expect(r.finals.map((f) => [f.alts[0], f.replacesLast])).toEqual([
+      ["room number L 1 2 3", false],
+      ["room name soiled utility", false],
+      ["floor type carpet", false],
+      ["floor type tile", false],
+      ["confirm", false]
+    ]);
+  });
+
+  it("…and when the device changes a word it already gave, only that sentence is said again", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open(); r.last().begin();
+    const run = (text: string) => { r.last().saying(text); vi.advanceTimersByTime(SETTLE_MS + 300); };
+    run("room number L 1 2 3");
+    run("room number L 1 2 3 room name elevator tree");
+    run("room number L 1 2 3 room name elevator three");
+    expect(r.finals.map((f) => [f.alts[0], f.replacesLast])).toEqual([
+      ["room number L 1 2 3", false],
+      ["room name elevator tree", false],
+      ["room name elevator three", true]
+    ]);
+  });
+
+  it("one long run of words that never ends: later words are a new sentence, the old ones are not said again", () => {
+    const r = rig({ keepOpen: true, freshAfterMs: undefined });
+    r.voice.open(); r.last().begin();
+    r.last().put(0, "Room number 12", true);
+    vi.advanceTimersByTime(8000);
+    r.last().put(0, "Room number 12 floor type carpet", true);
+    expect(r.finals.map((f) => [f.alts[0], f.replacesLast])).toEqual([
+      ["Room number 12", false],
+      ["floor type carpet", false]
+    ]);
+  });
+});
+
+describe("an iPad that goes deaf after a sentence (no error, no end)", () => {
+  it("is started over once it has been quiet, where the screen asks for that", () => {
+    const r = rig({ keepOpen: true, freshAfterMs: 2500 });
+    r.voice.open(); r.last().begin();
+    r.last().finish("room number 12");
+    vi.advanceTimersByTime(2000);
+    expect(r.last().stopped).toBe(false);
+    vi.advanceTimersByTime(800);
+    expect(r.last().stopped).toBe(true);
+    // a deaf one doesn't answer: after a moment a new recognizer takes over
+    vi.advanceTimersByTime(1800);
+    expect(r.recs.length).toBe(2);
+    expect(r.voice.current).toBe("starting");
+    r.last().begin(); r.last().finish("floor type carpet");
+    expect(r.said()).toEqual(["room number 12", "floor type carpet"]);
+    // one that has heard nothing is left alone — no churning through recognizers in silence
+    const quiet = rig({ keepOpen: true, freshAfterMs: 2500 });
+    quiet.voice.open(); quiet.last().begin();
+    vi.advanceTimersByTime(60000);
+    expect(quiet.recs.length).toBe(1);
+    expect(quiet.last().stopped).toBe(false);
+  });
+
+  it("never mid-sentence", () => {
+    const r = rig({ keepOpen: true, freshAfterMs: 2500 });
+    r.voice.open(); r.last().begin();
+    r.last().finish("room number 12");
+    for (let i = 0; i < 20; i++) { vi.advanceTimersByTime(500); r.last().saying("room name " + "long ".repeat(i + 1)); }
+    expect(r.recs.length).toBe(1);
+    expect(r.last().stopped).toBe(false);
   });
 });
 
 describe("each sentence arrives once", () => {
+  it("finished sentences, one after another in one session", () => {
+    const r = rig();
+    r.voice.open(); r.last().begin();
+    r.last().saying("room number");
+    r.last().finish("room number 12");
+    vi.advanceTimersByTime(600);
+    r.last().saying("floor");
+    r.last().finish("floor type carpet");
+    vi.advanceTimersByTime(3000);
+    expect(r.finals).toEqual([
+      { alts: ["room number 12"], replacesLast: false },
+      { alts: ["floor type carpet"], replacesLast: false }
+    ]);
+  });
+
   it("the same sentence handed over twice is one sentence", () => {
     const r = rig();
     r.voice.open(); r.last().begin();
-    r.last().hear("102 office carpet");
+    r.last().finish("102 office carpet");
     vi.advanceTimersByTime(300);
-    r.last().hear("102 Office, carpet.");
+    r.last().put(1, "102 Office, carpet.", true);
     expect(r.finals.length).toBe(1);
+    // …also across the iPad's stop-and-start
+    r.last().end(); r.last().begin();
+    r.last().finish("102 office carpet");
+    expect(r.finals.length).toBe(1);
+  });
+
+  it("the words doubled inside it are said once", () => {
+    expect(undouble("room number 12 room number 12")).toBe("room number 12");
+    expect(undouble("Room name elevator three. Room name elevator three.")).toBe("Room name elevator three.");
+    expect(undouble("room number 12 room name lobby")).toBe("room number 12 room name lobby");
+    expect(undouble("2 2")).toBe("2 2"); // a number really said twice
+    expect(undouble("room number 1 1")).toBe("room number 1 1");
+    const r = rig();
+    r.voice.open(); r.last().begin();
+    r.last().finish("floor type carpet floor type carpet");
+    expect(r.said()).toEqual(["floor type carpet"]);
   });
 
   it("a sentence handed over in growing pieces replaces itself", () => {
     const r = rig();
     r.voice.open(); r.last().begin();
-    r.last().hear("one oh two off");
+    r.last().put(0, "one oh two off", true);
     vi.advanceTimersByTime(400);
-    r.last().hear("one oh two office carpet");
+    r.last().put(1, "one oh two office carpet", true);
     expect(r.finals.map((f) => f.replacesLast)).toEqual([false, true]);
   });
 
   it("a new sentence after a pause is its own sentence", () => {
     const r = rig({ keepOpen: true });
     r.voice.open(); r.last().begin();
-    r.last().hear("102 office");
+    r.last().finish("102 office");
     vi.advanceTimersByTime(3000);
-    r.last().hear("102 office carpet");
+    r.last().finish("102 office carpet");
     expect(r.finals.map((f) => f.replacesLast)).toEqual([false, false]);
   });
 
-  it("the next room never inherits the last room's sentence", () => {
-    const r = rig();
+  it("two unfinished pieces at once (a steady part and a guess) are one run of words", () => {
+    const r = rig({ keepOpen: true });
     r.voice.open(); r.last().begin();
-    r.last().hear("carpet");
-    r.voice.newRoom();
-    vi.advanceTimersByTime(200);
-    r.last().hear("carpet");
-    expect(r.finals.length).toBe(2);
-    expect(r.finals[1].replacesLast).toBe(false);
+    r.last().put(0, "room number", false);
+    r.last().put(1, "L 123", false);
+    expect(r.interims[r.interims.length - 1]).toBe("room number L 123");
+    vi.advanceTimersByTime(SETTLE_MS + 300);
+    expect(r.said()).toEqual(["room number L 123"]);
   });
 
   it("hands over the recognizer's other guesses, best first", () => {
-    const r = rig();
+    const r = rig({ alternatives: 3 });
     r.voice.open(); r.last().begin();
-    r.last().hear("102 offers", true, "102 office", "102 offers");
+    r.last().finish("102 offers", "102 office", "102 offers");
     expect(r.finals[0].alts).toEqual(["102 offers", "102 office"]);
   });
 
   it("words still being said are passed along, and cleared when it stops", () => {
     const r = rig();
     r.voice.open(); r.last().begin();
-    r.last().hear("one oh", false);
+    r.last().saying("one oh");
     expect(r.interims[r.interims.length - 1]).toBe("one oh");
     r.voice.close();
     expect(r.interims[r.interims.length - 1]).toBe("");
+  });
+});
+
+describe("a new room", () => {
+  it("gets a new recognizer — the last room's words can't follow the walker in", () => {
+    const r = rig();
+    r.voice.open(); const first = r.last(); first.begin();
+    first.finish("carpet");
+    r.voice.newRoom();
+    expect(r.recs.length).toBe(2);
+    expect(first.aborted).toBe(true);
+    expect(r.voice.current).toBe("starting");
+    first.onresult?.({ resultIndex: 0, results: [] } as unknown as RecognizerEvent);
+    r.last().begin();
+    r.last().finish("carpet");
+    expect(r.finals.length).toBe(2);
+    expect(r.finals[1].replacesLast).toBe(false);
+  });
+
+  it("half-said words from the last room are dropped, not written into the next", () => {
+    const r = rig();
+    r.voice.open(); r.last().begin();
+    r.last().saying("room name storage");
+    r.voice.newRoom();
+    vi.advanceTimersByTime(5000);
+    expect(r.finals.length).toBe(0);
+  });
+
+  it("unless the walker is leaving on purpose: flush() takes them first", () => {
+    const r = rig();
+    r.voice.open(); r.last().begin();
+    r.last().saying("room name storage");
+    r.voice.flush();
+    expect(r.said()).toEqual(["room name storage"]);
+    r.voice.flush();
+    vi.advanceTimersByTime(5000);
+    expect(r.finals.length).toBe(1);
+  });
+
+  it("opening the first room doesn't make two recognizers", () => {
+    const r = rig();
+    r.voice.newRoom(); r.voice.open();
+    expect(r.recs.length).toBe(1);
+  });
+});
+
+describe("the log of what the device did", () => {
+  it("records switching on, what was heard and what was taken", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open(); r.last().begin();
+    r.last().finish("room number 12");
+    r.last().saying("floor type carpet");
+    vi.advanceTimersByTime(SETTLE_MS + 300);
+    const text = r.log.join("\n");
+    expect(text).toContain("switched on");
+    expect(text).toContain("mic listening");
+    expect(text).toContain("heard [0]: “room number 12”");
+    expect(text).toContain("settled: “floor type carpet”");
   });
 });
