@@ -37,7 +37,7 @@ import {
 import { typeIdFromLabelStrict, type Rules } from "./rules";
 import { MapCanvas, BuildingBadge } from "./MapCanvas";
 import { pickAlternative, mergeDraft, type RoverDraft, type RoverTrigger } from "./roverParse";
-import { RoverVoice, type RecognizerLike, type VoiceState } from "./roverVoice";
+import { RoverVoice, micHelp, type RecognizerLike, type VoiceState } from "./roverVoice";
 import { readFlag, writeFlag } from "./flags";
 import { useCloneMode, CloneBar } from "./CloneMode";
 import { RoomTypeOptions } from "./RoomTypeOptions";
@@ -56,6 +56,19 @@ const KEEP_MIC_KEY = "om_rover_keepmic";
 /** Apple's recognizer (every browser on an iPad or iPhone, and Safari on a Mac) — the one that needs the most care */
 function appleRecognizer(): boolean {
   return /iPad|iPhone|iPod/.test(navigator.userAgent) || String(navigator.vendor ?? "").includes("Apple");
+}
+
+/** opened from the home-screen icon (its own window, no Safari bars) rather than in a Safari tab */
+function homeScreenApp(): boolean {
+  try {
+    return (navigator as { standalone?: boolean }).standalone === true || window.matchMedia("(display-mode: standalone)").matches;
+  } catch { return false; }
+}
+
+/** US English first; then this device's own English (a device with no US English voice ends every session at once) */
+function voiceLanguages(): string[] {
+  const own = String(navigator.language ?? "");
+  return /^en-[A-Za-z]{2}$/.test(own) && own.toLowerCase() !== "en-us" ? ["en-US", own] : ["en-US"];
 }
 
 /** what the room's card held before the last sentence was heard — what ↩ Undo puts back */
@@ -89,6 +102,12 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
   const [canUndo, setCanUndo] = useState(false);
   const [micState, setMicState] = useState<VoiceState>("off");
   const [micWhy, setMicWhy] = useState("");
+  const [micError, setMicError] = useState("");     // the device's own word for why it failed
+  // the same sentences, said with the keyboard's own microphone or typed — for a device whose
+  // browser will not listen at all
+  const [typedOpen, setTypedOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const hearRef = useRef<(alternatives: string[], replacesLast: boolean) => void>(() => {});
   const [keepMic, setKeepMic] = useState(() => readFlag(KEEP_MIC_KEY));
   const keepMicRef = useRef(keepMic);
   keepMicRef.current = keepMic;
@@ -267,64 +286,73 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
   useEffect(() => {
     const RC = getRecognizer();
     const apple = appleRecognizer();
-    logMic("— Rover opened · " + (RC ? (apple ? "Apple recognizer" : "browser recognizer") : "no recognizer") + " · " + navigator.userAgent.slice(0, 120));
+    logMic("— Rover opened · mic v3 (one recognizer, starts in turn) · " +
+      (RC ? (apple ? "Apple recognizer" : "browser recognizer") : "no recognizer") + " · " +
+      (homeScreenApp() ? "home-screen app" : "browser tab") + " · " + String(navigator.language ?? "") + " · " + navigator.userAgent.slice(0, 120));
+    const hear = (alternatives: string[], replacesLast: boolean) => {
+      const open = spacesRef.current.find((s) => s.id === selRef.current);
+      if (!open) return;
+      // the same sentence again with more on the end: start from the card as it was before it
+      const held = waitingRef.current;
+      const before: Before = replacesLast && undoRef.current ? undoRef.current : {
+        draft: draftRef.current, touched: new Set(touchedRef.current), nameSpoken: nameSpokenRef.current,
+        waiting: held && Date.now() - held.at < WAITING_MS ? held.kind : null
+      };
+      // the open room's own number and this floor's: "297" and "F V 4 297" mean FV4-297
+      const { text, parse } = pickAlternative(alternatives, rulesRef.current, {
+        currentNumber: String(open.roomNumber ?? ""),
+        floorNumbers: spacesRef.current.map((s) => String(s.roomNumber ?? "")).filter(Boolean)
+      }, before.waiting ?? undefined);
+      const { command, nameLabeled } = parse;
+      const said = { ...parse.draft };
+      // "room name elevator three" names the room; it only sets the type of a room that has none
+      if (parse.typeFromName && String(before.draft.roomType ?? "").trim()) delete said.roomType;
+      logMic("   → " + (command ? "“" + command + "” " : "") +
+        ((Object.keys(said) as (keyof RoverDraft)[]).map((k) => FIELD_WORDS[k] + " = " + String(said[k])).join(" · ") ||
+          (parse.pending ? "waiting for the " + parse.pending : command ? "" : "nothing for the card")) +
+        (replacesLast ? " (the last sentence again, longer)" : "") + (before.waiting ? " (after “" + before.waiting + "”)" : ""));
+      if (command === "undo") { undoHeardRef.current(); return; }
+      if (command === "cancel") { closeRef.current(false); return; }
+      setWaitingNow(parse.pending ?? null);
+      const keepName = before.nameSpoken;
+      const nameTaken = said.roomName !== undefined &&
+        (!!nameLabeled || !keepName || said.roomName.trim().split(/\s+/).length >= 2);
+      const touched = new Set(before.touched);
+      for (const k of Object.keys(said) as (keyof RoverDraft)[]) {
+        if (k !== "roomName" || nameTaken) touched.add(k);
+      }
+      touchedRef.current = touched;
+      nameSpokenRef.current = before.nameSpoken || nameTaken;
+      undoRef.current = before;
+      setDraftNow(command === "clear" ? {} : mergeDraft(before.draft, said, { keepName, nameLabeled }));
+      setLastHeard(text);
+      setCanUndo(true);
+      if (command === "confirm") confirmRef.current();
+    };
+    hearRef.current = hear;
     const voice = new RoverVoice({
       make: () => (RC ? new RC() : null),
       keepOpen: () => keepMicRef.current,
       // an iPad's recognizer is left exactly as it comes; others offer their other guesses
       alternatives: apple ? undefined : 3,
+      languages: voiceLanguages(),
       onLog: logMic,
-      onState: (st, why) => { setMicState(st); setMicWhy(why ?? ""); },
+      onState: (st, why) => { setMicState(st); setMicWhy(why ?? ""); setMicError(voiceRef.current?.deviceError ?? ""); },
       onInterim: setHeard,
-      onFinal: (alternatives, replacesLast) => {
-        const open = spacesRef.current.find((s) => s.id === selRef.current);
-        if (!open) return;
-        // the same sentence again with more on the end: start from the card as it was before it
-        const held = waitingRef.current;
-        const before: Before = replacesLast && undoRef.current ? undoRef.current : {
-          draft: draftRef.current, touched: new Set(touchedRef.current), nameSpoken: nameSpokenRef.current,
-          waiting: held && Date.now() - held.at < WAITING_MS ? held.kind : null
-        };
-        // the open room's own number and this floor's: "297" and "F V 4 297" mean FV4-297
-        const { text, parse } = pickAlternative(alternatives, rulesRef.current, {
-          currentNumber: String(open.roomNumber ?? ""),
-          floorNumbers: spacesRef.current.map((s) => String(s.roomNumber ?? "")).filter(Boolean)
-        }, before.waiting ?? undefined);
-        const { command, nameLabeled } = parse;
-        const said = { ...parse.draft };
-        // "room name elevator three" names the room; it only sets the type of a room that has none
-        if (parse.typeFromName && String(before.draft.roomType ?? "").trim()) delete said.roomType;
-        logMic("   → " + (command ? "“" + command + "” " : "") +
-          ((Object.keys(said) as (keyof RoverDraft)[]).map((k) => FIELD_WORDS[k] + " = " + String(said[k])).join(" · ") ||
-            (parse.pending ? "waiting for the " + parse.pending : command ? "" : "nothing for the card")) +
-          (replacesLast ? " (the last sentence again, longer)" : "") + (before.waiting ? " (after “" + before.waiting + "”)" : ""));
-        if (command === "undo") { undoHeardRef.current(); return; }
-        if (command === "cancel") { closeRef.current(false); return; }
-        setWaitingNow(parse.pending ?? null);
-        const keepName = before.nameSpoken;
-        const nameTaken = said.roomName !== undefined &&
-          (!!nameLabeled || !keepName || said.roomName.trim().split(/\s+/).length >= 2);
-        const touched = new Set(before.touched);
-        for (const k of Object.keys(said) as (keyof RoverDraft)[]) {
-          if (k !== "roomName" || nameTaken) touched.add(k);
-        }
-        touchedRef.current = touched;
-        nameSpokenRef.current = before.nameSpoken || nameTaken;
-        undoRef.current = before;
-        setDraftNow(command === "clear" ? {} : mergeDraft(before.draft, said, { keepName, nameLabeled }));
-        setLastHeard(text);
-        setCanUndo(true);
-        if (command === "confirm") confirmRef.current();
-      }
+      onFinal: hear
     });
     voiceRef.current = voice;
     if (!RC) { setMicState("unsupported"); }
-    // the iPad stops the mic when it locks or another app comes forward — show it as off
-    const onHide = () => { if (document.visibilityState === "hidden") voice.close(); };
+    // the iPad stops the mic when it locks or another app comes forward — show it as off, and let
+    // the recognizer go: the one the page comes back to may not be alive
+    const onHide = () => { if (document.visibilityState === "hidden") { logMic("— the page went to the background"); voice.close(true); } };
+    const onLeave = () => voice.close(true);
     document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onLeave);
     return () => {
       document.removeEventListener("visibilitychange", onHide);
-      voice.close();
+      window.removeEventListener("pagehide", onLeave);
+      voice.close(true);
       voiceRef.current = null;
     };
   }, []);
@@ -341,8 +369,9 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
   // altogether, even though it's on", and only closing the room brought it back). On an iPad a
   // field that has the cursor keeps it — tapping a button doesn't take it away — and while the
   // keyboard owns the microphone the recognizer hears nothing and says nothing. So: a field with
-  // the cursor PAUSES the mic and says so; leaving the field brings it back with a new recognizer;
-  // and the 🎤 button always takes the cursor out of the field first.
+  // the cursor PAUSES the mic and says so; leaving the field brings it back (once the device has
+  // said the paused session ended — roverVoice.ts); and the 🎤 button always takes the cursor out
+  // of the field first.
   const [typing, setTyping] = useState(false);
   const resumeAfterTyping = useRef(false);
   const isField = (el: EventTarget | null): el is HTMLElement =>
@@ -374,7 +403,7 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
     if (isField(el)) el.blur();
   };
 
-  /** 🎤: off → on is ALWAYS a brand-new recognizer, started by this tap, with no field holding the cursor */
+  /** 🎤: off → on is a new recognizer started by this tap (at once, when nothing is still shutting down), with no field holding the cursor */
   const toggleMic = () => {
     const voice = voiceRef.current;
     if (!voice) return;
@@ -386,8 +415,8 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
     voice.open();
   };
 
-  // a tap anywhere else on the screen (the map, a button) while the mic is on and quiet gives it
-  // a new recognizer — see RoverVoice.rearm(). Not a drag, not a field, not the 🎤 button itself.
+  // a tap anywhere else on the screen (the map, a button) while the mic is on and has been quiet a
+  // good while starts its session over — see RoverVoice.rearm(). Not a drag, not a field, not 🎤.
   const tapRef = useRef<{ x: number; y: number; at: number } | null>(null);
   const tapDown = (e: React.PointerEvent) => { tapRef.current = { x: e.clientX, y: e.clientY, at: Date.now() }; };
   const tapUp = (e: React.PointerEvent) => {
@@ -395,7 +424,7 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
     tapRef.current = null;
     if (!d || Date.now() - d.at > 700 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 12) return;
     const el = e.target instanceof Element ? e.target : null;
-    if (!el || el.closest(".rover-talk, .rover-fields, .rover-keep")) return;
+    if (!el || el.closest(".rover-talk, .rover-fields, .rover-keep, .rover-typed, .rover-michelp, .rover-miclog")) return;
     voiceRef.current?.rearm();
   };
   const toggleKeepMic = (on: boolean) => {
@@ -403,6 +432,15 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
     keepMicRef.current = on;
     setKeepMic(on);
     if (on && selRef.current) voiceRef.current?.open();
+  };
+
+  /** a sentence said with the keyboard's own microphone (or typed): read exactly as a spoken one */
+  const takeTyped = () => {
+    const text = typed.replace(/\s+/g, " ").trim();
+    if (!text || !selRef.current) return;
+    logMic("— typed or keyboard-dictated: “" + text + "”");
+    setTyped("");
+    hearRef.current([text], false);
   };
 
   /** 📋 the device's own account of the mic, onto the clipboard */
@@ -445,6 +483,7 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
   };
 
   const typeId = draft.roomType ? typeIdFromLabelStrict(rules, draft.roomType) : null;
+  const help = micHelp(micState, micWhy, { apple: appleRecognizer(), homeScreen: homeScreenApp() });
 
   return createPortal(
     <div className="rover" onPointerDown={tapDown} onPointerUp={tapUp}>
@@ -453,12 +492,13 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
         <span className={"rover-mic " + micState}>
           {micState === "listening" ? "● LISTENING" :
             micState === "starting" ? "ONE MOMENT…" :
-              micState === "denied" ? "MIC BLOCKED — allow the microphone in your browser settings" :
+              micState === "denied" ? (micWhy === "dictation" ? "DICTATION IS OFF ON THIS DEVICE — see the steps below" : "MIC BLOCKED — see the steps below") :
                 micState === "unsupported" ? "VOICE NEEDS SAFARI/CHROME — typing still works" :
                   micState === "trouble" ? (
                     micWhy === "no-connection" ? "VOICE NEEDS A CONNECTION HERE — typing still works" :
-                      micWhy === "no-microphone" ? "NO MICROPHONE FOUND — typing still works" :
-                        "VOICE STOPPED — tap 🎤 to try again, typing still works") :
+                      micWhy === "no-microphone" ? "MICROPHONE NOT AVAILABLE — see the steps below" :
+                        micWhy === "no-sound" ? "MIC IS ON BUT HEARS NOTHING — see the steps below" :
+                          "VOICE WON'T STAY ON — see the steps below") :
                     selected ? (typing ? "MIC PAUSED WHILE YOU TYPE — TAP 🎤 TO TALK" : "MIC OFF — TAP 🎤 TO TALK") : "TAP A ROOM TO START"}
         </span>
         <span className="grow" />
@@ -530,7 +570,8 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
                 {micState === "listening" ? "🎤 Listening — tap to stop" :
                   micState === "starting" ? "🎤 One moment…" :
                     typing ? "🎤 Paused while you type — tap to talk" :
-                      "🎤 Mic is off — tap to talk"}
+                      micState === "denied" || micState === "trouble" ? "🎤 Voice stopped — tap to try again" :
+                        "🎤 Mic is off — tap to talk"}
               </button>
               <span className={"rover-heard" + (heard ? " live" : waiting && micState === "listening" ? " waiting" : "")}>
                 {heard ? heard :
@@ -543,6 +584,24 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
                 <input type="checkbox" checked={keepMic} onChange={(e) => toggleKeepMic(e.target.checked)} />
                 Keep listening
               </label>
+            </div>
+          )}
+          {help && !typing && (
+            <div className="rover-michelp">
+              <b>{help.title}</b>
+              <ol>{help.steps.map((step) => <li key={step}>{step}</li>)}</ol>
+              {micError && <small>The device's own word for it: “{micError}”.</small>}
+              <small>Until it's fixed you can still say it: tap the box below, then the 🎤 on the keyboard — or type.</small>
+            </div>
+          )}
+          {(typedOpen || !!help || micState === "unsupported") && (
+            <div className="rover-typed" onFocus={fieldFocus} onBlur={fieldBlur}>
+              <input value={typed} aria-label="Say it with the keyboard's microphone, or type it"
+                placeholder="tap here, then the keyboard's 🎤 — “room number 102 floor type carpet”"
+                autoCapitalize="off" autoCorrect="off" enterKeyHint="done"
+                onChange={(e) => setTyped(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); takeTyped(); } }} />
+              <button className="pbtn small" onClick={takeTyped} disabled={!typed.trim()}>✓ Use it</button>
             </div>
           )}
           <div className="rover-fields" onFocus={fieldFocus} onBlur={fieldBlur}
@@ -594,7 +653,14 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
             ? "The mic stays on until you tap it."
             : "The mic turns itself off after 15 quiet seconds — tap 🎤 to talk again."} Typing in a box pauses the mic; tap 🎤 (or anywhere off the box) and it's back. Got it wrong? Tap ↩ Undo or say “undo”. Changes save when you tap the next room, ✕, or Save &amp; Exit — say “cancel” to throw them away. The department sticks for every room after, until you say a new one.</small>
           {micState !== "unsupported" && (
-            <button className="rover-miclog" onClick={copyMicLog}>📋 Mic acting up? Copy what the mic heard</button>
+            <div className="rover-micfoot">
+              <button className="rover-miclog" onClick={copyMicLog}>📋 Mic acting up? Copy what the mic heard</button>
+              {!help && (
+                <button className="rover-miclog" onClick={() => setTypedOpen(!typedOpen)}>
+                  {typedOpen ? "⌨️ Hide the keyboard-mic box" : "⌨️ Or say it with the keyboard's mic"}
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}
