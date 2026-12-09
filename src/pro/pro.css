@@ -1451,9 +1451,28 @@ body {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rover-heard.live { color: var(--teal); }
 .rover-heard.waiting { color: #fbbf24; font-style: normal; font-weight: 700; }
-.rover-talk.off, .rover-talk.trouble { color: #fecaca; border-color: rgba(248, 113, 113, 0.7); background: rgba(127, 29, 29, 0.35); }
-.rover-miclog { display: block; margin: 8px auto 0; background: none; border: 0; color: var(--dim); font-size: 11.5px;
-  text-decoration: underline; cursor: pointer; padding: 6px 10px; }
+.rover-talk.off, .rover-talk.trouble, .rover-talk.denied { color: #fecaca; border-color: rgba(248, 113, 113, 0.7); background: rgba(127, 29, 29, 0.35); }
+.rover-micfoot { display: flex; justify-content: center; gap: 6px 18px; flex-wrap: wrap; margin-top: 8px; }
+.rover-miclog { background: none; border: 0; color: var(--dim); font-size: 11.5px;
+  text-decoration: underline; cursor: pointer; padding: 6px 10px; font-family: inherit; }
+/* why the mic stopped and what to do about it — in order, in plain words (2026-12-09) */
+.rover-michelp {
+  border: 1px solid rgba(251, 191, 36, 0.55); background: rgba(120, 83, 9, 0.22); border-radius: 12px;
+  padding: 10px 14px; margin-bottom: 10px; font-size: 13.5px; line-height: 1.45; color: var(--ink);
+  max-height: 34vh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+}
+.rover-michelp b { display: block; color: #fcd34d; font-size: 14.5px; margin-bottom: 4px; }
+.rover-michelp ol { margin: 0 0 6px; padding-left: 22px; }
+.rover-michelp li { margin: 3px 0; }
+.rover-michelp small { display: block; color: var(--dim); font-size: 12px; margin-top: 3px; }
+/* the same sentences, said with the keyboard's own microphone or typed */
+.rover-typed { display: flex; gap: 8px; align-items: stretch; margin-bottom: 10px; }
+.rover-typed input {
+  flex: 1; min-width: 0; background: linear-gradient(180deg, rgba(15, 26, 48, 0.85), rgba(9, 16, 32, 0.92));
+  border: 1px solid rgba(45, 212, 191, 0.45); border-radius: 9px; color: var(--ink);
+  padding: 11px 10px; font-size: 15px; font-family: inherit;
+}
+.rover-typed .pbtn { white-space: nowrap; }
 /* the mic row: one big button that says what the mic is doing, what it heard, and Undo */
 .rover-voice { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .rover-talk {

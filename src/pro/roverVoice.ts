@@ -10,8 +10,7 @@
 //   • go silently deaf after a sentence — no error, no end, the mic light still on;
 //   • end the instant it starts, forever, when it can't run at all.
 // So this class does not wait for the device to say a sentence is finished: words that have not
-// changed for a moment HAVE been said. And it never trusts one recognizer for long: each room gets
-// a new one, and so does every tap on the mic button and every tap on the screen while it's quiet.
+// changed for a moment HAVE been said.
 //
 // (2026-12-08, later the same day, Josh on the iPad: "it's listening better", but after tapping
 // something it "just stops listening altogether, even though it's on" until the room is closed
@@ -22,11 +21,27 @@
 // correction of the last one, and the same words said again treated as the device repeating
 // itself.)
 //
-// Two ways of switching on are known to work on Josh's iPads (they ran from September to December):
-// a NEW recognizer when a room is tapped, and the SAME recognizer switched straight back on when
-// it ends. Everything here goes through those two first; a new recognizer away from a tap is the
-// last resort only (the 2026-12-05 version did that at every pause, and that is the version that
-// "starts capturing … then didn't really work at all").
+// (2026-12-09, Josh: "the word commands are actually fine" — but the mic "doesn't turn back on"
+// after any interruption: 🎤 off and on, back, another room; "then it will randomly"; and on his
+// partner's newer iPad it "turns on for a split second and then it goes red", every time.
+// Until today every room, every 🎤 tap and every quiet tap on the screen threw the recognizer away
+// and switched a brand-new one on IN THE SAME INSTANT — while the old one was still shutting down.
+// An iPad has one microphone session for the whole page: the old recognizer's shutdown takes it
+// away from the new one, which then says "started" and hears nothing. WebKit's own engineer names
+// it ("the AudioSession being deactivated while speech recognition is running",
+// github.com/WebAudio/web-speech-api/issues/96), and the people who fixed the same "stops after a
+// few uses on an iPad" all ended in the same place: one recognizer at a time; the next session only
+// after the last one has said it ENDED; a watchdog for a start that never answers.
+// So, now:
+//   • there is only ever ONE recognizer, and nothing is switched on while a session is still
+//     shutting down — the start waits for the device's "ended" (or, when that never comes, a pause);
+//   • the two ways of switching on that have worked on Josh's iPads since September are kept
+//     exactly: a NEW recognizer after a tap (a room, 🎤, a rescue tap) — but now made only once the
+//     old one has ended — and the SAME recognizer straight back on when the iPad ends it at a pause;
+//   • a room change leaves a session that has heard nothing exactly as it is;
+//   • every failure carries the device's own reason out to the screen and the log.
+// take() and everything about sentences is untouched.)
+//
 // The screen only ever hears: the mic's TRUE state, the words being said, and each sentence once.
 //
 // The mic is open on purpose and closes itself: after `quietMs` with nothing heard it turns off
@@ -42,7 +57,7 @@ export interface RecognizerLike {
   onstart: (() => void) | null;
   onresult: ((e: RecognizerEvent) => void) | null;
   onend: (() => void) | null;
-  onerror: ((e: { error: string }) => void) | null;
+  onerror: ((e: { error: string; message?: string }) => void) | null;
   // the device's own account of the microphone, where it gives one (only ever logged, and watched
   // for sound that ends while the session says it is still running)
   onaudiostart?: (() => void) | null;
@@ -62,9 +77,11 @@ export interface RecognizerEvent {
  * off        — not listening; nothing said now is heard
  * starting   — being switched on (or back on after a pause); not hearing yet
  * listening  — hearing
- * denied     — the browser was told not to allow the microphone
+ * denied     — not allowed: why = "microphone" (the browser was told no) or "dictation" (the
+ *              device's own speech service is switched off — on an iPad, Dictation / Siri)
  * unsupported— this browser has no speech recognizer
- * trouble    — it keeps failing (no connection, no microphone, or it won't stay on)
+ * trouble    — it keeps failing: why = "no-connection", "no-microphone", "no-sound" (it says it is
+ *              on but no sound reaches it) or "wont-stay-on" (it ends the moment it starts)
  */
 export type VoiceState = "off" | "starting" | "listening" | "denied" | "unsupported" | "trouble";
 
@@ -87,6 +104,11 @@ export interface VoiceOptions {
   alternatives?: number;
   /** a line for the "what the mic heard" log — what the device really did, in order */
   onLog?: (line: string) => void;
+  /**
+   * languages to ask the recognizer for, best first (default just "en-US"). A device whose speech
+   * service has no US English ends every session at once; the next one here is tried before giving up.
+   */
+  languages?: string[];
 }
 
 /** how long the mic waits in silence before closing itself */
@@ -97,17 +119,26 @@ export const SETTLE_MS = 1100;
 const SAME_SENTENCE_MS = 1200;
 /** a device correcting a sentence does it this soon after; later, different words are a new sentence */
 const CORRECTION_MS = 4000;
-/** a tap gives the mic a new recognizer only when nothing has been heard for this long (one that is hearing is left alone) */
-const REARM_QUIET_MS = 2500;
+/** a tap starts the mic over only when nothing has been heard for this long (one that is hearing is left alone) */
+const REARM_QUIET_MS = 5000;
 /** told to stop, it has this long to say it has — then it is replaced */
 const STOP_WAIT_MS = 1500;
+/** after a session WE stopped has ended, the device gets this long before the next one is switched on */
+const COOL_MS = 300;
+/** …and this long after a recognizer had to be thrown away without saying it ended */
+const REPLACE_MS = 600;
 /** a session that ends this fast didn't really run */
 const FAST_END_MS = 700;
 const MAX_FAST_ENDS = 4;
-const RESTART_MS = 150;
+const RESTART_MS = 300;
 /** a recognizer that hasn't started hearing this long after being switched on is replaced */
 const START_WAIT_MS = 4000;
 const MAX_START_FAILS = 3;
+/** waits before the 2nd and 3rd try at a start that never answered */
+const START_RETRY_MS = [600, 1500, 3500];
+/** "on", but no sound has reached it for this long — on a device that always says when sound arrives */
+const NO_SOUND_MS = 3000;
+const MAX_NO_SOUND = 2;
 const TICK_MS = 200;
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
@@ -140,19 +171,43 @@ function wordsFrom(raw: string, n: number): string | null {
 
 export class RoverVoice {
   private opts: VoiceOptions;
+  /** THE recognizer — only ever one; null until the next start makes one */
   private rec: RecognizerLike | null = null;
+  /**
+   * What the recognizer is doing, as far as the device has told us:
+   *   idle     — no session; it may be switched on
+   *   on       — switched on, and it has not said "ended" yet
+   *   stopping — WE told it to stop, and it has not said "ended" yet (nothing may be switched on)
+   */
+  private phase: "idle" | "on" | "stopping" = "idle";
   private wanted = false;
   private state: VoiceState = "off";
   private lastHeardAt = 0;
   private fastEnds = 0;
   private startFails = 0;
+  private noSounds = 0;
   private ticker: ReturnType<typeof setInterval> | null = null;
-  private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  /** a start that is waiting its turn */
+  private startTimer: ReturnType<typeof setTimeout> | null = null;
+  /** how long a stop may go unanswered */
+  private stopTimer: ReturnType<typeof setTimeout> | null = null;
+  /** nothing is switched on before this time */
+  private freeAt = 0;
   private lastFinal: { text: string; at: number } | null = null;
   private openedAt = 0;
-  // ── this session (one run of one recognizer) ──
+  private langIdx = 0;
+  /** the device's last own word on why it failed (shown with "won't stay on") */
+  private lastError = "";
+  /** …and its word in THIS session ("" = none) */
+  private sessionError = "";
+  /** sessions that said "sound on" before their first words / one that heard words without saying it */
+  private soundSaid = 0;
+  private soundUnsaid = false;
+  // ── this session (one run of the recognizer) ──
   private sessionStartedAt = 0;
   private started = false;
+  private startedAt = 0;
+  private soundOn = false;
   /**
    * per result of this session: the words already handed over (as written, and squashed), where
    * its current sentence starts, when — and whether the result has shown other words since
@@ -166,13 +221,13 @@ export class RoverVoice {
   private heardInSession = false;
   /** when the device said its sound ended (0 = it hasn't) — a session should end right after */
   private audioEndedAt = 0;
-  /** when this session was told to stop so it can start over (0 = it wasn't) */
-  private stopAskedAt = 0;
 
   constructor(opts: VoiceOptions) { this.opts = opts; }
 
   get isOpen(): boolean { return this.wanted; }
   get current(): VoiceState { return this.state; }
+  /** the device's own last error word ("" when it gave none) — for the screen, beside "won't stay on" */
+  get deviceError(): string { return this.lastError; }
 
   private now(): number { return (this.opts.now ?? Date.now)(); }
 
@@ -195,48 +250,55 @@ export class RoverVoice {
     this.wanted = true;
     this.fastEnds = 0;
     this.startFails = 0;
+    this.noSounds = 0;
+    this.lastError = "";
     this.lastFinal = null;
     this.lastHeardAt = this.openedAt = this.now();
-    this.startSession();
+    this.setState("starting");
+    this.want();
     if (this.wanted && this.ticker === null) this.ticker = setInterval(() => this.tick(), TICK_MS);
   }
 
-  /** switch the mic off; nothing said after this is heard */
-  close(): void {
+  /**
+   * Switch the mic off; nothing said after this is heard. `forget` also lets go of the recognizer
+   * (the page is going to the background — the one it comes back to may not be alive).
+   */
+  close(forget = false): void {
     this.shut("off");
+    if (forget && this.rec) { this.log("recognizer let go"); this.replace(COOL_MS); }
   }
 
   /**
-   * The room changed: the next sentence belongs to a new room, never to the last one — so the new
-   * room gets a new recognizer (one that has been running holds the last room's words).
+   * The room changed: the next sentence belongs to a new room, never to the last one. A session
+   * that has heard nothing holds none of the last room's words and is left exactly as it is; one
+   * that has is ended, and a new recognizer comes on once the device says the old one has ended.
    */
   newRoom(): void {
     this.lastFinal = null;
     this.live = null;
     this.lastHeardAt = this.now();
     if (!this.wanted) return;
-    // a tap on the room has just given it one (rearm) — not two in a row
-    if (this.rec && !this.heardInSession && this.now() - this.sessionStartedAt < 400) return;
-    this.log("new room");
-    this.fresh();
+    this.opts.onInterim("");
+    if (this.phase !== "on" || !this.heardInSession) return;
+    this.log("new room — starting the session over");
+    this.restart();
   }
 
   /**
-   * The walker tapped the screen. If the mic is on and has heard nothing for a moment, it gets a
-   * brand-new recognizer — the one way of switching on that has always worked on an iPad is a new
-   * recognizer right after a tap, and a recognizer can go deaf without saying so. One that is
-   * plainly hearing is left alone.
+   * The walker tapped the screen. If the mic is on and has heard nothing for a good while, it is
+   * started over (a recognizer can go deaf without saying so). One that is plainly hearing, only
+   * just came on, or is already on its way is left alone.
    */
   rearm(): void {
-    if (!this.wanted) return;
+    if (!this.wanted || this.phase !== "on") return;
     const now = this.now();
     if (this.live || (this.heardInSession && now - this.lastResultAt < REARM_QUIET_MS)) return;
-    if (this.rec && now - this.sessionStartedAt < 1000) return; // it only just came on
-    this.log("tap — a new recognizer");
+    if (now - this.sessionStartedAt < REARM_QUIET_MS) return;
+    this.log("tap — quiet a good while: starting over");
     this.lastHeardAt = now;
     this.startFails = 0;
     this.fastEnds = 0;
-    this.fresh();
+    this.restart();
   }
 
   /** words said but not handed over yet are handed over NOW (the walker is leaving the room) */
@@ -249,34 +311,81 @@ export class RoverVoice {
     this.opts.onInterim("");
   }
 
-  private drop(rec: RecognizerLike | null) {
-    if (!rec) return;
-    rec.onstart = rec.onresult = rec.onend = rec.onerror = null;
-    try { rec.onaudiostart = rec.onaudioend = rec.onspeechstart = rec.onspeechend = null; } catch { /* not there */ }
-    try { if (rec.abort) rec.abort(); else rec.stop(); } catch { /* already stopped */ }
+  /** this session is still the one that counts: same recognizer, on, and the mic is wanted */
+  private hearing(rec: RecognizerLike): boolean {
+    return this.rec === rec && this.phase === "on" && this.wanted;
+  }
+
+  private clearTimers(start: boolean, stop: boolean) {
+    if (start && this.startTimer !== null) { clearTimeout(this.startTimer); this.startTimer = null; }
+    if (stop && this.stopTimer !== null) { clearTimeout(this.stopTimer); this.stopTimer = null; }
+  }
+
+  /**
+   * Get a session running — IN TURN. One that is on stays on; while one is stopping nothing
+   * happens here (its "ended" calls this again); otherwise the recognizer is switched on as soon
+   * as the device has had its pause (at once, inside the tap, when it has).
+   */
+  private want() {
+    if (!this.wanted || this.phase !== "idle" || this.startTimer !== null) return;
+    const wait = this.freeAt - this.now();
+    if (wait <= 0) { this.begin(); return; }
+    this.startTimer = setTimeout(() => {
+      this.startTimer = null;
+      if (this.wanted && this.phase === "idle") this.begin();
+    }, wait);
+  }
+
+  /** tell the running session to end; nothing may be switched on until it answers (or runs out of time) */
+  private halt() {
+    if (this.phase !== "on" || !this.rec) return;
+    const rec = this.rec;
+    this.phase = "stopping";
+    this.live = null;
+    try { if (rec.abort) rec.abort(); else rec.stop(); } catch { /* already stopped — its "ended" may never come */ }
+    if (this.phase !== "stopping") return; // it answered on the spot
+    this.stopTimer = setTimeout(() => {
+      this.stopTimer = null;
+      if (this.phase !== "stopping") return;
+      this.log("it never said it stopped — a new recognizer");
+      this.replace(REPLACE_MS);
+      this.want();
+    }, STOP_WAIT_MS);
+  }
+
+  /** throw the recognizer away (it broke, or cannot be trusted); the next start makes a new one, after `wait` */
+  private replace(wait: number) {
+    const rec = this.rec;
+    this.rec = null;
+    this.clearTimers(false, true);
+    if (rec) {
+      rec.onstart = rec.onresult = rec.onend = rec.onerror = null;
+      try { rec.onaudiostart = rec.onaudioend = rec.onspeechstart = rec.onspeechend = null; } catch { /* not there */ }
+      try { if (rec.abort) rec.abort(); else rec.stop(); } catch { /* already stopped */ }
+    }
+    this.phase = "idle";
+    this.live = null;
+    this.freeAt = Math.max(this.freeAt, this.now() + wait);
+  }
+
+  /** end this session and bring the mic back on — in turn */
+  private restart() {
+    this.live = null;
+    this.opts.onInterim("");
+    if (this.phase === "on") this.halt();
+    if (!this.wanted) return;
+    this.setState("starting");
+    this.want();
   }
 
   private shut(state: VoiceState, why?: string) {
     this.wanted = false;
     if (this.ticker !== null) { clearInterval(this.ticker); this.ticker = null; }
-    if (this.restartTimer !== null) { clearTimeout(this.restartTimer); this.restartTimer = null; }
-    const rec = this.rec;
-    this.rec = null;
+    this.clearTimers(true, false);
     this.live = null;
-    this.drop(rec);
+    this.halt();
     this.opts.onInterim("");
     this.setState(state, why);
-  }
-
-  /** throw the recognizer away and switch a new one on */
-  private fresh() {
-    if (this.restartTimer !== null) { clearTimeout(this.restartTimer); this.restartTimer = null; }
-    const rec = this.rec;
-    this.rec = null;
-    this.live = null;
-    this.drop(rec);
-    this.opts.onInterim("");
-    this.startSession();
   }
 
   private tick() {
@@ -291,55 +400,74 @@ export class RoverVoice {
       this.opts.onInterim("");
       if (!this.wanted) return;
     }
-    // switched on, and still not hearing: try another one, then say so
-    if (this.rec && !this.started && this.restartTimer === null && now - this.sessionStartedAt >= START_WAIT_MS) {
-      this.startFails++;
-      this.log("never started");
-      if (this.startFails >= MAX_START_FAILS) { this.shut("trouble", "wont-stay-on"); return; }
-      this.fresh();
-      return;
-    }
-    // The device said its sound ended, but not that the session did: the session is dead. Tell it
-    // to stop (it comes straight back on when it answers); one that doesn't answer is replaced.
-    if (this.rec && this.stopAskedAt) {
-      if (now - this.stopAskedAt >= STOP_WAIT_MS) { this.log("it did not stop — a new recognizer"); this.fresh(); }
-    } else if (this.rec && this.audioEndedAt && now - this.audioEndedAt >= STOP_WAIT_MS) {
-      this.log("the sound ended but the session didn't — starting it over");
-      this.stopAskedAt = now;
-      try { this.rec.stop(); } catch { /* it will be replaced */ }
+    if (this.phase === "on") {
+      // switched on, and it never answered: a new recognizer after a pause that grows, then say so
+      if (!this.started && now - this.sessionStartedAt >= START_WAIT_MS) {
+        this.startFails++;
+        this.log("never started");
+        if (this.startFails >= MAX_START_FAILS) { this.replace(REPLACE_MS); this.shut("trouble", "wont-stay-on"); return; }
+        this.replace(START_RETRY_MS[this.startFails - 1] ?? REPLACE_MS);
+        this.setState("starting");
+        this.want();
+        return;
+      }
+      // It says it is on, but the sound never arrived — on a device that has ALWAYS said "sound on"
+      // before its first words (learned here, never assumed): the session is deaf.
+      if (this.started && !this.soundOn && !this.heardInSession && this.soundSaid >= 2 && !this.soundUnsaid &&
+        now - this.startedAt >= NO_SOUND_MS) {
+        this.noSounds++;
+        this.log("on, but no sound is reaching it");
+        if (this.noSounds > MAX_NO_SOUND) { this.replace(REPLACE_MS); this.shut("trouble", "no-sound"); return; }
+        this.replace(START_RETRY_MS[this.noSounds - 1] ?? REPLACE_MS);
+        this.setState("starting");
+        this.want();
+        return;
+      }
+      // The device said its sound ended, but not that the session did: the session is dead.
+      if (this.audioEndedAt && now - this.audioEndedAt >= STOP_WAIT_MS) {
+        this.log("the sound ended but the session didn't — starting it over");
+        this.audioEndedAt = 0;
+        this.restart();
+      }
     }
     if (!this.opts.keepOpen() && now - this.lastHeardAt >= (this.opts.quietMs ?? QUIET_MS)) this.shut("off", "quiet");
   }
 
-  private startSession() {
-    const rec = this.opts.make();
-    if (!rec) { this.shut("unsupported"); return; }
-    this.rec = rec;
-    rec.lang = "en-US";
+  private language(): string {
+    const langs = this.opts.languages?.length ? this.opts.languages : ["en-US"];
+    return langs[this.langIdx % langs.length];
+  }
+
+  /** a recognizer of our own: set up once, its events answered for as long as it is THE recognizer */
+  private wire(rec: RecognizerLike) {
     rec.continuous = true;
     rec.interimResults = true;
     if (this.opts.alternatives) { try { rec.maxAlternatives = this.opts.alternatives; } catch { /* not settable here */ } }
 
     rec.onstart = () => {
-      if (this.rec !== rec) return;
+      if (this.rec !== rec || this.phase !== "on") return;
       this.started = true;
+      this.startedAt = this.now();
       this.startFails = 0;
-      this.setState("listening");
+      if (this.wanted) this.setState("listening");
     };
     try {
-      rec.onaudiostart = () => { if (this.rec === rec) { this.audioEndedAt = 0; this.log("device: sound on"); } };
-      rec.onaudioend = () => { if (this.rec === rec) { this.audioEndedAt = this.now(); this.log("device: sound off"); } };
-      rec.onspeechstart = () => { if (this.rec === rec) this.log("device: speech"); };
-      rec.onspeechend = () => { if (this.rec === rec) this.log("device: speech over"); };
+      rec.onaudiostart = () => { if (this.rec === rec && this.phase === "on") { this.audioEndedAt = 0; this.soundOn = true; this.noSounds = 0; this.log("device: sound on"); } };
+      rec.onaudioend = () => { if (this.rec === rec && this.phase === "on") { this.audioEndedAt = this.now(); this.log("device: sound off"); } };
+      rec.onspeechstart = () => { if (this.rec === rec && this.phase === "on") this.log("device: speech"); };
+      rec.onspeechend = () => { if (this.rec === rec && this.phase === "on") this.log("device: speech over"); };
     } catch { /* a recognizer without them */ }
     rec.onresult = (e) => {
-      if (this.rec !== rec) return;
+      // nothing said while it is off, or being stopped for the next room, is heard
+      if (!this.hearing(rec)) return;
       const now = this.now();
       this.audioEndedAt = 0;
       this.lastHeardAt = this.lastResultAt = now;
       this.fastEnds = 0;
       this.startFails = 0;
-      this.started = true;
+      this.noSounds = 0;
+      if (!this.started) { this.started = true; this.startedAt = now; }
+      if (!this.heardInSession) { if (this.soundOn) this.soundSaid++; else this.soundUnsaid = true; }
       this.heardInSession = true;
       this.setState("listening"); // a recognizer that never said "started" is plainly hearing
       // finished sentences first, each handed over once; everything not finished is ONE run of words
@@ -363,7 +491,7 @@ export class RoverVoice {
         if (this.said.get(i)?.text !== norm(alts[0])) this.log("heard [" + i + "]: “" + alts[0] + "”");
         if (this.live?.idx === i) this.live = null;
         this.take(i, alts);
-        if (this.rec !== rec) return; // that sentence closed the mic or the room
+        if (!this.hearing(rec)) return; // that sentence closed the mic or the room
       }
       const raw = open.join(" ").replace(/\s+/g, " ").trim();
       const text = norm(raw);
@@ -382,72 +510,95 @@ export class RoverVoice {
     rec.onerror = (e) => {
       if (this.rec !== rec) return;
       const err = String(e?.error ?? "");
-      this.log("device error: " + err);
-      if (err === "not-allowed" || err === "service-not-allowed") this.shut("denied");
+      const words = String(e?.message ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
+      this.log("device error: " + err + (words ? " — " + words : ""));
+      if (!this.hearing(rec)) return; // our own stop, answered
+      if (err && err !== "no-speech") this.lastError = this.sessionError = err;
+      if (err === "not-allowed") this.shut("denied", "microphone");
+      else if (err === "service-not-allowed") this.shut("denied", "dictation");
       else if (err === "audio-capture") this.shut("trouble", "no-microphone");
       else if (err === "network") this.shut("trouble", "no-connection");
-      // "no-speech" and "aborted" are ordinary — onend follows and decides
+      // "no-speech", "aborted" and the rest: onend follows and decides
     };
     rec.onend = () => {
       if (this.rec !== rec) return;
+      const was = this.phase;
+      this.clearTimers(false, true);
+      this.phase = "idle";
       this.log("device stopped listening");
-      // words it heard but never finished are still words that were said
+      if (was !== "on") {
+        // WE stopped it, and now it HAS stopped: it is done with (a recognizer can go deaf without
+        // saying so, and a new one after a tap is what has always worked on an iPad). The device
+        // gets a breath, then whatever is wanted now gets a new one.
+        this.replace(COOL_MS);
+        this.want();
+        return;
+      }
+      // it ended by itself. Words it heard but never finished are still words that were said
       if (this.live) {
         const l = this.live;
         this.live = null;
         this.take(l.idx, [l.raw]);
-        if (this.rec !== rec) return;
       }
       this.opts.onInterim("");
-      if (!this.wanted) { this.rec = null; return; }
-      // a recognizer that ends the moment it starts isn't working: stop, and say so
+      if (this.rec !== rec || !this.wanted || this.phase !== "idle") return;
+      // a recognizer that ends the moment it starts isn't working: a longer pause each time, a new
+      // recognizer the second time, the next language the third — then stop, and say so
       if (this.now() - this.sessionStartedAt < FAST_END_MS) {
         this.fastEnds++;
         if (this.fastEnds >= MAX_FAST_ENDS) { this.shut("trouble", "wont-stay-on"); return; }
-        // give it a moment, then a new one
-        this.rec = null;
-        this.drop(rec);
         this.setState("starting");
-        this.restartTimer = setTimeout(() => {
-          this.restartTimer = null;
-          if (this.wanted && !this.rec) this.startSession();
-        }, RESTART_MS * this.fastEnds);
+        if (this.fastEnds >= 2) this.replace(0);
+        if (this.fastEnds === 3 || this.sessionError === "language-not-supported") {
+          this.langIdx++;
+          this.log("trying language " + this.language());
+        }
+        this.freeAt = Math.max(this.freeAt, this.now() + RESTART_MS * this.fastEnds);
+        this.want();
         return;
       }
       this.fastEnds = 0;
       // the iPad ends at every pause — the SAME recognizer straight back on is the fastest way to
-      // hear the next words (a new one is the fallback); "starting" shows until it's really back
-      this.begin(rec, true);
+      // hear the next words; "starting" shows until it's really back
+      this.begin();
     };
-    this.begin(rec, false);
   }
 
-  /** switch this recognizer on (again) */
-  private begin(rec: RecognizerLike, again: boolean) {
+  /** switch the recognizer on (making one first when there is none) — only ever from `idle` */
+  private begin() {
+    if (this.phase !== "idle") return;
+    let rec = this.rec;
+    const made = !rec;
+    if (!rec) {
+      rec = this.opts.make();
+      if (!rec) { this.shut("unsupported"); return; }
+      this.rec = rec;
+      this.wire(rec);
+    }
     this.sessionStartedAt = this.now();
     this.started = false;
+    this.startedAt = 0;
+    this.soundOn = false;
+    this.sessionError = "";
     this.said.clear();
     this.lastIdx = null;
     this.live = null;
     this.heardInSession = false;
     this.audioEndedAt = 0;
-    this.stopAskedAt = 0;
     this.lastResultAt = this.sessionStartedAt;
     this.setState("starting");
+    this.phase = "on";
     try {
+      rec.lang = this.language();
       rec.start();
-      this.log(again ? "switched back on" : "switched on");
+      this.log(made ? "switched on (a new recognizer)" : "switched back on");
     } catch (err) {
+      // it says it is still running, or it is broken: this one is finished with
       this.log("would not switch on: " + String((err as { name?: string })?.name ?? err).slice(0, 60));
-      // a brand-new one that says "already started" is on its way — its events follow; one being
-      // switched back on that refuses is replaced
-      if (!again) return;
-      this.rec = null;
-      this.drop(rec);
-      this.restartTimer = setTimeout(() => {
-        this.restartTimer = null;
-        if (this.wanted && !this.rec) this.startSession();
-      }, RESTART_MS);
+      this.startFails++;
+      this.replace(START_RETRY_MS[this.startFails - 1] ?? REPLACE_MS);
+      if (this.startFails >= MAX_START_FAILS) { this.shut("trouble", "wont-stay-on"); return; }
+      this.want();
     }
   }
 
@@ -517,4 +668,62 @@ export class RoverVoice {
     this.lastFinal = { text: norm(out[0]), at };
     this.opts.onFinal(out, replacesLast);
   }
+}
+
+/**
+ * The mic has stopped for a reason the walker can do something about: what happened, and what to
+ * do, in order, in plain words (Josh, 2026-12-09: on his partner's iPad the mic "turns on for a
+ * split second and then it goes red" — and the screen never said why). null = nothing to explain.
+ */
+export function micHelp(state: VoiceState, why: string, o: { apple: boolean; homeScreen: boolean }): { title: string; steps: string[] } | null {
+  const pad = o.apple ? "the iPad" : "this device";
+  if (state === "denied" && why === "dictation") {
+    return {
+      title: o.apple ? "This iPad's Dictation is switched off — voice needs it." : "This device's speech service is switched off — voice needs it.",
+      steps: o.apple ? [
+        "Open the iPad's Settings › General › Keyboard and switch on Enable Dictation.",
+        "If it still won't listen, also switch Siri on (Settings › Siri).",
+        "A switch that is greyed out is being held off by Screen Time or a work profile.",
+        "Come back here and tap 🎤."
+      ] : ["Switch on voice typing / speech recognition in this device's settings, then tap 🎤."]
+    };
+  }
+  if (state === "denied") {
+    return {
+      title: "The microphone is blocked for OpsMatrix.",
+      steps: o.apple ? [
+        "Open the iPad's Settings, find Safari (on newer iPads it is under Apps), then Microphone, and choose Ask or Allow.",
+        "Come back here, tap 🎤, and tap Allow when the iPad asks."
+      ] : ["Tap the 🔒 beside the web address, find Microphone and choose Allow.", "Then tap 🎤."]
+    };
+  }
+  if (state !== "trouble") return null;
+  if (why === "no-connection") {
+    return { title: "Voice needs the internet here, and this spot has none.", steps: ["Move to where " + pad + " has Wi-Fi or signal, then tap 🎤."] };
+  }
+  if (why === "no-microphone") {
+    return {
+      title: (o.apple ? "The iPad" : "This device") + " would not hand over its microphone.",
+      steps: ["Another app may be using it — a call, FaceTime, a recording. Close it.", "Then tap 🎤."]
+    };
+  }
+  if (why === "no-sound") {
+    return {
+      title: "The mic says it is on, but no sound is reaching it.",
+      steps: [
+        "Headphones or a Bluetooth speaker connected? Disconnect them.",
+        "Wait five seconds, then tap 🎤.",
+        "Still nothing: close OpsMatrix completely (swipe it away) and open it again."
+      ]
+    };
+  }
+  return {
+    title: (o.apple ? "The iPad" : "This device") + " switches the mic off the moment it comes on.",
+    steps: o.apple ? [
+      "Open the iPad's Settings › General › Keyboard and make sure Enable Dictation is on.",
+      "Open Notes, tap the 🎤 on the iPad's keyboard and say a few words. The first time, the iPad may need Wi-Fi to fetch its voice file. If Notes can't hear you either, it is the iPad — not OpsMatrix.",
+      ...(o.homeScreen ? ["You opened OpsMatrix from its home-screen icon. Try it in Safari instead — some iPads only allow voice there."] : []),
+      "Close other apps that use the microphone, then tap 🎤."
+    ] : ["Close other apps that use the microphone, then tap 🎤.", "Still nothing: close this page and open it again."]
+  };
 }

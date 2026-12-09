@@ -1,31 +1,55 @@
 // Rover Mode's microphone, driven by pretend recognizers that misbehave the ways an iPad's does.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { RoverVoice, QUIET_MS, SETTLE_MS, undouble, type RecognizerLike, type RecognizerEvent, type VoiceState } from "./roverVoice";
+import { RoverVoice, QUIET_MS, SETTLE_MS, undouble, micHelp, type RecognizerLike, type RecognizerEvent, type VoiceState } from "./roverVoice";
 
 type FakeResult = { texts: string[]; isFinal: boolean };
+
+/**
+ * The pretend iPad. It has ONE microphone session for the whole page, the way a real one does:
+ * a recognizer switched on while another has not yet said "ended" comes on DEAF — it says it has
+ * started and never hears a word (`overlaps` counts every time that happened; it must stay 0).
+ */
+class FakeDevice {
+  running: FakeRec | null = null;
+  overlaps = 0;
+  /** how long a recognizer told to stop takes to say "ended" (null = it never says) */
+  endAfterMs: number | null = 60;
+}
 
 class FakeRec implements RecognizerLike {
   lang = ""; continuous = false; interimResults = false; maxAlternatives = 1;
   onstart: (() => void) | null = null;
   onresult: ((e: RecognizerEvent) => void) | null = null;
   onend: (() => void) | null = null;
-  onerror: ((e: { error: string }) => void) | null = null;
+  onerror: ((e: { error: string; message?: string }) => void) | null = null;
   onaudiostart: (() => void) | null = null;
   onaudioend: (() => void) | null = null;
   onspeechstart: (() => void) | null = null;
   onspeechend: (() => void) | null = null;
   starts = 0; stopped = false; aborted = false;
   refuseStart = false;
+  running = false; deaf = false;
+  langs: string[] = [];
   results: FakeResult[] = [];
+  constructor(private device: FakeDevice = new FakeDevice()) {}
   start() {
-    if (this.refuseStart) throw Object.assign(new Error("no"), { name: "InvalidStateError" });
-    this.starts++; this.results = [];
+    // a real recognizer refuses to be switched on twice
+    if (this.refuseStart || this.running) throw Object.assign(new Error("no"), { name: "InvalidStateError" });
+    this.starts++; this.results = []; this.running = true; this.langs.push(this.lang);
+    this.deaf = !!this.device.running && this.device.running !== this;
+    if (this.deaf) this.device.overlaps++;
+    this.device.running = this;
   }
-  stop() { this.stopped = true; }
-  abort() { this.aborted = true; }
+  private told() {
+    const after = this.device.endAfterMs;
+    if (this.running && after !== null) setTimeout(() => this.end(), after);
+  }
+  stop() { this.stopped = true; this.told(); }
+  abort() { this.aborted = true; this.told(); }
   // ── what the device does ──
   begin() { this.onstart?.(); }
   private fire(from: number) {
+    if (this.deaf) return;
     const results = this.results.map((r) => Object.assign(r.texts.map((t) => ({ transcript: t })), { isFinal: r.isFinal }));
     this.onresult?.({ resultIndex: from, results } as unknown as RecognizerEvent);
   }
@@ -47,12 +71,19 @@ class FakeRec implements RecognizerLike {
     this.results[idx] = { texts: [text], isFinal };
     this.fire(idx);
   }
-  end() { this.onend?.(); }
-  fail(error: string) { this.onerror?.({ error }); }
+  /** the device says the session has ended (by itself, or because it was told to stop) */
+  end() {
+    if (!this.running) return;
+    this.running = false;
+    if (this.device.running === this) this.device.running = null;
+    this.onend?.();
+  }
+  fail(error: string, message?: string) { this.onerror?.({ error, message }); }
 }
 
-function rig(opts: { keepOpen?: boolean; none?: boolean; alternatives?: number } = {}) {
+function rig(opts: { keepOpen?: boolean; none?: boolean; alternatives?: number; languages?: string[] } = {}) {
   const recs: FakeRec[] = [];
+  const device = new FakeDevice();
   const states: VoiceState[] = [];
   const whys: string[] = [];
   const finals: { alts: string[]; replacesLast: boolean }[] = [];
@@ -61,17 +92,19 @@ function rig(opts: { keepOpen?: boolean; none?: boolean; alternatives?: number }
   let keepOpen = !!opts.keepOpen;
   let prepare: ((r: FakeRec) => void) | null = null;
   const voice = new RoverVoice({
-    make: () => { if (opts.none) return null; const r = new FakeRec(); prepare?.(r); recs.push(r); return r; },
+    make: () => { if (opts.none) return null; const r = new FakeRec(device); prepare?.(r); recs.push(r); return r; },
     onState: (s, why) => { states.push(s); whys.push(why ?? ""); },
     onInterim: (t) => interims.push(t),
     onFinal: (alts, replacesLast) => finals.push({ alts, replacesLast }),
     keepOpen: () => keepOpen,
     alternatives: opts.alternatives,
+    languages: opts.languages,
     onLog: (line) => log.push(line)
   });
   return {
-    voice, recs, states, whys, finals, interims, log, last: () => recs[recs.length - 1],
+    voice, recs, device, states, whys, finals, interims, log, last: () => recs[recs.length - 1],
     said: () => finals.map((f) => f.alts[0]),
+    why: () => whys[whys.length - 1],
     setKeep: (k: boolean) => { keepOpen = k; }, onMake: (f: (r: FakeRec) => void) => { prepare = f; }
   };
 }
@@ -109,8 +142,23 @@ describe("the mic says what it is really doing", () => {
     r.voice.open(); r.last().begin();
     r.last().fail("not-allowed");
     expect(r.voice.current).toBe("denied");
+    expect(r.why()).toBe("microphone");
     vi.advanceTimersByTime(5000);
     expect(r.recs.length).toBe(1);
+    expect(r.last().starts).toBe(1);
+  });
+
+  // an iPad with Dictation / Siri switched off allows the microphone and still refuses to listen
+  it("the device's speech service being switched off is told apart from a blocked microphone", () => {
+    const r = rig();
+    r.voice.open();
+    r.last().fail("service-not-allowed", "Speech recognition service permission check has failed");
+    expect(r.voice.current).toBe("denied");
+    expect(r.why()).toBe("dictation");
+    expect(r.voice.deviceError).toBe("service-not-allowed");
+    expect(r.log.join("\n")).toContain("device error: service-not-allowed — Speech recognition service permission check has failed");
+    vi.advanceTimersByTime(5000);
+    expect(r.last().starts).toBe(1);
   });
 
   it("no connection / no microphone say so", () => {
@@ -120,23 +168,26 @@ describe("the mic says what it is really doing", () => {
     expect(b.voice.current).toBe("trouble"); expect(b.whys[b.whys.length - 1]).toBe("no-microphone");
   });
 
-  it("one that never starts hearing is replaced, and after three tries says so", () => {
+  it("one that never starts hearing is replaced after a pause, and after three tries says so", () => {
     const r = rig({ keepOpen: true });
     r.voice.open();
     vi.advanceTimersByTime(4300);
-    expect(r.recs.length).toBe(2);
+    expect(r.recs.length).toBe(1);          // told to stop; the next one waits its turn
     expect(r.recs[0].aborted).toBe(true);
     expect(r.voice.current).toBe("starting");
+    vi.advanceTimersByTime(500);
+    expect(r.recs.length).toBe(2);
     r.last().begin(); // the second one works
     expect(r.voice.current).toBe("listening");
     vi.advanceTimersByTime(60000);
     expect(r.recs.length).toBe(2);
+    expect(r.device.overlaps).toBe(0);
 
     const dead = rig({ keepOpen: true });
     dead.voice.open();
     vi.advanceTimersByTime(20000);
     expect(dead.voice.current).toBe("trouble");
-    expect(dead.whys[dead.whys.length - 1]).toBe("wont-stay-on");
+    expect(dead.why()).toBe("wont-stay-on");
     expect(dead.recs.length).toBe(3);
   });
 });
@@ -209,7 +260,7 @@ describe("the iPad ends at every pause", () => {
     r.last().refuseStart = true;
     r.last().end();
     expect(r.voice.current).toBe("starting");
-    vi.advanceTimersByTime(200);
+    vi.advanceTimersByTime(700);
     expect(r.recs.length).toBe(2);
     r.last().begin(); r.last().finish("carpet");
     expect(r.said()).toEqual(["carpet"]);
@@ -218,11 +269,46 @@ describe("the iPad ends at every pause", () => {
   it("a recognizer that ends the moment it starts is stopped, not retried forever", () => {
     const r = rig({ keepOpen: true });
     r.voice.open();
-    for (let i = 0; i < 10 && r.voice.isOpen; i++) { r.last().end(); vi.advanceTimersByTime(700); }
+    for (let i = 0; i < 40 && r.voice.isOpen; i++) { r.last().end(); vi.advanceTimersByTime(250); }
     expect(r.voice.isOpen).toBe(false);
     expect(r.voice.current).toBe("trouble");
-    expect(r.whys[r.whys.length - 1]).toBe("wont-stay-on");
-    expect(r.recs.length).toBe(4);
+    expect(r.why()).toBe("wont-stay-on");
+    // the same one again, then a new one, then one more: four tries in all, each after a longer pause
+    expect(r.recs.map((x) => x.starts)).toEqual([2, 1, 1]);
+    expect(r.device.overlaps).toBe(0);
+    // …and a tap on the mic tries again from the start
+    r.voice.open();
+    expect(r.voice.current).toBe("starting");
+    r.last().begin();
+    vi.advanceTimersByTime(1000);
+    expect(r.voice.current).toBe("listening");
+  });
+
+  // Josh's partner's iPad, 2026-12-09: "it turns on for a split second and then it goes red"
+  it("says what the device itself gave as the reason", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open();
+    for (let i = 0; i < 40 && r.voice.isOpen; i++) {
+      r.last().begin(); r.last().fail("aborted", "Speech recognition task failed"); r.last().end();
+      vi.advanceTimersByTime(250);
+    }
+    expect(r.voice.current).toBe("trouble");
+    expect(r.voice.deviceError).toBe("aborted");
+    expect(r.log.join("\n")).toContain("device error: aborted — Speech recognition task failed");
+  });
+
+  it("a device with no US English is tried in its own English before giving up", () => {
+    const r = rig({ keepOpen: true, languages: ["en-US", "en-GB"] });
+    // this device only runs in en-GB
+    const act = () => { const x = r.last(); if (x.running && x.lang !== "en-GB") { x.fail("language-not-supported"); x.end(); } else if (x.running) x.begin(); };
+    r.voice.open();
+    for (let i = 0; i < 40 && r.voice.current !== "listening" && r.voice.isOpen; i++) { act(); vi.advanceTimersByTime(250); }
+    expect(r.voice.current).toBe("listening");
+    expect(r.last().lang).toBe("en-GB");
+    r.last().finish("room number 12");
+    // …and it stays with the one that works
+    r.voice.close(); vi.advanceTimersByTime(1000); r.voice.open();
+    expect(r.last().lang).toBe("en-GB");
   });
 
   it("quick silent ends between real sentences don't count against it", () => {
@@ -436,8 +522,11 @@ describe("a device that re-uses one result for every sentence", () => {
 
 // Josh, 2026-12-08 (evening): "it just stops listening altogether, even though it's on … I tap it
 // to turn it off and then tap it back on and it doesn't listen anymore"
-describe("getting a deaf mic back", () => {
-  it("off and on again is a brand-new recognizer every time, and it hears", () => {
+// Josh, 2026-12-09: "if you pause and you hit the stop capturing, or … you hit a button to go back,
+// or you hit a different room, or anytime really it's interrupted, it kind of stops working. It
+// like doesn't turn back on, and then it will randomly."
+describe("it comes back after every interruption", () => {
+  it("off and on again is a new recognizer every time — made only after the old one said it had ended", () => {
     const r = rig({ keepOpen: true });
     r.voice.open(); r.last().begin();
     r.last().finish("room number 12");
@@ -445,50 +534,169 @@ describe("getting a deaf mic back", () => {
       r.voice.close();
       expect(r.voice.current).toBe("off");
       expect(r.last().aborted).toBe(true);
+      expect(r.recs.length).toBe(i + 1);
+      vi.advanceTimersByTime(2000);       // the walker looks around, then taps 🎤
+      expect(r.last().running).toBe(false);
       r.voice.open();
-      expect(r.recs.length).toBe(i + 2);
+      expect(r.recs.length).toBe(i + 2);  // switched on inside the tap: nothing was in the way
+      expect(r.last().starts).toBe(1);
       expect(r.voice.current).toBe("starting");
       r.last().begin();
       expect(r.voice.current).toBe("listening");
       r.last().finish("floor type carpet");
     }
     expect(r.finals.length).toBe(6);
-    // the old ones can say what they like
-    r.recs[0].onresult?.({ resultIndex: 0, results: [] } as unknown as RecognizerEvent);
-    r.recs[0].onend?.();
+    expect(r.device.overlaps).toBe(0);
+  });
+
+  it("the same after it turned itself off in the quiet", () => {
+    const q = rig();
+    q.voice.open(); q.last().begin();
+    vi.advanceTimersByTime(QUIET_MS + 2000);
+    expect(q.voice.current).toBe("off");
+    expect(q.last().running).toBe(false);
+    q.voice.open();
+    expect(q.recs.length).toBe(2);
+    q.last().begin(); q.last().finish("floor type carpet");
+    expect(q.said()).toEqual(["floor type carpet"]);
+    expect(q.device.overlaps).toBe(0);
+  });
+
+  it("off and straight back on waits for the device to finish stopping — never two at once", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open(); const rec = r.last(); rec.begin();
+    r.voice.close(); r.voice.open();       // a double tap on 🎤
+    expect(r.recs.length).toBe(1);         // NOTHING switched on yet: the old one is still stopping
+    expect(r.voice.current).toBe("starting");
+    vi.advanceTimersByTime(50);
+    expect(r.recs.length).toBe(1);
+    vi.advanceTimersByTime(400);           // it said "ended", the device had its breath: a new one is on
+    expect(r.recs.length).toBe(2);
+    expect(rec.starts).toBe(1);
+    expect(rec.running).toBe(false);
+    expect(r.last().deaf).toBe(false);
+    r.last().begin(); r.last().finish("floor type carpet");
+    expect(r.said()).toEqual(["floor type carpet"]);
+    expect(r.device.overlaps).toBe(0);
+  });
+
+  it("any mash of taps ends with ONE recognizer, on, and hearing", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open(); r.last().begin(); r.last().finish("room number 12");
+    r.voice.close(); r.voice.open(); r.voice.newRoom(); r.voice.close(); r.voice.open();
+    r.voice.rearm(); r.voice.newRoom(); r.voice.close(); r.voice.open();
+    vi.advanceTimersByTime(1000);
+    expect(r.device.overlaps).toBe(0);
+    expect(r.recs.filter((x) => x.running).length).toBe(1);
+    expect(r.last().running).toBe(true);
+    r.last().begin(); r.last().finish("floor type tile");
+    expect(r.said()).toEqual(["room number 12", "floor type tile"]);
+  });
+
+  it("switched off while a start was waiting its turn: it stays off", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open(); r.last().begin();
+    r.voice.close(); r.voice.open(); r.voice.close();
+    vi.advanceTimersByTime(3000);
+    expect(r.voice.current).toBe("off");
+    expect(r.recs.length).toBe(1);
+    expect(r.last().starts).toBe(1);
+    expect(r.last().running).toBe(false);
+  });
+
+  it("a recognizer that never says it stopped is replaced — after a pause, not on top of it", () => {
+    const r = rig({ keepOpen: true });
+    r.device.endAfterMs = null;            // this one never answers
+    r.voice.open(); r.last().begin();
+    r.voice.close(); r.voice.open();
+    vi.advanceTimersByTime(1400);
+    expect(r.recs.length).toBe(1);
+    expect(r.voice.current).toBe("starting");
+    vi.advanceTimersByTime(900);           // 1.5 s unanswered, then the pause
+    expect(r.recs.length).toBe(2);
+    r.last().begin();
     expect(r.voice.current).toBe("listening");
   });
 
-  it("a tap on the screen while it's on and quiet gives it a new recognizer", () => {
+  it("a hundred random interruptions never switch one on over another, and it always comes back", () => {
+    let seed = 20261209;
+    const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+    for (let run = 0; run < 25; run++) {
+      const r = rig({ keepOpen: true });
+      for (let step = 0; step < 100; step++) {
+        const x = r.last();
+        switch (rnd(9)) {
+          case 0: r.voice.open(); break;
+          case 1: r.voice.close(); break;
+          case 2: r.voice.newRoom(); r.voice.open(); break;
+          case 3: r.voice.rearm(); break;
+          case 4: if (x?.running) x.begin(); break;
+          case 5: if (x?.running) { x.begin(); x.finish("room number " + step); } break;
+          case 6: if (x?.running) x.end(); break;            // the iPad's own pause
+          case 7: r.voice.flush(); r.voice.close(); break;   // a field took the cursor
+          default: break;
+        }
+        vi.advanceTimersByTime([0, 10, 80, 250, 900, 3000][rnd(6)]);
+        expect(r.device.overlaps).toBe(0);
+        expect(r.recs.filter((y) => y.running).length).toBeLessThanOrEqual(1);
+      }
+      // however it was left: a tap on 🎤 brings it back, and it hears
+      r.voice.close(); vi.advanceTimersByTime(rnd(3) * 200); r.voice.open();
+      vi.advanceTimersByTime(1000);
+      const before = r.finals.length;
+      expect(r.last().running).toBe(true);
+      expect(r.last().deaf).toBe(false);
+      r.last().begin(); r.last().finish("the last word " + run);
+      expect(r.voice.current).toBe("listening");
+      expect(r.finals.length).toBe(before + 1);
+    }
+  });
+});
+
+describe("getting a deaf mic back", () => {
+  it("a tap on the screen while it's on and has been quiet a good while gets it a new recognizer — after the old one has stopped", () => {
     const r = rig({ keepOpen: true });
     r.voice.open(); r.last().begin();
     r.last().finish("room number 12");
-    vi.advanceTimersByTime(3000);
+    vi.advanceTimersByTime(6000);
     r.voice.rearm();
-    expect(r.recs.length).toBe(2);
-    expect(r.recs[0].aborted).toBe(true);
+    expect(r.recs.length).toBe(1);         // not on top of the one that is stopping
+    expect(r.last().aborted).toBe(true);
     expect(r.voice.current).toBe("starting");
+    vi.advanceTimersByTime(50);
+    expect(r.recs.length).toBe(1);
+    vi.advanceTimersByTime(450);
+    expect(r.recs.length).toBe(2);
+    expect(r.recs[0].running).toBe(false);
+    expect(r.recs[0].starts).toBe(1);
     r.last().begin(); r.last().finish("floor type carpet");
     expect(r.said()).toEqual(["room number 12", "floor type carpet"]);
+    expect(r.device.overlaps).toBe(0);
   });
 
-  it("…but never while it is plainly hearing, never twice in a row, and never when it's off", () => {
+  it("…but never while it is plainly hearing, only just on, already on its way, or off", () => {
     const r = rig({ keepOpen: true });
     r.voice.rearm();
     expect(r.recs.length).toBe(0);
-    r.voice.open(); r.last().begin();
+    r.voice.open(); const rec = r.last(); rec.begin();
     r.voice.rearm();                       // it only just came on
-    expect(r.recs.length).toBe(1);
     vi.advanceTimersByTime(3000);
-    r.last().saying("room name");
+    r.voice.rearm();                       // still young: an ordinary tap is not a reason
+    expect(rec.aborted).toBe(false);
+    vi.advanceTimersByTime(3000);
+    rec.saying("room name");
     r.voice.rearm();                       // mid-sentence
     vi.advanceTimersByTime(SETTLE_MS + 300);
     r.voice.rearm();                       // heard a moment ago
-    expect(r.recs.length).toBe(1);
-    vi.advanceTimersByTime(3000);
+    expect(rec.aborted).toBe(false);
+    vi.advanceTimersByTime(6000);
     r.voice.rearm(); r.voice.rearm();
-    r.voice.newRoom();                     // the same tap opened another room: still one new recognizer
+    r.voice.newRoom();                     // the same tap opened another room: still one start
+    vi.advanceTimersByTime(1000);
     expect(r.recs.length).toBe(2);
+    expect(rec.starts).toBe(1);
+    expect(r.last().starts).toBe(1);
+    expect(r.device.overlaps).toBe(0);
   });
 
   it("sound that ends while the session says it is still running: started over", () => {
@@ -498,16 +706,58 @@ describe("getting a deaf mic back", () => {
     r.last().finish("room number 12");
     r.last().onaudioend?.();
     vi.advanceTimersByTime(1000);
-    expect(r.last().stopped).toBe(false);
+    expect(r.last().aborted).toBe(false);
     vi.advanceTimersByTime(800);
-    expect(r.last().stopped).toBe(true);
-    r.last().end();                        // it answers: the same one straight back on
-    expect(r.recs.length).toBe(1);
-    expect(r.last().starts).toBe(2);
-    // one that doesn't answer is replaced
-    r.last().begin(); r.last().onaudioend?.();
-    vi.advanceTimersByTime(1800 + 1800);
+    expect(r.last().aborted).toBe(true);
+    vi.advanceTimersByTime(600);           // it answers: a new one comes on
     expect(r.recs.length).toBe(2);
+    expect(r.recs[0].running).toBe(false);
+    // one that doesn't answer is replaced all the same, after waiting for it
+    r.device.endAfterMs = null;
+    r.last().begin(); r.last().onaudioend?.();
+    vi.advanceTimersByTime(1800 + 1800 + 800);
+    expect(r.recs.length).toBe(3);
+  });
+
+  it("'on' with no sound reaching it is caught — on a device that has always said when sound arrives", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open();
+    // two ordinary sessions: this device says "sound on" before its first words
+    for (let i = 0; i < 2; i++) {
+      r.last().begin(); r.last().onaudiostart?.(); r.last().finish("room number " + i);
+      vi.advanceTimersByTime(2000); r.last().end();
+    }
+    // now it comes on and no sound arrives
+    r.last().begin();
+    vi.advanceTimersByTime(3300);
+    expect(r.log.join("\n")).toContain("on, but no sound is reaching it");
+    expect(r.voice.current).toBe("starting");
+    vi.advanceTimersByTime(700);
+    expect(r.recs.length).toBe(2);         // a new recognizer, after a pause
+    r.last().begin(); r.last().onaudiostart?.();
+    vi.advanceTimersByTime(10000);
+    expect(r.voice.current).toBe("listening");
+    expect(r.recs.length).toBe(2);
+    expect(r.device.overlaps).toBe(0);
+    // …and when it keeps happening, the screen is told the truth instead of a green light
+    r.last().end();
+    for (let i = 0; i < 6 && r.voice.isOpen; i++) { r.last().begin(); vi.advanceTimersByTime(7000); }
+    expect(r.voice.current).toBe("trouble");
+    expect(r.why()).toBe("no-sound");
+  });
+
+  it("…and never guessed at on a device that doesn't say when sound arrives", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open();
+    for (let i = 0; i < 3; i++) {
+      r.last().begin(); r.last().finish("room number " + i);
+      vi.advanceTimersByTime(2000); r.last().end();
+    }
+    r.last().begin();
+    vi.advanceTimersByTime(60000);
+    expect(r.voice.current).toBe("listening");
+    expect(r.recs.length).toBe(1);
+    expect(r.last().aborted).toBe(false);
   });
 
   it("sound off followed by the session ending is just the iPad's pause", () => {
@@ -611,18 +861,37 @@ describe("each sentence arrives once", () => {
 });
 
 describe("a new room", () => {
-  it("gets a new recognizer — the last room's words can't follow the walker in", () => {
+  it("a session that heard the last room is started over — its words can't follow the walker in", () => {
     const r = rig();
-    r.voice.open(); const first = r.last(); first.begin();
-    first.finish("carpet");
+    r.voice.open(); const rec = r.last(); rec.begin();
+    rec.finish("carpet");
     r.voice.newRoom();
-    expect(r.recs.length).toBe(2);
-    expect(first.aborted).toBe(true);
+    expect(rec.aborted).toBe(true);
     expect(r.voice.current).toBe("starting");
-    first.onresult?.({ resultIndex: 0, results: [] } as unknown as RecognizerEvent);
+    rec.finish("tile");                    // still being said as the room changed: not heard
+    expect(r.finals.length).toBe(1);
+    vi.advanceTimersByTime(500);
+    expect(r.recs.length).toBe(2);         // a new recognizer — made after the old one ended
+    expect(rec.running).toBe(false);
+    rec.finish("linoleum");                // the old one can say what it likes
     r.last().begin();
     r.last().finish("carpet");
     expect(r.finals.length).toBe(2);
+    expect(r.finals[1].replacesLast).toBe(false);
+    expect(r.device.overlaps).toBe(0);
+  });
+
+  it("a session that has heard nothing is left exactly as it is", () => {
+    const r = rig();
+    r.voice.open(); const rec = r.last(); rec.begin();
+    rec.finish("room number 12");
+    vi.advanceTimersByTime(2000);
+    rec.end(); rec.begin();                // the iPad's own pause: it is back on and has heard nothing
+    r.voice.newRoom();
+    expect(rec.aborted).toBe(false);
+    expect(r.voice.current).toBe("listening");
+    rec.finish("room number 14");
+    expect(r.said()).toEqual(["room number 12", "room number 14"]);
     expect(r.finals[1].replacesLast).toBe(false);
   });
 
@@ -631,6 +900,7 @@ describe("a new room", () => {
     r.voice.open(); r.last().begin();
     r.last().saying("room name storage");
     r.voice.newRoom();
+    expect(r.interims[r.interims.length - 1]).toBe("");
     vi.advanceTimersByTime(5000);
     expect(r.finals.length).toBe(0);
   });
@@ -653,6 +923,22 @@ describe("a new room", () => {
   });
 });
 
+describe("the page goes to the background", () => {
+  it("the recognizer is let go, and coming back makes a new one", () => {
+    const r = rig({ keepOpen: true });
+    r.voice.open(); r.last().begin(); r.last().finish("room number 12");
+    r.voice.close(true);
+    expect(r.recs[0].aborted).toBe(true);
+    vi.advanceTimersByTime(30000);
+    r.recs[0].onresult?.({ resultIndex: 0, results: [] } as unknown as RecognizerEvent);
+    r.voice.open();
+    expect(r.recs.length).toBe(2);
+    r.last().begin(); r.last().finish("floor type carpet");
+    expect(r.said()).toEqual(["room number 12", "floor type carpet"]);
+    expect(r.device.overlaps).toBe(0);
+  });
+});
+
 describe("the log of what the device did", () => {
   it("records switching on, what was heard and what was taken", () => {
     const r = rig({ keepOpen: true });
@@ -665,5 +951,44 @@ describe("the log of what the device did", () => {
     expect(text).toContain("mic listening");
     expect(text).toContain("heard [0]: “room number 12”");
     expect(text).toContain("settled: “floor type carpet”");
+  });
+});
+
+// Josh, 2026-12-09, his partner's iPad: "it does ask for permission. I give it, but it just does
+// not pick up his commands at all" — and the screen only ever said "MIC BLOCKED" or "VOICE STOPPED".
+describe("when the mic stops, the screen says why and what to do", () => {
+  const ipad = { apple: true, homeScreen: true };
+  it("nothing to explain while it is off, starting or listening", () => {
+    for (const st of ["off", "starting", "listening", "unsupported"] as VoiceState[]) expect(micHelp(st, "", ipad)).toBeNull();
+    expect(micHelp("off", "quiet", ipad)).toBeNull();
+  });
+
+  it("Dictation switched off is its own answer — not 'allow the microphone'", () => {
+    const h = micHelp("denied", "dictation", ipad)!;
+    expect(h.title).toContain("Dictation is switched off");
+    expect(h.steps[0]).toContain("Settings › General › Keyboard");
+    expect(h.steps[0]).toContain("Enable Dictation");
+    expect(micHelp("denied", "microphone", ipad)!.title).toContain("microphone is blocked");
+    expect(micHelp("denied", "microphone", ipad)!.steps.join(" ")).not.toContain("Dictation");
+  });
+
+  it("'on for a split second, then red': Dictation, the Notes check, and Safari for a home-screen app", () => {
+    const h = micHelp("trouble", "wont-stay-on", ipad)!;
+    const all = h.steps.join(" ");
+    expect(all).toContain("Enable Dictation");
+    expect(all).toContain("Notes");
+    expect(all).toContain("Try it in Safari");
+    expect(micHelp("trouble", "wont-stay-on", { apple: true, homeScreen: false })!.steps.join(" ")).not.toContain("Try it in Safari");
+  });
+
+  it("every reason the mic can give has plain steps, on an iPad and off one", () => {
+    const reasons: [VoiceState, string][] = [["denied", "microphone"], ["denied", "dictation"], ["trouble", "no-connection"],
+      ["trouble", "no-microphone"], ["trouble", "no-sound"], ["trouble", "wont-stay-on"], ["trouble", ""]];
+    for (const [st, why] of reasons) for (const apple of [true, false]) {
+      const h = micHelp(st, why, { apple, homeScreen: false })!;
+      expect(h.title.length).toBeGreaterThan(10);
+      expect(h.steps.length).toBeGreaterThan(0);
+      if (!apple) expect(h.title + h.steps.join(" ")).not.toMatch(/iPad/);
+    }
   });
 });
