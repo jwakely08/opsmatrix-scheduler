@@ -41,6 +41,7 @@ import { loadTemplates, b64ToBytes, type ClientTemplate } from "./templateStore"
 import { fetchAccountRole, currentRole, can, canEditFormula, ROLE_EVENT, type AccountRole } from "./accountRole";
 import { RoleContext } from "./roleContext";
 import { DeptSelect, FixtureSelect, VacuumDaysSelect } from "./fieldSelects";
+import { DRAG_SELECT_KEY } from "./boxSelect";
 import { cloudConfigured } from "./cloudConfig";
 import { PrintSchedule } from "./PrintSchedule";
 import { AiPlanImport } from "./AiPlanImport";
@@ -223,6 +224,8 @@ export function MapsApp() {
   // a department + color; outline by department on the Schedules map
   const [deptMode, setDeptMode] = useState(false);
   const [deptPick, setDeptPick] = useState<Set<string>>(new Set());
+  /** Departments: one finger dragged across the map boxes rooms in (this device remembers the choice) */
+  const [deptDrag, setDeptDrag] = useState(() => readFlag(DRAG_SELECT_KEY));
   const [deptDraft, setDeptDraft] = useState({ name: "", color: "" });
   const [deptOutline, setDeptOutline] = useState(false);
   // merge (Josh, 2026-10-22): ⧉ Merge in Max Space's Map View — tap the room that stays, then
@@ -698,13 +701,15 @@ export function MapsApp() {
           })()}
           {tab === "spaces" && spacesView === "map" && deptMode && (
             <span className="linkhint schedlive">
-              🏷 Tap rooms to select — <b>{deptPick.size}</b> picked
-              <input list="dept-assign" placeholder="department name" value={deptDraft.name}
-                style={{ minWidth: 150 }}
-                onChange={(e) => setDeptDraft({ ...deptDraft, name: e.target.value })} />
-              <datalist id="dept-assign">
-                {departmentsOf(spaces).map((d) => <option key={d} value={d} />)}
-              </datalist>
+              🏷 {deptDrag ? "Drag across rooms to pick them · two fingers move the map" : "Tap rooms to select"} — <b>{deptPick.size}</b> picked
+              <button className={"pbtn small" + (deptDrag ? " primary" : "")} aria-pressed={deptDrag}
+                onClick={() => { writeFlag(DRAG_SELECT_KEY, !deptDrag); setDeptDrag(!deptDrag); }}>
+                ▭ Drag to select{deptDrag ? " — on" : ""}
+              </button>
+              {deptPick.size > 0 && <button className="pbtn small" onClick={() => setDeptPick(new Set())}>Unpick all</button>}
+              <DeptSelect className="deptassign" blank="— pick the department —" value={deptDraft.name}
+                options={departmentsOf(data.v7.spaces ?? [])}
+                onChange={(v) => setDeptDraft({ ...deptDraft, name: v })} />
               {DEPT_PALETTE.map((c) => (
                 <button key={c} className={"colordot" + (deptDraft.color === c ? " on" : "")}
                   style={{ background: c }} aria-label={"Department color " + c}
@@ -818,6 +823,12 @@ export function MapsApp() {
               return u.baseUncovered || u.tasks.length > 0 ? "⚠" : null;
             } : undefined}
             selectedId={roomSel}
+            // Departments with "Drag to select" on: a box ADDS its rooms to what is picked (a tap
+            // still takes one off) — rooms the Room type / Task pickers have faded are left out
+            onBox={tab === "spaces" && deptMode && deptDrag ? (ids) => {
+              const lit = new Set(spaces.filter(matchesRoomFilters).map((sp) => sp.id));
+              setDeptPick((prev) => new Set([...prev, ...ids.filter((id) => lit.has(id))]));
+            } : undefined}
             onRoom={(sp) => {
               // department assign mode: taps SELECT rooms, nothing else
               if (tab === "spaces" && deptMode) {
