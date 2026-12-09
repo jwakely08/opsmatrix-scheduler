@@ -344,7 +344,10 @@ Say **what it is, then the answer**:
 - If a detail is said twice, the last one counts. After saying just "room name" you have about 12 seconds to say the name.
 - The card shows **Heard: "…"** so a mishearing is visible.
 - The mic turns itself off after **15 quiet seconds** — tap **🎤** to talk again. Tick **Keep listening** to leave it on.
-- Tapping into a box to type **pauses** the mic ("Paused while you type"); tap 🎤 or anywhere off the box to bring it back.
+- Tapping into a box to **type** pauses the mic ("Paused while you type"); tap 🎤 or anywhere off the box to bring it back. A drop-down does not pause it.
+- **Tapping the next room does not switch the mic off and on** — the same listening carries on, and what is said after the tap goes to the new room.
+- After **✓ Confirm** (or ✕) the mic shows off, but it is only resting: a room opened within about 15 seconds is listening at once. Nothing said between rooms is written anywhere.
+- After **🎤 off**, or after typing in a box, the mic takes about two seconds to come back ("One moment…"). That wait is on purpose.
 
 ### 7.3 If you cannot speak (an AI agent usually cannot)
 
@@ -354,6 +357,7 @@ Say **what it is, then the answer**:
 ### 7.4 When the mic misbehaves
 
 - An amber box under 🎤 says what is wrong and lists the steps: Dictation switched off on the device, the microphone blocked, voice that won't stay on, or no sound reaching it. Read the box to Josh word for word.
+- **Green ("Listening") but nothing you say appears:** tap **🎤** to switch it off, wait a second, tap it again. Nothing else on the screen restarts the mic.
 - The keyboard-mic box (7.3) always works as a way round.
 - **📋 Mic acting up? Copy what the mic heard** copies the device's own record. Ask Josh to tap it and send the text to the developer session — do not try to interpret it yourself.
 
