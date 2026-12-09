@@ -252,8 +252,12 @@ A form: Building, Floor, Department, Room number, Room name, room type, floor ty
 ### 6.5 🏷 Departments
 
 1. Tap **🏷 Departments**. The map recolors by department; the legend lists them ("No department yet" for the rest).
-2. Tap every room that belongs together (they show white stripes; the bar counts "N picked").
-3. Type or pick the department name, tap the color dot to choose its color.
+2. Pick the rooms that belong together (they show white stripes; the bar counts "N picked"):
+   - **Tap** each room; tapping a picked room takes it off.
+   - Or tap **▭ Drag to select** (it lights up and says "on"), then **press and drag a box across the rooms**. Every room whose number is inside the box is picked. Each new box **adds** to the pick, so a wing that is not a rectangle takes two or three boxes. While this is on, one finger draws the box and **two fingers move and zoom the map** (the ＋ / － buttons still zoom). Tap the button again to go back to one-finger moving. The device remembers how you left it.
+   - Rooms faded by the Room type / Task pickers are never boxed in. **Unpick all** clears the pick.
+   - Drag to select works on the flat map only, not in 3D.
+3. Pick the department from the drop-down — or its last choice, **＋ New department…**, to name a new one — and tap a color dot to choose its color.
 4. **✓ Assign N rooms**. Repeat for the next department. **Done** leaves.
 
 On the Max Schedules map, **🏛 Dept outlines** draws one border around each department's rooms.
@@ -711,7 +715,7 @@ A change of only the part after `#` does not reload the page; reload if you need
 
 - Rooms on a map: `g.proom path` (in list order). The selected room's group has class `sel`.
 - The room side panel: `aside.pro-side`. Dialogs: `.pro-modal`. The building chooser: `.bcard`.
-- Merge bar: `.mergebar`. Rename panel: `.renamepanel`. Rover: `.rover`. Print preview: `.printwrap` with pages `.printpage`.
+- The box being dragged in Departments: `rect.selbox`. Merge bar: `.mergebar`. Rename panel: `.renamepanel`. Rover: `.rover`. Print preview: `.printwrap` with pages `.printpage`.
 - Buttons are best found by their visible words, exactly as written in this guide.
 - The map is an SVG that zooms and pans; to tap a room, use the room path's on-screen box, not plan coordinates.
 

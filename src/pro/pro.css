@@ -1769,3 +1769,10 @@ input[type="checkbox"], input[type="radio"] {
 
 /* Scope → Room types: the approved list's categories */
 .ptypegroup { font-size: 12px; color: #94a3b8; text-transform: uppercase; letter-spacing: .08em; margin: 18px 0 6px; padding-top: 10px; border-top: 1px solid rgba(148, 163, 184, .18); }
+
+/* drag-to-select on the map (Departments): the box being drawn */
+.pro-map .selbox { fill: rgba(45, 212, 191, 0.16); stroke: #5eead4; stroke-width: 2; stroke-dasharray: 7 5; pointer-events: none; }
+.linkhint select.deptassign, .linkhint input.deptassign {
+  min-width: 170px; background: #1e293b; color: #e2e8f0; border: 1px solid rgba(148,163,184,.25);
+  border-radius: 7px; padding: 6px 9px; font-size: 13px; font-family: inherit;
+}

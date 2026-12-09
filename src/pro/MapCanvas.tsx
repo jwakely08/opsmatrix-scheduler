@@ -4,6 +4,7 @@
 // select rooms.
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { boundsOf, pointIn, type ClassicData, type ClassicPlan, type ClassicSpace } from "./classicStore";
+import { roomsInBox } from "./boxSelect";
 import { buildingArtUrl } from "./buildingArt";
 import { sortFloorsTopDown } from "./floorOrder";
 import { neonPlanUrl } from "./neonMap";
@@ -98,7 +99,10 @@ export function BuildingBadge({ building, onChange }: {
 
 // ── the map canvas (shared by Map + Spaces tabs, and Floor Care's builder) ──
 
-export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlines, overlayFor, flagFor, selectedId, onRoom, legend, mode, badge, onCanvas, marker, keepView, follow, compass, minutesFor }: {
+export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlines, overlayFor, flagFor, selectedId, onRoom, legend, mode, badge, onCanvas, marker, keepView, follow, compass, minutesFor, onBox }: {
+  /** DRAG TO SELECT: when given, one finger dragged across the flat map draws a box and hands back
+   *  the rooms inside it (boxSelect.ts) instead of moving the map — two fingers move and zoom it */
+  onBox?: (ids: string[]) => void;
   /** offer the compass: the floor can face north, or turn with the walker (Max Space, Rover) */
   compass?: boolean;
   /** the minutes a room's label shows; default = the room's stored total (Max Schedules passes EVS cleaning minutes) */
@@ -163,6 +167,10 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
   // live pointers — two fingers on a phone means pinch-zoom, not a tap
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ dist: number; cx: number; cy: number } | null>(null);
+  // the box being dragged, in the map's own screen pixels (drag-to-select)
+  const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const boxRef = useRef(box);
+  boxRef.current = box;
 
   // ── which way the map faces (compass.ts; Josh, 2026-10-28): as drawn, north up, or turning
   // with the walker like Google Maps. The pan/zoom math stays in the un-turned frame; screen
@@ -439,6 +447,7 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
             pinch.current = { dist: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
             drag.current.on = false;
             drag.current.moved = true;
+            setBox(null); // a second finger: this is moving the map, not boxing rooms
           } else {
             drag.current = {
               x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY,
@@ -457,12 +466,24 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
               zoomAt((a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top, dist / pinch.current.dist);
             }
             pinch.current.dist = dist;
+            if (onBox) {
+              // one finger draws the box, so two fingers carry the map as well as zoom it
+              const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+              const d = unturn(cx - pinch.current.cx, cy - pinch.current.cy, true);
+              setView((v) => ({ ...v, tx: v.tx + d.x, ty: v.ty + d.y }));
+              pinch.current.cx = cx; pinch.current.cy = cy;
+            }
             return;
           }
           if (!drag.current.on) return;
           const dx = e.clientX - drag.current.x, dy = e.clientY - drag.current.y;
           const travel = Math.hypot(e.clientX - drag.current.sx, e.clientY - drag.current.sy);
           if (travel > drag.current.slop) drag.current.moved = true;
+          if (drag.current.moved && onBox) {
+            const r = svgRef.current!.getBoundingClientRect();
+            setBox({ x0: drag.current.sx - r.left, y0: drag.current.sy - r.top, x1: e.clientX - r.left, y1: e.clientY - r.top });
+            return;
+          }
           if (drag.current.moved) {
             userDrove.current = true;
             const d = unturn(dx, dy, true);
@@ -474,6 +495,17 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
           pointers.current.delete(e.pointerId);
           if (pointers.current.size < 2) pinch.current = null;
           drag.current.on = false;
+          const boxed = boxRef.current;
+          if (boxed && onBox) {
+            setBox(null);
+            // the box's corners, back in plan coordinates (un-turned, un-zoomed)
+            const quad = [[boxed.x0, boxed.y0], [boxed.x1, boxed.y0], [boxed.x1, boxed.y1], [boxed.x0, boxed.y1]].map(([sx, sy]) => {
+              const p = unturn(sx, sy);
+              return { x: (p.x - view.tx) / view.k, y: (p.y - view.ty) / view.k };
+            });
+            const ids = roomsInBox(spaces.map((sp) => sp.id), shapes, quad);
+            if (ids.length) onBox(ids);
+          }
           if (pointers.current.size === 0) {
             click(e);
             setTimeout(() => { drag.current.moved = false; }, 0);
@@ -483,6 +515,7 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
           pointers.current.delete(e.pointerId);
           if (pointers.current.size < 2) pinch.current = null;
           drag.current.on = false;
+          setBox(null);
         }}>
         <defs>
           {[...new Set(spaces.map((sp) => overlayFor?.(sp)).filter(Boolean) as string[])].map((c) => (
@@ -560,6 +593,10 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
           })}
         </g>
         </g>
+        {box && (
+          <rect className="selbox" x={Math.min(box.x0, box.x1)} y={Math.min(box.y0, box.y1)}
+            width={Math.abs(box.x1 - box.x0)} height={Math.abs(box.y1 - box.y0)} />
+        )}
       </svg>
       )}
       {plans.length > 1 && (
