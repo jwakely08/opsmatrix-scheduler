@@ -40,6 +40,7 @@ import { loadApiKey, loadClassic, saveClassic, FLOOR_TYPES, type ClassicData } f
 import { aiProxy } from "./aiTransport";
 import { type Rules } from "./rules";
 import { RoomTypeOptions } from "./RoomTypeOptions";
+import { DeptSelect, FixtureSelect } from "./fieldSelects";
 
 export interface StudioPicture {
   dataUrl: string; width: number; height: number; aspect: number;
@@ -886,15 +887,13 @@ export function PlanStudio({ picture, account, building, floor, rules, existingS
                   </div>
                   <div className="prow">
                     <label className="pfield">Fixtures
-                      <input type="number" min={0} value={one.fixtureCount || 0}
-                        onChange={(e) => patchShape(one.id, { fixtureCount: Number(e.target.value) || 0 })} />
+                      <FixtureSelect value={one.fixtureCount} onChange={(n) => patchShape(one.id, { fixtureCount: n ?? 0 })} />
                     </label>
                     <label className="pfield grow">Department
-                      <input list="studio-depts" value={one.department}
-                        placeholder="pick one, or type a NEW department"
-                        onChange={(e) => patchShape(one.id, { department: e.target.value })} />
-                      <datalist id="studio-depts">{deptOptions.map((d) => <option key={d} value={d} />)}</datalist>
-                      <small>Typing a name that doesn't exist yet creates the department when you ship.</small>
+                      <DeptSelect value={one.department}
+                        options={[...new Set([...deptOptions, ...shapes.map((s) => String(s.department ?? "").trim()).filter(Boolean)])].sort()}
+                        onChange={(v) => patchShape(one.id, { department: v })} />
+                      <small>“＋ New department…” names one that doesn't exist yet — it is created when you ship.</small>
                     </label>
                   </div>
                   {phase === "details" &&

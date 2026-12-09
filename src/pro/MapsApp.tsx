@@ -4,7 +4,7 @@ import { reloadWhenSaved } from "./reloadWhenSaved";
 import {
   loadClassic, saveClassic, syncSpaceMinutes, refreshAutoTasks, coverageForSpace, uncovered, setCoverage,
   coverageMinutes, scheduleMinutes, createSchedule, deleteSchedule, scheduleColor, SCHED_COLORS,
-  spaceIncomplete, notCleaned, FLOOR_TYPES, rectifyForDisplay, pathFrom, centroidOf, boundsOf, pointIn,
+  spaceIncomplete, notCleaned, applyRoomPatch, retypeUtilityClosets, FLOOR_TYPES, rectifyForDisplay, pathFrom, centroidOf, boundsOf, pointIn,
   moveInSchedule, spacePriority, PRIORITIES, PRIORITY_WORD, nonSpaceTaskMinutes, stripIncludedTasks, renameRoomTypes,
   refreshScheduleCoverage, adoptRenamedTypes, preloadShifts,
   type ClassicData, type ClassicSpace, type ClassicSchedule, type NonSpaceTask
@@ -19,7 +19,7 @@ import {
 } from "./MapCanvas";
 import { buildingArtMap } from "./buildingArt";
 import {
-  SpaceExplorerView, RoomListView, RoomEditor, notesForSpace, type SpacesView
+  SpaceExplorerView, RoomListView, RoomEditor, notesForSpace, type SpacesView, type RoomListFilters
 } from "./SpacesApp";
 import { mergeRooms, type MergeStores } from "./mergeRooms";
 import { useCloneMode, CloneBar } from "./CloneMode";
@@ -40,6 +40,7 @@ import { PROPRIETARY_KEY, readFlag, writeFlag } from "./flags";
 import { loadTemplates, b64ToBytes, type ClientTemplate } from "./templateStore";
 import { fetchAccountRole, currentRole, can, canEditFormula, ROLE_EVENT, type AccountRole } from "./accountRole";
 import { RoleContext } from "./roleContext";
+import { DeptSelect, FixtureSelect, VacuumDaysSelect } from "./fieldSelects";
 import { cloudConfigured } from "./cloudConfig";
 import { PrintSchedule } from "./PrintSchedule";
 import { AiPlanImport } from "./AiPlanImport";
@@ -123,6 +124,10 @@ function parseHash(h: string): { tab: Tab; spacesView: SpacesView; autoAdd: bool
 export function MapsApp() {
   const [data, setData] = useState<ClassicData>(() => loadClassic());
   const [rules, setRules] = useState<Rules>(() => loadRules());
+  /** the Map View's filter, handed to the Room List by "☰ List these rooms" */
+  const [listPreset, setListPreset] = useState<Partial<RoomListFilters> | null>(null);
+  /** counts the times another device's rooms were read in — fix-ups that must hold for them run again */
+  const [arrived, setArrived] = useState(0);
   // TWO TABLETS (Josh, 2026-12-05): when the sync engine writes the partner's changes into this
   // device, the rooms, plans and rulebook are read again on the spot — no restart, so a walker in
   // Rover stays in Rover, on the same room. Anything else that changed still reloads the page.
@@ -131,7 +136,7 @@ export function MapsApp() {
       const keys: string[] = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
       if (!keys.every((k) => LIVE_STORES.includes(k))) return;
       e.preventDefault();
-      if (keys.some((k) => k !== "opsmatrix_fusion_rules")) setData(loadClassic());
+      if (keys.some((k) => k !== "opsmatrix_fusion_rules")) { setData(loadClassic()); setArrived((n) => n + 1); }
       if (keys.includes("opsmatrix_fusion_rules")) setRules(loadRules());
     };
     window.addEventListener(WORKSPACE_APPLIED_EVENT, onApplied);
@@ -434,6 +439,15 @@ export function MapsApp() {
     });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // rooms an earlier import typed Storage because they were named "ELEC CLOSET" / "MECH CLOSET"
+  // become Electrical Room / Mechanical — once per room, on every floor (Josh, 2026-12-09). Checked
+  // when the app opens and again whenever the other device's rooms arrive.
+  useEffect(() => {
+    const probe = JSON.parse(JSON.stringify({ v7: { spaces: data.v7.spaces ?? [] } })) as ClassicData;
+    if (!retypeUtilityClosets(probe, rules)) return;
+    commit((d) => { retypeUtilityClosets(d, rules); });
+  }, [arrived]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // first-run: guarantee spaceTasks + minutes; ensure existing assignments read as primary coverage
   useEffect(() => {
     const spacesAll = data.v7.spaces ?? [];
@@ -645,6 +659,24 @@ export function MapsApp() {
               .filter((t) => tab !== "map" || !t.floorCare) // floor-care work is Max Floor Care's
               .map((t) => [t.id, t.label])} />
           {anyFilter && <button className="pbtn small" onClick={() => setFilters({})}>Clear</button>}
+          {/* the rooms the pickers leave lit, as a list you can edit (Josh, 2026-12-09) */}
+          {tab === "spaces" && spacesView === "map" && (filters.rtype || filters.task) && (() => {
+            const lit = spaces.filter((sp) => sp.visualPlanId && matchesRoomFilters(sp));
+            const one = (get: (sp: ClassicSpace) => unknown) => {
+              const all = new Set(spaces.filter((sp) => sp.visualPlanId).map((sp) => String(get(sp) ?? "").trim()));
+              return all.size === 1 ? [...all][0] : "";
+            };
+            return (
+              <button className="pbtn small primary" onClick={() => {
+                setListPreset({
+                  building: one((sp) => sp.building), floor: one((sp) => sp.floor),
+                  rtype: filters.rtype ? (rules.roomTypes.find((rt) => rt.id === filters.rtype)?.label ?? "") : "",
+                  task: filters.task ?? ""
+                });
+                go("hub:spaces/list");
+              }}>☰ List these {lit.length} room{lit.length === 1 ? "" : "s"}</button>
+            );
+          })()}
           {tab === "map" && schedSelected && (() => {
             // the SAME totaler and bar the Schedules tab uses — one truth,
             // live while tapping (Josh, 2026-09-25). Minutes can also DROP:
@@ -906,7 +938,8 @@ export function MapsApp() {
           <SpaceExplorerView data={data} rules={rules} commit={commit} onEdit={openEditor} />
         )}
         {tab === "spaces" && spacesView === "list" && (
-          <RoomListView data={data} rules={rules} commit={commit} onEdit={openEditor} />
+          <RoomListView data={data} rules={rules} commit={commit} onEdit={openEditor}
+            preset={listPreset} onPresetTaken={() => setListPreset(null)} />
         )}
         {tab === "spaces" && spacesView === "studio" && (
           <CalibrationEditorHome rules={rules} />
@@ -933,22 +966,7 @@ export function MapsApp() {
             deptOptions={[...new Set(spaces.map((s) => String(s.department ?? "").trim()).filter(Boolean))].sort()}
             onClose={() => setRoomSel(null)}
             onOpenEditor={() => openEditor(roomSelected)}
-            onChange={(patch) => commit((d) => {
-              const sp = (d.v7.spaces ?? []).find((s) => s.id === roomSelected.id)!;
-              // a floor change with no task list swaps the floor's tasks
-              // against the room as it was (the sidebar sends its own list)
-              const floorTasks = patch.floorType !== undefined && patch.spaceTasks === undefined
-                ? tasksAfterFloorChange(rules, sp, String(patch.floorType)) : null;
-              Object.assign(sp, patch);
-              if (patch.roomType !== undefined && patch.spaceTasks === undefined) {
-                sp.spaceTasks = autoTasksForSpace(rules, sp);
-              } else if (floorTasks) {
-                sp.spaceTasks = floorTasks;
-              }
-              syncSpaceMinutes(sp, rules);
-              // the schedule that has this room follows its new task list
-              refreshScheduleCoverage(d, rules, [sp.id]);
-            })}
+            onChange={(patch) => commit((d) => { applyRoomPatch(d, rules, roomSelected.id, patch); })}
           />
         )}
 
@@ -1658,24 +1676,17 @@ function SpaceSidebar({ space, rules, deptOptions, onClose, onChange, onOpenEdit
 
       <div className="prow">
         <label className="pfield">Department
-          <input list="side-depts" value={String(cur.department ?? "")}
-            placeholder="pick one, or type a new one"
-            onChange={(e) => set({ department: e.target.value })} />
-          <datalist id="side-depts">
-            {deptOptions.map((d) => <option key={d} value={d} />)}
-          </datalist>
+          <DeptSelect value={cur.department} options={deptOptions} onChange={(v) => set({ department: v })} />
         </label>
       </div>
 
       <div className="prow">
         <label className="pfield">Fixtures
-          <input type="number" min={0} value={Number(cur.fixtureCount) || 0}
-            onChange={(e) => set({ fixtureCount: Number(e.target.value) || 0 })} />
+          <FixtureSelect value={cur.fixtureCount} onChange={(n) => set({ fixtureCount: n ?? 0 })} />
         </label>
         {carpet && (
           <label className="pfield accent">Vacuum days/week
-            <input type="number" min={1} max={7} value={Number(cur.vacuumDaysPerWeek) || 5}
-              onChange={(e) => set({ vacuumDaysPerWeek: Math.max(1, Math.min(7, Number(e.target.value) || 5)) })} />
+            <VacuumDaysSelect value={cur.vacuumDaysPerWeek} onChange={(n) => set({ vacuumDaysPerWeek: n })} />
           </label>
         )}
       </div>

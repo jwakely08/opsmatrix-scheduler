@@ -776,6 +776,35 @@ body {
 .expltile em.warn { display: block; color: #fbbf24; font-style: normal; font-size: 11.5px; margin-top: 5px; }
 
 .wi-table.rooms td { vertical-align: middle; }
+/* every field edited right in its row (2026-12-09): compact boxes and pickers that fill their cell */
+.wi-table.rooms.editable td { padding: 4px 3px; }
+.wi-table.rooms.editable .cellin, .wi-table.rooms.editable td select {
+  width: 100%; min-width: 0; box-sizing: border-box;
+  background: rgba(15, 26, 48, 0.75); color: #e2e8f0;
+  border: 1px solid rgba(148,163,184,.22); border-radius: 7px;
+  padding: 6px 5px; font-size: 12.5px; font-family: inherit;
+}
+.wi-table.rooms.editable .cellin:focus, .wi-table.rooms.editable td select:focus {
+  outline: none; border-color: #2dd4bf; box-shadow: 0 0 0 2px rgba(45,212,191,.18);
+}
+.wi-table.rooms.editable .cellin.num { text-align: right; font-variant-numeric: tabular-nums; }
+.wi-table.rooms.editable .miss { border-color: rgba(248,113,113,.7); color: #fca5a5; }
+.wi-table.rooms.editable .cellrow { display: flex; align-items: center; gap: 2px; }
+.wi-table.rooms.editable .c-num { min-width: 68px; }
+.wi-table.rooms.editable .c-num .cellin { font-weight: 700; }
+.wi-table.rooms.editable .c-name { min-width: 112px; }
+.wi-table.rooms.editable .c-dept { min-width: 100px; }
+.wi-table.rooms.editable .c-type { min-width: 136px; }
+.wi-table.rooms.editable .c-floor { min-width: 116px; }
+.wi-table.rooms.editable .c-fix { min-width: 50px; }
+.wi-table.rooms.editable .c-sq { min-width: 58px; }
+.wi-table.rooms.editable .c-pri { min-width: 118px; }
+.wi-table.rooms.editable th { padding-left: 6px; padding-right: 6px; font-size: 10.5px; letter-spacing: .04em; }
+/* the row's buttons stay in reach when a narrow screen makes the list slide sideways */
+.wi-table.rooms.editable .rowacts { position: sticky; right: 0; background: #0b1426; box-shadow: -8px 0 10px -8px rgba(0,0,0,.6); }
+.wi-table.rooms.editable .rowacts .pbtn { padding: 3px 5px; margin-left: 2px; }
+.pro-list.spaces { padding-left: 14px; padding-right: 14px; }
+.morerows { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 2px; color: #94a3b8; font-size: 13px; }
 .wi-table.rooms .rowacts { white-space: nowrap; text-align: right; }
 .wi-table.rooms .rowacts .pbtn { padding: 3px 8px; margin-left: 4px; }
 .wi-table.rooms .misscell { color: #f87171; font-weight: 600; }
@@ -1501,10 +1530,13 @@ body {
   width: 100%; min-width: 0; /* stay inside the grid track on a phone */
 }
 .rover-fields label { min-width: 0; }
+.rover-endrow { display: flex; gap: 10px; margin-top: 10px; align-items: stretch; }
 .rover-confirm {
-  width: 100%; margin-top: 10px; padding: 15px; font-size: 16px; font-weight: 700;
+  flex: 1; padding: 15px; font-size: 16px; font-weight: 700;
   border-radius: 13px;
 }
+/* the way out that does NOT save: plainly the lesser button, never mistaken for Confirm */
+.rover-cancel { flex: none; padding: 15px 16px; font-size: 14px; font-weight: 600; border-radius: 13px; }
 .rover-say { display: block; text-align: center; color: var(--dim); font-size: 10.5px; margin-top: 7px; }
 @media (max-width: 700px) {
   .rover-head { gap: 6px; }

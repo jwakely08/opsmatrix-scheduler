@@ -14,7 +14,7 @@
 import {
   computeMinutes, requiredTasks, toClassicRoomTasks, fromClassicRoomTasks,
   loadRules, autoTasksFor, tasksAfterFloorChange, typeIdFromLabel, typeIdFromLabelStrict, includedConflicts,
-  isFloorCareTask, ISSA_HELPER_TASK, renamedTypeLabel, spaceCleanability, type Rules
+  isFloorCareTask, ISSA_HELPER_TASK, renamedTypeLabel, spaceCleanability, autoTasksForSpace, type Rules
 } from "./rules";
 import { resolvePendingRoomTypes, loadAliases } from "./roomListImport";
 
@@ -299,6 +299,69 @@ export function applyRoomType(space: ClassicSpace, typeId: string, rules: Rules)
   space.roomType = rt.label;
   space.spaceTasks = autoTasksFor(rules, typeId, space.floorType);
   syncSpaceMinutes(space, rules);
+}
+
+/**
+ * Change a room's own details the whole way — the ONE place a field edit lands, whichever screen
+ * made it (the Map View panel, a cell in the Room List): a new room type brings its automatic
+ * tasks, a new floor type swaps the floor's, the minutes follow, and a schedule that has the room
+ * follows its new tasks.
+ */
+export function applyRoomPatch(data: ClassicData, rules: Rules, spaceId: string, patch: Partial<ClassicSpace>): boolean {
+  const sp = (data.v7.spaces ?? []).find((s) => s.id === spaceId);
+  if (!sp) return false;
+  // a floor change with no task list swaps the floor's tasks against the room as it was
+  const floorTasks = patch.floorType !== undefined && patch.spaceTasks === undefined
+    ? tasksAfterFloorChange(rules, sp, String(patch.floorType)) : null;
+  Object.assign(sp, patch);
+  if (patch.roomType !== undefined && patch.spaceTasks === undefined) sp.spaceTasks = autoTasksForSpace(rules, sp);
+  else if (floorTasks) sp.spaceTasks = floorTasks;
+  syncSpaceMinutes(sp, rules);
+  refreshScheduleCoverage(data, rules, [sp.id]);
+  return true;
+}
+
+/** how many fixtures a drop-down offers (a room that already holds more keeps its own number in the list) */
+export const FIXTURE_MAX = 40;
+export function fixtureChoices(current?: unknown): number[] {
+  const out = Array.from({ length: FIXTURE_MAX + 1 }, (_, i) => i);
+  const n = Math.round(Number(current) || 0);
+  if (n > FIXTURE_MAX) out.push(n);
+  return out;
+}
+
+/** "ELEC CLOSET", "ELECTRICAL CLST.", "MECH CL" — a closet that is really an electrical or mechanical room */
+const ELEC_CLOSET = /\belec(t|trical)?\.?\s*(cl|clo|clos|clst|closet)\b/i;
+const MECH_CLOSET = /\bmech(anical)?\.?\s*(cl|clo|clos|clst|closet)\b/i;
+export function utilityClosetTypeId(name: unknown): "electrical-room" | "mechanical-room" | null {
+  const n = String(name ?? "");
+  return ELEC_CLOSET.test(n) ? "electrical-room" : MECH_CLOSET.test(n) ? "mechanical-room" : null;
+}
+/** the mark a room carries once this pass has looked at it — set back to Storage by hand, it stays Storage */
+export const CLOSET_FIX = "utility-closet-2026-12-09";
+
+/**
+ * Josh, 2026-12-09 ("Yes please make those changes on all floors"): imports before that day read
+ * "ELEC CLOSET" / "MECH CLOSET" as a closet and typed the room Storage. Every such room — typed
+ * Storage, named like an electrical or mechanical closet — becomes Electrical Room / Mechanical,
+ * ONCE per room (it is marked, so a room somebody puts back to Storage is left alone). Nothing
+ * else about a room is touched; a room of any other type is never retyped. Returns how many changed.
+ */
+export function retypeUtilityClosets(data: ClassicData, rules: Rules): number {
+  const changed: string[] = [];
+  for (const sp of data.v7.spaces ?? []) {
+    if (sp.typeFix === CLOSET_FIX) continue;
+    if (typeIdFromLabelStrict(rules, String(sp.roomType ?? "")) !== "storage") continue;
+    const src = sp.source as { roomName?: unknown } | undefined;
+    const to = utilityClosetTypeId(String(sp.roomName ?? "").trim() || src?.roomName);
+    if (!to || !rules.roomTypes.some((rt) => rt.id === to)) continue;
+    applyRoomType(sp, to, rules);
+    sp.typeFix = CLOSET_FIX;
+    sp.updatedAt = new Date().toISOString();
+    changed.push(sp.id);
+  }
+  if (changed.length) refreshScheduleCoverage(data, rules, changed);
+  return changed.length;
 }
 
 /**
