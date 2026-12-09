@@ -117,6 +117,14 @@ export function useRenameMode(opts: {
       setOverrides((m) => new Map(m).set(sp.id, !cur));
       setNote(cur ? `${roomLabel(sp)} left out` : `${roomLabel(sp)} added`);
     },
+    /** a box dragged across the map puts every room in it INTO the rename (a tap takes one out) */
+    addMany: (rooms: ClassicSpace[]) => {
+      const inPool = new Set(pool.map((sp) => sp.id));
+      const add = rooms.filter((sp) => inPool.has(sp.id) && !(overrides.get(sp.id) ?? byRule(sp)));
+      if (!add.length) { setNote("Those rooms are already in the rename."); return; }
+      setOverrides((m) => { const n = new Map(m); for (const sp of add) n.set(sp.id, true); return n; });
+      setNote(`${add.length} room${add.length === 1 ? "" : "s"} added`);
+    },
     apply: () => {
       const changes = plan.changes;
       if (!changes.length) return;
