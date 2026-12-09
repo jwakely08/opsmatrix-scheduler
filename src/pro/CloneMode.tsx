@@ -26,7 +26,8 @@ export function useCloneMode(spaces: ClassicSpace[], commit: (mut: (d: ClassicDa
   const [sourceId, setSourceId] = useState<string | null>(null);
   const [fields, setFields] = useState<CloneField[]>(loadFields);
   const [note, setNote] = useState("");
-  const [history, setHistory] = useState<{ id: string; label: string; before: RoomSnapshot }[]>([]);
+  // one entry per paste — a tap is one room, a dragged box is many, and ↶ Undo takes back the whole entry
+  const [history, setHistory] = useState<{ label: string; rooms: { id: string; before: RoomSnapshot }[] }[]>([]);
   const [pasted, setPasted] = useState<Set<string>>(new Set());
   const source = sourceId ? spaces.find((s) => s.id === sourceId) ?? null : null;
 
@@ -64,23 +65,48 @@ export function useCloneMode(spaces: ClassicSpace[], commit: (mut: (d: ClassicDa
           refreshScheduleCoverage(d, rules, [t.id]);
         }
       });
-      setHistory((h) => [...h, { id: sp.id, label: roomLabel(sp), before }]);
+      setHistory((h) => [...h, { label: roomLabel(sp), rooms: [{ id: sp.id, before }] }]);
       setPasted((p) => new Set(p).add(sp.id));
       const words = CLONE_FIELDS.filter((c) => chosen.includes(c.id)).map((c) => c.label.toLowerCase()).join(", ");
       setNote(`✓ Copied to ${roomLabel(sp)} — ${words}`);
+    },
+    /** a box dragged across the map: every room in it receives the copy, in one go (one ↶ Undo) */
+    pasteMany: (targets: ClassicSpace[]) => {
+      if (!source) { setNote("Tap the room to copy from first — then drag across the rooms that should get it."); return; }
+      if (!fields.length) { setNote("Tick at least one thing to copy."); return; }
+      const rooms = targets.filter((sp) => sp.id !== source.id);
+      if (!rooms.length) return;
+      const from: ClassicSpace = JSON.parse(JSON.stringify(source));
+      const chosen = [...fields];
+      const before = rooms.map((sp) => ({ id: sp.id, before: snapshotRoom(sp) }));
+      commit((d) => {
+        const done: string[] = [];
+        for (const sp of rooms) {
+          const t = (d.v7.spaces ?? []).find((s) => s.id === sp.id);
+          if (t) { cloneInto(t, from, chosen, rules); done.push(t.id); }
+        }
+        refreshScheduleCoverage(d, rules, done);
+      });
+      const label = rooms.length === 1 ? roomLabel(rooms[0]) : `${rooms.length} rooms`;
+      setHistory((h) => [...h, { label, rooms: before }]);
+      setPasted((p) => new Set([...p, ...rooms.map((sp) => sp.id)]));
+      const words = CLONE_FIELDS.filter((c) => chosen.includes(c.id)).map((c) => c.label.toLowerCase()).join(", ");
+      setNote(`✓ Copied to ${label} — ${words}`);
     },
     undoLast: () => {
       const last = history[history.length - 1];
       if (!last) return;
       commit((d) => {
-        const t = (d.v7.spaces ?? []).find((s) => s.id === last.id);
-        if (t) restoreRoom(t, last.before);
+        for (const r of last.rooms) {
+          const t = (d.v7.spaces ?? []).find((s) => s.id === r.id);
+          if (t) restoreRoom(t, r.before);
+        }
       });
-      setHistory((h) => h.slice(0, -1));
-      if (!history.slice(0, -1).some((x) => x.id === last.id)) {
-        setPasted((p) => { const n = new Set(p); n.delete(last.id); return n; });
-      }
-      setNote(`↶ ${last.label} is back as it was`);
+      const rest = history.slice(0, -1);
+      setHistory(rest);
+      const still = new Set(rest.flatMap((x) => x.rooms.map((r) => r.id)));
+      setPasted((p) => { const n = new Set(p); for (const r of last.rooms) if (!still.has(r.id)) n.delete(r.id); return n; });
+      setNote(`↶ ${last.label} ${last.rooms.length === 1 ? "is back as it was" : "are back as they were"}`);
     }
   };
 }
@@ -88,7 +114,13 @@ export function useCloneMode(spaces: ClassicSpace[], commit: (mut: (d: ClassicDa
 export type CloneMode = ReturnType<typeof useCloneMode>;
 
 /** the room the clone copies from, what it copies (ticked), and the way out */
-export function CloneBar({ clone, rules }: { clone: CloneMode; rules: Rules }) {
+export function CloneBar({ clone, rules, drag, extra }: {
+  clone: CloneMode; rules: Rules;
+  /** drag-to-select is on: a box across the map copies to every room in it */
+  drag?: boolean;
+  /** the ▭ Drag to select switch (Max Space's Map View) */
+  extra?: React.ReactNode;
+}) {
   const s = clone.source;
   const value = (f: CloneField): string => {
     if (!s) return "";
@@ -106,8 +138,9 @@ export function CloneBar({ clone, rules }: { clone: CloneMode; rules: Rules }) {
   return (
     <span className="linkhint schedlive clonebar">
       {s
-        ? <span>⎘ Copying from <b>{roomLabel(s)}</b> — tap the rooms to copy it to</span>
+        ? <span>⎘ Copying from <b>{roomLabel(s)}</b> — {drag ? "tap a room, or drag across several, to copy it to them" : "tap the rooms to copy it to"}</span>
         : <span>⎘ Tap the room to copy from</span>}
+      {extra}
       {CLONE_FIELDS.map((c) => (
         <label key={c.id} className={"clonechk" + (clone.fields.includes(c.id) ? " on" : "")}>
           <input type="checkbox" checked={clone.fields.includes(c.id)} onChange={() => clone.toggleField(c.id)} />

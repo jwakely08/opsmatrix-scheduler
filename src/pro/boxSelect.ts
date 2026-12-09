@@ -28,3 +28,10 @@ export function roomsInBox(
 
 /** this device remembers whether "Drag to select" was left on */
 export const DRAG_SELECT_KEY = "om_dept_drag_select";
+/** ON unless somebody on this device switched it off (Josh, 2026-12-09: it should start on) */
+export function readDragSelect(): boolean {
+  try { return localStorage.getItem(DRAG_SELECT_KEY) !== "0"; } catch { return true; }
+}
+export function writeDragSelect(on: boolean): void {
+  try { localStorage.setItem(DRAG_SELECT_KEY, on ? "1" : "0"); } catch { /* storage off */ }
+}

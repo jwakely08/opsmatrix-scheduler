@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { reloadWhenSaved } from "./reloadWhenSaved";
 import {
   loadClassic, saveClassic, syncSpaceMinutes, refreshAutoTasks, coverageForSpace, uncovered, setCoverage,
+  addRoomsToSchedule, roomsForSchedule, removeRoomsFromSchedule, boxSummary,
   coverageMinutes, scheduleMinutes, createSchedule, deleteSchedule, scheduleColor, SCHED_COLORS,
   spaceIncomplete, notCleaned, applyRoomPatch, retypeUtilityClosets, FLOOR_TYPES, rectifyForDisplay, pathFrom, centroidOf, boundsOf, pointIn,
   moveInSchedule, spacePriority, PRIORITIES, PRIORITY_WORD, nonSpaceTaskMinutes, stripIncludedTasks, renameRoomTypes,
@@ -41,7 +42,7 @@ import { loadTemplates, b64ToBytes, type ClientTemplate } from "./templateStore"
 import { fetchAccountRole, currentRole, can, canEditFormula, ROLE_EVENT, type AccountRole } from "./accountRole";
 import { RoleContext } from "./roleContext";
 import { DeptSelect, FixtureSelect, VacuumDaysSelect } from "./fieldSelects";
-import { DRAG_SELECT_KEY } from "./boxSelect";
+import { readDragSelect, writeDragSelect } from "./boxSelect";
 import { cloudConfigured } from "./cloudConfig";
 import { PrintSchedule } from "./PrintSchedule";
 import { AiPlanImport } from "./AiPlanImport";
@@ -225,7 +226,12 @@ export function MapsApp() {
   const [deptMode, setDeptMode] = useState(false);
   const [deptPick, setDeptPick] = useState<Set<string>>(new Set());
   /** Departments: one finger dragged across the map boxes rooms in (this device remembers the choice) */
-  const [deptDrag, setDeptDrag] = useState(() => readFlag(DRAG_SELECT_KEY));
+  // "Drag to select" — ONE switch for every mode that takes a box (Departments, Clone, Rename and a
+  // schedule being edited). It starts on; this device remembers if somebody turned it off.
+  const [dragSelect, setDragSelectState] = useState(readDragSelect);
+  const setDragSelect = (on: boolean) => { setDragSelectState(on); writeDragSelect(on); };
+  // what the last box did to the schedule being edited — said in its bar, with ↶ Undo for those rooms
+  const [schedBox, setSchedBox] = useState<{ scheduleId: string; added: string[]; text: string } | null>(null);
   const [deptDraft, setDeptDraft] = useState({ name: "", color: "" });
   const [deptOutline, setDeptOutline] = useState(false);
   // merge (Josh, 2026-10-22): ⧉ Merge in Max Space's Map View — tap the room that stays, then
@@ -493,6 +499,14 @@ export function MapsApp() {
 
   const roomSelected = spaces.find((s) => s.id === roomSel) ?? null;
   const schedSelected = schedules.find((s) => s.id === schedSel) ?? null;
+  // a schedule built by hand, open for editing on the map: the one kind a box may add rooms to
+  const schedBoxable = tab === "map" && Boolean(schedSelected) && !schedSelected?.floorCareId && !schedSelected?.routeOnly;
+  const dragToggle = (
+    <button className={"pbtn small" + (dragSelect ? " primary" : "")} aria-pressed={dragSelect}
+      onClick={() => setDragSelect(!dragSelect)}>
+      ▭ Drag to select — {dragSelect ? "on" : "off"}
+    </button>
+  );
 
   // the two pickers every map shows — what the room IS and what it needs
   const matchesRoomFilters = useCallback((sp: ClassicSpace): boolean => {
@@ -692,20 +706,31 @@ export function MapsApp() {
             return (
               <span className="linkhint schedlive">
                 ✏ Editing <b style={{ color: String(schedSelected.color) }}>{schedSelected.num} {schedSelected.name}</b> —
-                click rooms to add/remove · other schedules show lighter in their colors
+                {schedBoxable && dragSelect
+                  ? " tap a room to add/remove it, or drag across several to add them · two fingers move the map"
+                  : " click rooms to add/remove"} · other schedules show lighter in their colors
                 <em className={"schedlivemins" + (liveMins > liveTarget ? " over" : "")}>{liveMins}m of {liveTarget}m</em>
                 <HoursBar minutes={liveMins + liveCap.paidBreakMinutes + liveCap.unpaidBreakMinutes} />
-                <button className="pbtn small primary" onClick={() => setSchedSel(null)}>Done</button>
+                {schedBoxable && dragToggle}
+                {schedBox && schedBox.scheduleId === schedSelected.id && (
+                  <em className="boxnote">{schedBox.text}
+                    {schedBox.added.length > 0 && (
+                      <button className="pbtn small" onClick={() => {
+                        const ids = schedBox.added;
+                        commit((d) => removeRoomsFromSchedule(d, schedSelected.id, ids));
+                        setSchedBox({ scheduleId: schedSelected.id, added: [], text: `↶ ${ids.length} room${ids.length === 1 ? "" : "s"} taken back off` });
+                      }}>↶ Undo</button>
+                    )}
+                  </em>
+                )}
+                <button className="pbtn small primary" onClick={() => { setSchedSel(null); setSchedBox(null); }}>Done</button>
               </span>
             );
           })()}
           {tab === "spaces" && spacesView === "map" && deptMode && (
             <span className="linkhint schedlive">
-              🏷 {deptDrag ? "Drag across rooms to pick them · two fingers move the map" : "Tap rooms to select"} — <b>{deptPick.size}</b> picked
-              <button className={"pbtn small" + (deptDrag ? " primary" : "")} aria-pressed={deptDrag}
-                onClick={() => { writeFlag(DRAG_SELECT_KEY, !deptDrag); setDeptDrag(!deptDrag); }}>
-                ▭ Drag to select{deptDrag ? " — on" : ""}
-              </button>
+              🏷 {dragSelect ? "Drag across rooms to pick them · two fingers move the map" : "Tap rooms to select"} — <b>{deptPick.size}</b> picked
+              {dragToggle}
               {deptPick.size > 0 && <button className="pbtn small" onClick={() => setDeptPick(new Set())}>Unpick all</button>}
               <DeptSelect className="deptassign" blank="— pick the department —" value={deptDraft.name}
                 options={departmentsOf(data.v7.spaces ?? [])}
@@ -758,7 +783,16 @@ export function MapsApp() {
               </span>
             );
           })()}
-          {tab === "spaces" && spacesView === "map" && clone.on && <CloneBar clone={clone} rules={rules} />}
+          {tab === "spaces" && spacesView === "map" && clone.on && (
+            <CloneBar clone={clone} rules={rules} drag={dragSelect} extra={dragToggle} />
+          )}
+          {tab === "spaces" && spacesView === "map" && rename.on && (
+            <span className="linkhint schedlive">
+              ✎ Rename — tap a room to add it or leave it out
+              {dragSelect ? " · drag across several to add them · two fingers move the map" : ""}
+              {dragToggle}
+            </span>
+          )}
         </div>
       )}
 
@@ -823,12 +857,27 @@ export function MapsApp() {
               return u.baseUncovered || u.tasks.length > 0 ? "⚠" : null;
             } : undefined}
             selectedId={roomSel}
-            // Departments with "Drag to select" on: a box ADDS its rooms to what is picked (a tap
-            // still takes one off) — rooms the Room type / Task pickers have faded are left out
-            onBox={tab === "spaces" && deptMode && deptDrag ? (ids) => {
-              const lit = new Set(spaces.filter(matchesRoomFilters).map((sp) => sp.id));
-              setDeptPick((prev) => new Set([...prev, ...ids.filter((id) => lit.has(id))]));
-            } : undefined}
+            // "Drag to select" on: a box only ever ADDS (a tap still takes one room off / out), and
+            // rooms the pickers above the map have faded are left out of it
+            onBox={!dragSelect ? undefined
+              : tab === "spaces" && (deptMode || clone.on || rename.on) ? (ids) => {
+                const boxed = new Set(ids);
+                const rooms = spaces.filter((sp) => boxed.has(sp.id) && matchesRoomFilters(sp));
+                if (deptMode) setDeptPick((prev) => new Set([...prev, ...rooms.map((sp) => sp.id)]));
+                else if (clone.on) clone.pasteMany(rooms);
+                else rename.addMany(rooms);
+              }
+              : schedBoxable && schedSelected ? (ids) => {
+                const boxed = new Set(ids);
+                const want = spaces.filter((sp) => boxed.has(sp.id) && (!anyFilter || matches(sp))).map((sp) => sp.id);
+                if (!want.length) return;
+                const sid = schedSelected.id;
+                // sorted on what is on screen (to say it), then done for real inside the commit
+                const said = roomsForSchedule(data, rules, sid, want);
+                if (said.added.length) commit((d) => { addRoomsToSchedule(d, rules, sid, said.added); });
+                setSchedBox({ scheduleId: sid, added: said.added, text: boxSummary(said) });
+              }
+              : undefined}
             onRoom={(sp) => {
               // department assign mode: taps SELECT rooms, nothing else
               if (tab === "spaces" && deptMode) {
@@ -874,6 +923,7 @@ export function MapsApp() {
                 // on a phone the sheet would cover the map after every tap,
                 // so rapid assigning stays sheet-free (the room recolors as
                 // feedback) and a plain tap outside edit mode opens the sheet
+                setSchedBox(null);
                 commit((d) => {
                   const cov = coverageForSpace(d, sp.id).find((c) => c.scheduleId === schedSelected.id);
                   if (cov) {

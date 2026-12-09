@@ -302,6 +302,56 @@ export function applyRoomType(space: ClassicSpace, typeId: string, rules: Rules)
 }
 
 /**
+ * A BOX OF ROOMS ONTO ONE SCHEDULE (drag-to-select on the Max Schedules map). Each room nobody has
+ * the General Clean of yet goes on this schedule the way a tap puts it there (its General Clean,
+ * plus its tasks nobody does — never floor care). A box is a blunt tool, so it only ever ADDS:
+ *   • a room already on this schedule stays as it is (a tap takes one off);
+ *   • a room whose General Clean another schedule has is LEFT with that schedule (a tap moves one);
+ *   • a room EVS does not clean is left out.
+ * Returns what happened, so the screen can say it and offer to undo exactly these rooms.
+ */
+export function addRoomsToSchedule(data: ClassicData, rules: Rules, scheduleId: string, spaceIds: Iterable<string>):
+  { added: string[]; already: number; taken: number; notCleaned: number } {
+  const out = roomsForSchedule(data, rules, scheduleId, spaceIds);
+  for (const id of out.added) {
+    const sp = (data.v7.spaces ?? []).find((s) => s.id === id)!;
+    const u = uncovered(data, rules, sp);
+    setCoverage(data, id, scheduleId, true, u.tasks.filter((t) => !isFloorCareTask(rules, t)));
+  }
+  return out;
+}
+/** the sorting half of the above, changing nothing: which boxed rooms WOULD go on, and why the rest stay */
+export function roomsForSchedule(data: ClassicData, rules: Rules, scheduleId: string, spaceIds: Iterable<string>):
+  { added: string[]; already: number; taken: number; notCleaned: number } {
+  const out = { added: [] as string[], already: 0, taken: 0, notCleaned: 0 };
+  const byId = new Map((data.v7.spaces ?? []).map((s) => [s.id, s]));
+  for (const id of new Set(spaceIds)) {
+    const sp = byId.get(id);
+    if (!sp) continue;
+    const cov = coverageForSpace(data, id);
+    if (cov.some((c) => c.scheduleId === scheduleId)) out.already++;
+    else if (cov.some((c) => c.primary)) out.taken++;
+    else if (notCleaned(rules, sp)) out.notCleaned++;
+    else out.added.push(id);
+  }
+  return out;
+}
+/** what a box did, in plain words for the schedule's bar */
+export function boxSummary(r: { added: string[]; already: number; taken: number; notCleaned: number }): string {
+  const n = (k: number) => `${k} room${k === 1 ? "" : "s"}`;
+  const left: string[] = [];
+  if (r.taken) left.push(`${r.taken} already on another schedule (tap one to move it)`);
+  if (r.notCleaned) left.push(`${r.notCleaned} not cleaned by EVS`);
+  const head = r.added.length ? `✓ ${n(r.added.length)} added`
+    : r.already && !left.length ? "Those rooms are already on this schedule" : "No rooms added";
+  return left.length ? `${head} · left out: ${left.join(", ")}` : head;
+}
+/** ↶ Undo for the above: exactly these rooms come back off the schedule */
+export function removeRoomsFromSchedule(data: ClassicData, scheduleId: string, spaceIds: Iterable<string>): void {
+  for (const id of spaceIds) setCoverage(data, id, scheduleId, false, []);
+}
+
+/**
  * Change a room's own details the whole way — the ONE place a field edit lands, whichever screen
  * made it (the Map View panel, a cell in the Room List): a new room type brings its automatic
  * tasks, a new floor type swaps the floor's, the minutes follow, and a schedule that has the room
