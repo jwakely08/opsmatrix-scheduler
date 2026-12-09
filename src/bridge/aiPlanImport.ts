@@ -609,6 +609,32 @@ export interface BuildPlanOptions {
 }
 
 /**
+ * The walls of an outline that reaches a hole (or a second shape) along a cut of no width — a
+ * merged corridor that goes around other rooms (outlineJoin.ts): every side EXCEPT the cut, which
+ * is walked once each way and is not a wall. null = an ordinary outline (drawn as it always was).
+ */
+function wallPath(pts: { x: number; y: number }[]): string | null {
+  const key = (a: { x: number; y: number }, b: { x: number; y: number }) => {
+    const p = a.x + "," + a.y, q = b.x + "," + b.y;
+    return p < q ? p + "|" + q : q + "|" + p;
+  };
+  const count = new Map<string, number>();
+  for (let i = 0; i < pts.length; i++) {
+    const k = key(pts[i], pts[(i + 1) % pts.length]);
+    count.set(k, (count.get(k) ?? 0) + 1);
+  }
+  if (![...count.values()].some((n) => n > 1)) return null;
+  let d = "", pen = false;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    if ((count.get(key(a, b)) ?? 0) > 1 || (a.x === b.x && a.y === b.y)) { pen = false; continue; }
+    d += (pen ? "" : `M${a.x} ${a.y} `) + `L${b.x} ${b.y} `;
+    pen = true;
+  }
+  return d.trim();
+}
+
+/**
  * The picture a plan drawn from its rooms carries: every room outline (plan
  * pixels) stroked in the house wall colour, then the floors knocked back out
  * in white — a solid wall mass exactly like a scan. Drawn again when rooms
@@ -625,8 +651,8 @@ export function drawRoomsPicture(rooms: { x: number; y: number }[][], w: number,
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
     `<rect width="${w}" height="${h}" fill="#fcfdfe"/>` +
-    roomPaths.map((d) =>
-      `<path d="${d}" fill="none" stroke="#2b3f4a" stroke-width="${WALL}" stroke-linejoin="round"/>`).join("") +
+    rooms.map((pts, n) =>
+      `<path d="${wallPath(pts) ?? roomPaths[n]}" fill="none" stroke="#2b3f4a" stroke-width="${WALL}" stroke-linejoin="round"/>`).join("") +
     roomPaths.map((d) => `<path d="${d}" fill="#ffffff"/>`).join("") +
     `</svg>`;
   return "data:image/svg+xml;base64," + b64(svg);

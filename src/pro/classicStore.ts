@@ -765,6 +765,15 @@ type XY = { x: number; y: number };
 /** snap near-axis edges straight (display only — data stays untouched) */
 export function rectifyForDisplay(pts: XY[]): XY[] {
   const out = pts.map((p) => ({ x: p.x, y: p.y }));
+  // An outline that comes back to a corner it has already been to carries a hole or a second shape
+  // on a cut of no width (a merged corridor around other rooms — outlineJoin.ts). Its two passes
+  // along the cut must stay exactly on top of each other, so it is shown as it is.
+  const seen = new Set<string>();
+  for (const p of out) {
+    const k = p.x + "," + p.y;
+    if (seen.has(k)) return out;
+    seen.add(k);
+  }
   // tolerances are PROPORTIONAL to the polygon (capped at the old absolute
   // values). Fixed pixel tolerances mangled small shapes: a whole hospital
   // floor shipped at 1400px stores rooms 3–26px wide, and eating a 2.3px
@@ -792,8 +801,49 @@ export function rectifyForDisplay(pts: XY[]): XY[] {
   return simplified.length >= 3 ? simplified : out;
 }
 
+/**
+ * An outline that reaches a hole, or a second shape, along a cut of no width — a merged corridor
+ * that goes all the way around other rooms, or two rooms merged though they don't touch
+ * (outlineJoin.ts) — taken apart again: its closed loops, and the cuts between them. null = an
+ * ordinary outline, where no corner is visited twice.
+ */
+export function outlineParts(pts: XY[]): { loops: XY[][]; cuts: [XY, XY][] } | null {
+  const key = (p: XY) => p.x + "," + p.y;
+  if (new Set(pts.map(key)).size === pts.length) return null;
+  const loops: XY[][] = [], cuts: [XY, XY][] = [];
+  const stack: XY[] = [];
+  const at = new Map<string, number>();
+  const take = (loop: XY[]) => {
+    if (loop.length >= 3) loops.push(loop);
+    else if (loop.length === 2) cuts.push([loop[0], loop[1]]);
+  };
+  for (const p of pts) {
+    const k = key(p), i = at.get(k);
+    if (i !== undefined) {
+      // back at a corner already walked: what lies between is a loop of its own (or the cut)
+      const loop = stack.splice(i);
+      for (const q of loop) at.delete(key(q));
+      take(loop);
+    }
+    at.set(k, stack.length);
+    stack.push(p);
+  }
+  take(stack);
+  return { loops, cuts };
+}
+
 export function pathFrom(pts: XY[]): string {
-  return pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ") + " Z";
+  const ring = (loop: XY[]) => loop.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ") + " Z";
+  const parts = outlineParts(pts);
+  if (!parts) return ring(pts);
+  // each loop is drawn on its own, so the cut to a hole is not drawn as a wall across the room's
+  // own floor; the line between two shapes that don't touch IS drawn — it says they are one room
+  const between = parts.cuts.filter(([a, b]) => {
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    return parts.loops.filter((loop) => pointIn(loop, mx, my)).length % 2 === 0;
+  });
+  return [...parts.loops.map(ring),
+    ...between.map(([a, b]) => `M${a.x.toFixed(1)} ${a.y.toFixed(1)} L${b.x.toFixed(1)} ${b.y.toFixed(1)}`)].join(" ");
 }
 
 export function centroidOf(pts: XY[]): XY {
@@ -805,7 +855,30 @@ export function centroidOf(pts: XY[]): XY {
   if (Math.abs(a) < 1e-6) {
     return { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length };
   }
-  return { x: cx / (3 * a), y: cy / (3 * a) };
+  const c = { x: cx / (3 * a), y: cy / (3 * a) };
+  // a room that bends around others (an L, a corridor ring) can have its middle OUTSIDE itself —
+  // on top of another room's name. Then: the middle of its widest stretch of floor.
+  return pointIn(pts, c.x, c.y) ? c : widestSpot(pts) ?? c;
+}
+
+/** the middle of the widest left-to-right stretch of floor, looked for on a few lines across the room */
+function widestSpot(pts: XY[]): XY | null {
+  const b = boundsOf(pts);
+  let best: XY | null = null, bestW = 0;
+  const xs: number[] = [];
+  for (let n = 1; n <= 15; n++) {
+    const y = b.minY + ((b.maxY - b.minY) * n) / 16;
+    xs.length = 0;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      if ((pts[i].y > y) !== (pts[j].y > y)) xs.push(pts[j].x + ((y - pts[j].y) * (pts[i].x - pts[j].x)) / (pts[i].y - pts[j].y));
+    }
+    xs.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const w = xs[k + 1] - xs[k];
+      if (w > bestW) { bestW = w; best = { x: (xs[k] + xs[k + 1]) / 2, y }; }
+    }
+  }
+  return best;
 }
 
 export function boundsOf(pts: XY[]) {

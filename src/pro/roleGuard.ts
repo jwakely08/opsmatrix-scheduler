@@ -10,7 +10,11 @@
 //     changes, it simply replaces the device's.
 //   • inside the main store (rooms, schedules, people, settings) a scheduler's copy is corrected
 //     before it is sent, against the copy last agreed with the server:
-//       – a room that was there and is gone is PUT BACK (no deleting rooms, floors, buildings);
+//       – a room that was there and is gone is PUT BACK (no deleting rooms, floors, buildings) —
+//         unless it was MERGED into a room that is still there (that room's `mergedFrom` names
+//         it; mergeRooms.ts). Josh, 2026-12-09: the scheduler login merges rooms. The floor map's
+//         own picture is in a protected store and is NOT sent from this device; every device
+//         finishes the merge on its own copy from the rooms (followMerges);
 //       – the shifts are the organization's;
 //       – every setting the organization has keeps the organization's value — except the
 //         department colors, which belong to the day's work.
@@ -59,7 +63,12 @@ export function guardMainStore(local: string, base: string | null): { content: s
   if (baseSpaces.length) {
     const localSpaces = Array.isArray(l.spaces) ? (l.spaces as unknown[]) : [];
     const have = new Set(localSpaces.filter(isObj).map((s) => String(s.id)));
-    const gone = baseSpaces.filter((s) => s.id !== undefined && !have.has(String(s.id)));
+    // merged into a room that is still here: gone on purpose, and nothing of it is lost
+    const merged = new Set<string>();
+    for (const s of localSpaces.filter(isObj)) {
+      if (Array.isArray(s.mergedFrom)) for (const id of s.mergedFrom) merged.add(String(id));
+    }
+    const gone = baseSpaces.filter((s) => s.id !== undefined && !have.has(String(s.id)) && !merged.has(String(s.id)));
     if (gone.length) {
       l.spaces = [...localSpaces, ...gone];
       fixed.push(gone.length === 1 ? "1 deleted room was put back" : `${gone.length} deleted rooms were put back`);
