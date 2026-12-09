@@ -299,7 +299,7 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
   useEffect(() => {
     const RC = getRecognizer();
     const apple = appleRecognizer();
-    logMic("— Rover opened · mic v3 (one recognizer, starts in turn) · " +
+    logMic("— Rover opened · mic v4 (a running session is never restarted) · " +
       (RC ? (apple ? "Apple recognizer" : "browser recognizer") : "no recognizer") + " · " +
       (homeScreenApp() ? "home-screen app" : "browser tab") + " · " + String(navigator.language ?? "") + " · " + navigator.userAgent.slice(0, 120));
     const hear = (alternatives: string[], replacesLast: boolean) => {
@@ -370,12 +370,12 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
     };
   }, []);
 
-  // a room opens → the mic opens for it; no room → the mic is off
+  // a room opens → the mic opens for it; no room → the mic rests (roverVoice.ts), then turns off
   useEffect(() => {
     const voice = voiceRef.current;
     if (!voice) return;
     if (selected?.id) { voice.newRoom(); voice.open(); }
-    else voice.close();
+    else voice.rest(); // the session is kept a while, hearing nothing — the next room carries on with it
   }, [selected?.id]);
 
   // ── typing and the mic (Josh, 2026-12-08: "when I click on something … it just stops listening
@@ -387,8 +387,12 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
   // of the field first.
   const [typing, setTyping] = useState(false);
   const resumeAfterTyping = useRef(false);
+  // (2026-12-09, night: a DROP-DOWN no longer pauses it. A drop-down brings up no keyboard, and the
+  // card is mostly drop-downs now — every one of them was ending the mic's session and starting
+  // another, which is the very thing that leaves it green and deaf. Only a box that is typed in
+  // pauses the mic.)
   const isField = (el: EventTarget | null): el is HTMLElement =>
-    el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement ||
+    el instanceof HTMLTextAreaElement ||
     (el instanceof HTMLInputElement && el.type !== "checkbox" && el.type !== "radio" && el.type !== "button");
   const fieldFocus = (e: React.FocusEvent) => {
     if (!isField(e.target)) return;
@@ -428,18 +432,6 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
     voice.open();
   };
 
-  // a tap anywhere else on the screen (the map, a button) while the mic is on and has been quiet a
-  // good while starts its session over — see RoverVoice.rearm(). Not a drag, not a field, not 🎤.
-  const tapRef = useRef<{ x: number; y: number; at: number } | null>(null);
-  const tapDown = (e: React.PointerEvent) => { tapRef.current = { x: e.clientX, y: e.clientY, at: Date.now() }; };
-  const tapUp = (e: React.PointerEvent) => {
-    const d = tapRef.current;
-    tapRef.current = null;
-    if (!d || Date.now() - d.at > 700 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 12) return;
-    const el = e.target instanceof Element ? e.target : null;
-    if (!el || el.closest(".rover-talk, .rover-fields, .rover-keep, .rover-typed, .rover-michelp, .rover-miclog")) return;
-    voiceRef.current?.rearm();
-  };
   const toggleKeepMic = (on: boolean) => {
     writeFlag(KEEP_MIC_KEY, on);
     keepMicRef.current = on;
@@ -499,7 +491,7 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
   const help = micHelp(micState, micWhy, { apple: appleRecognizer(), homeScreen: homeScreenApp() });
 
   return createPortal(
-    <div className="rover" onPointerDown={tapDown} onPointerUp={tapUp}>
+    <div className="rover">
       <header className="rover-head">
         <b className="rover-brand">🚙 Rover <span>Mode</span></b>
         <span className={"rover-mic " + micState}>
