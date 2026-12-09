@@ -1,0 +1,740 @@
+# OpsMatrix — the complete guide for an AI agent user
+
+*Written 2026-12-09 from the app's own screens and code. Every button name below is spelled the way the screen spells it. If the screen in front of you disagrees with this guide, trust the screen and tell Josh.*
+
+You are an AI agent operating **OpsMatrix** for Josh Wakely and his partner. This guide tells you what the app is, where everything lives, how each feature works, and how to carry out the jobs you will be asked to do. Read sections 1–5 before you touch anything; use the rest as a reference.
+
+If you are running the app **locally on Josh's own machine through scripts**, also read `OPERATOR.md` — it has the machine-specific setup and the offline rules for that way of working.
+If you were asked to **change the app's code**, stop: that is a developer's job — read `HANDOFF.md` instead.
+
+---
+
+## Contents
+
+1. What OpsMatrix is
+2. Rules you never break
+3. Where it runs, who can do what, and working offline
+4. How the screens are laid out
+5. The ideas everything is built on
+6. Max Space — the room inventory
+7. Rover Mode — validating rooms on a walk
+8. Bringing floors in — ⬆ Import and the Calibration Editor
+9. Max Schedules — building the cleaning schedules
+10. Printing and exporting a schedule
+11. Max Floor Care, Max Sanitation, Max Policing
+12. Scope — the rulebook (Admin)
+13. Workload Intelligence, Exporting, Admin Settings, Max Team
+14. Pages that exist only in the full product
+15. Step-by-step playbooks
+16. What the messages mean, and what to do
+17. Appendix for agents that drive a browser by script
+18. Known limits — say these plainly when they matter
+
+---
+
+## 1. What OpsMatrix is
+
+OpsMatrix is an internal tool for hospital **EVS (Environmental Services — housekeeping)**. It does one chain of work:
+
+1. **Floors come in** — a CAD drawing, a room list spreadsheet, a scan, or a picture/PDF of a floor plan.
+2. **Every room is checked ("validated")** — number, name, room type, floor type, fixtures, department, square feet.
+3. **Cleaning time is worked out** for every room from its room type and size, using industry rates (ISSA).
+4. **Schedules are built on the floor map** — tap rooms onto a schedule until a shift is full.
+5. **Schedules go out** — a printed daily sheet, a PDF, or Excel files.
+
+Since 2026-12-08 it is used **only by Josh and his partner, on iPads**, to build a space inventory and schedules. It is not shown to clients.
+
+**How it should feel:** a 60-year-old EVS manager who barely uses computers must be able to run it without training. When you explain anything to Josh, use plain words, one step at a time, and name the button exactly as it appears.
+
+**Names you will hear**
+
+| Name | What it is |
+|---|---|
+| **Max** | The brand word on every section ("Max Space", "Max Schedules"). In the full product "Max" is also an AI assistant; on the live sign-in sites the AI is switched off. |
+| **The hub** | The main app (address ends in `maps.html` or `/maps`). Almost everything you do is here. |
+| **Classic** | The older part of the app (address ends in `classic.html`). On the live sites you only need it for **Max Team** and **Admin Settings**. |
+| **Matrix / floor map** | The drawing of a floor made of room outlines. |
+| **Scope** | The rulebook: room types, tasks, rates, breaks. |
+| **Validating space** | Checking and completing every room's details. |
+
+---
+
+## 2. Rules you never break
+
+1. **Never guess a value.** If Josh did not give you a room type, floor type, square footage or department, leave it blank and report it. A blank shows up as "Needs attention"; a wrong value hides.
+2. **Ask before anything that removes or replaces work.** That means: deleting a room, floor map or building; **Restore from a backup…**; **Import JSON**; **Clear All Data**; **Reset to healthcare standards**; deleting a schedule, a room type or a task; signing out with unsent work. State what will be lost, then wait for a yes.
+3. **Back up before a big change.** Before a bulk rename, a large merge session, an import onto existing floors, or any Scope change, download a backup (Scope → **Data backup** → **💾 Download backup**). This needs the Admin login.
+4. **Preview, then act, then check.** Bulk tools (Rename, Clone, Merge, Departments) show what will change. Read the preview. Afterwards confirm the result on screen and remember where **↶ Undo** is — it only takes back the *last* action.
+5. **No secrets in chat, ever.** Never ask for, repeat or store a password, passcode, sign-in code or API key. If a sign-in is needed, Josh types it himself. Never enter an API key into the app.
+6. **Client data is private.** Room lists, plans, schedules and people's names belong to a hospital. Do the work in the app; report **counts and file names**, not data dumps. Never paste client data into another website or service.
+7. **Stay inside your login.** If a button is missing, your login is not allowed to use it. Do not look for another way in; tell Josh what was needed.
+8. **No hover hints.** Josh's rule for the app is that nothing depends on hovering. Never tell him to "hover over" something. Everything is tap or click.
+9. **Report honestly.** Say what you did, what you saw afterwards, and what you could not check. If something failed, quote the message on screen.
+10. **Don't touch the developer side.** No code changes, no commits, no database or hosting dashboards. Those belong to a developer session (or to Josh's browser agent for dashboards).
+
+---
+
+## 3. Where it runs, who can do what, and working offline
+
+### 3.1 The sites
+
+| Site | Sign-in | What it is | Use it for |
+|---|---|---|---|
+| `https://opsmatrix.pages.dev` | Yes | **Production — the real workspace.** Schedules edition (see 3.2). | Real work |
+| `https://staging.opsmatrix.pages.dev` | Yes | Staging — same edition, for trying a new release first. | Only when Josh says |
+| `https://jwakely08.github.io/opsmatrix-scheduler/` | No | The full product with nothing signed in. Data stays in that one browser. Add `classic.html?demo=1` for a small made-up hospital. | Practice, demos — **never real client work** |
+| `http://localhost:5173` | No | The app running on Josh's own machine (`npm run dev`). | Scripted/offline work per `OPERATOR.md` |
+
+On the sign-in sites the hub's address is `/maps` (the older `maps.html` address still works).
+
+### 3.2 Two editions of the same app
+
+- **Schedules edition** (both sign-in sites): **no AI anywhere**, and only the pages needed for inventory and schedules. It opens on **Max Schedules**.
+  - In the menu: Max Space, Max Schedules, Max Floor Care, Max Sanitation, Max Policing, Max Team, Workload Intelligence, Scope, Exporting, Admin Settings.
+  - Not in the menu: Dashboard, Max Calendar, Max Inspections, Max Logs, Max Reports, Max Notes, Ask Max.
+  - Anything that used AI is gone or done by hand: there is no "Max reads a picture/PDF", no "✨ Max draws the rooms", no "Ask Max about unclassified names", no reading of a client's schedule template. A picture or PDF plan can still come in, but its rooms are traced by hand in the Calibration Editor.
+- **Full product** (the no-sign-in site and local runs): everything above plus the AI assistant and the management pages. Section 14 lists them briefly.
+
+**CAD files, room lists, scans, Rover, schedules, printing and every export never used AI** and work the same in both editions.
+
+### 3.3 The logins
+
+| The app calls it | Can do | Cannot do |
+|---|---|---|
+| **Admin** (Josh) | Everything. | — |
+| **Scheduler** (his partner) | Edit any room's details · **＋ Add Room** · **🚙 Rover Mode** · **⎘ Clone** · **✎ Rename** · **🏷 Departments** · **⧉ Merge** on the map · build and edit schedules · Max Team's roster. | Scope · Admin Settings · Workload Intelligence · Exporting · backup / restore · **⬆ Import** · Calibration Editor · Floor Plans · deleting rooms, floor maps or buildings · a building's picture. |
+| **View only** | Look. | Change anything. |
+
+A Scheduler's tablet also refuses these at the sync: if a room is deleted or a setting changed on a Scheduler login, the app puts it back and the status pill says *"↩ This login can't delete rooms or change settings — … put back"*. A merge is not a delete and goes through.
+
+Admin sign-in needs two-step verification. You will never handle either step.
+
+### 3.4 The status pill (sign-in sites)
+
+A small pill on the screen shows the sync state. Read it before and after real work.
+
+| Pill says | Meaning |
+|---|---|
+| **☁ Saved to your organization** | Everything on this device is uploaded. Safe to stop. |
+| **☁ Saving…** | Uploading now. Wait. |
+| **📴 Offline — your work is saved on this device and uploads when you're back online** | No connection. Keep working; nothing is lost. |
+
+Tap the pill to see who is signed in and as what, "Last in step with your organization: …", **✓ Ready to work offline on this device**, and (Admin only) **＋ Add a teammate**.
+
+### 3.5 Two tablets at once, and offline
+
+- Both people can edit at the same time. Changes are combined **room by room and field by field** roughly every 8 seconds — nobody is asked "mine or theirs". If both change the very same field, the device that is syncing keeps its own value.
+- A tablet with no signal keeps working for as long as needed and uploads by itself when it reconnects.
+- **Do not sign out while the pill says anything other than "Saved to your organization".** Signing out removes the workspace from the device; unsent work would be lost (the app shows a hard "STOP — … NOT been uploaded" warning first — treat it as a no).
+- Floor maps, Scope and the Calibration Editor's drawings travel only from an Admin device. When a Scheduler merges rooms, the rooms travel and every device redraws its own floor map to match.
+
+### 3.6 On an iPad
+
+There is no store download. In Safari: Share → **Add to Home Screen**, then always open OpsMatrix **from the icon** and sign in there. The icon keeps its own copy of the data, separate from Safari. Wait for **✓ Ready to work offline** before relying on it without signal.
+
+---
+
+## 4. How the screens are laid out
+
+- **Left menu** — every section, on every hub page. On a phone it becomes a strip you slide with a thumb.
+- **‹ Back** — the blue bubble at the top left goes to the exact screen you were on before. Use it instead of the browser's back button.
+- **Tabs** across the top of a section (for example *Explorer | Room List | Map View | Calibration Editor | Floor Plans* in Max Space).
+- **Building first** — when more than one building has floor maps, every map page first asks **"Which building?"**. Pick a building tile; the choice sticks as you move between pages. The building's name sits at the top right of the map with a **change** link. Floors of that building are listed beside the map.
+- **The map** — rooms are outlines you tap. Each shows its number and a line like `420 ft² · 12m` (size and cleaning minutes).
+  - **＋ / －** zoom, **⤢** fit the whole floor, **3D / 2D** switch the view. Pinch and drag work on a tablet.
+  - Tapping a room opens its **side panel** on the right (on a phone it slides up from the bottom). **✕** closes it.
+  - The **legend** is at the bottom left; on Max Schedules you can tap a schedule in it.
+- **Saving** — almost everything saves the moment you change it. The room panel in Max Space has a **Save** button that reads **✓ Saved** when there is nothing waiting; closing the panel or switching rooms saves too.
+
+---
+
+## 5. The ideas everything is built on
+
+### 5.1 Where a room lives
+
+**Account** (the hospital system) → **Building** → **Floor** → **Department** → **Room**.
+
+### 5.2 What a room carries
+
+| Detail | Notes |
+|---|---|
+| Room number, Room name | Separate boxes. From CAD they arrive as drawn ("PAT TLT"). |
+| **Room type** | Picked from the approved list — 71 types in 18 groups (Patient Care, Clinical, Surgical, Imaging, Laboratory, Clinical Support, Administrative, Staff Amenities, Food Services, Circulation, Public / Spiritual, Retail, Wellness, Storage & Supply, Restroom, Waste & Utilities, Specialty, General), then "Added by you", then "Not on the approved list" (7 older types). The room type decides how the room is timed and how often it is cleaned. |
+| **Floor type** | Exactly three choices: **Carpet**, **Hard floor — finished**, **Hard floor — unfinished**. Blank means missing. CAD files carry no floor type, so every CAD room starts without one. |
+| Square feet | From the file where the file has it. |
+| Fixtures | Sinks, toilets and the like. Counted and exported; they do not add time today. |
+| Department | A name. Departments also have a color on the maps. |
+| Priority | 1 — top priority · 2 — standard · 3 — low. Kept on the room and in Excel exports. |
+| Cleanable | Ticked = counts toward the EVS workload. Mechanical, electrical, shafts and the like are not cleanable. |
+| Tasks this room needs | See 5.3. |
+| Notes | Show wherever the room appears, including while scheduling. |
+
+A room **"Needs attention"** (red in Max Space's Map View) when a required detail is missing — most often the floor type, sometimes the number or name.
+
+### 5.3 Tasks and minutes
+
+- **General Clean** is the standard clean. Every room type has a formula for it — usually *square feet ÷ a rate* (for example a Patient Room at 2,150 sq ft per hour). Floor type does **not** change General Clean, and there is no minimum.
+- General Clean is made of **steps** (by default Trash Pull, Mopping on hard floors, Vacuuming on carpet). The steps share the room's one General Clean time; a step that is part of General Clean adds no time of its own. Printed schedules list the steps, never the words "General Clean".
+- **Extras** are tasks outside General Clean (High Dusting, Spot Mopping, Surface Wiping, or anything created in Scope). Each adds its own time.
+- **Floor-care tasks** — Machine Scrubbing, Dust Mopping, Burnishing, Machine Sweeping, Machine Carpet Cleaning (shown with 🧽). These are **only ever scheduled in Max Floor Care**, never on a cleaning schedule.
+- **↻ End-of-day round** — a task marked this way in Scope is done on a return visit after all the rooms.
+- In pickers, **•** means "automatic for this room type or floor type" and **✓ in General Clean** means the task is already covered.
+- To see exactly why a room has its minutes, open it in Max Space → Map View and read **"Why N min"** at the bottom of the panel. It lists every line of the sum.
+
+**No per-room time overrides exist.** A room that needs more time gets an extra task. A kind of room that is always different gets its own room type (Scope → **Duplicate type**).
+
+### 5.4 Who cleans a room
+
+- A **room** owns the list of tasks it needs.
+- A **schedule** owns which of those tasks it does in that room.
+- The **first schedule** a room is added to takes the General Clean. A second schedule can take the remaining tasks (for example High Dusting). A room on two schedules is drawn **striped** in both colors.
+- Only one schedule can hold a room's General Clean. Adding the room to another schedule *as its main clean* moves it.
+- **⚠** on a room or in **⚠ Unassigned Tasks** means the room needs work that nobody is scheduled to do.
+
+### 5.5 Shifts, breaks and how full a schedule is
+
+- Shifts are set in Admin Settings → **Shifts** (defaults: 1st 7:00 AM–3:30 PM · 2nd 4:00 PM–12:30 AM · 3rd 11:00 PM–7:30 AM).
+- Each shift has its own break and lunch, set in Scope (defaults: a 20-minute break and a 30-minute unpaid lunch).
+- **Breaks come out of the shift's hours** whether paid or not. A schedule card reads like **`416m of 460m`** — room minutes so far, out of the shift's minutes with every break taken off. **Use that number on the card; do not work out capacity yourself.**
+
+---
+
+## 6. Max Space — the room inventory
+
+Menu → **Max Space**. Tabs: **Explorer · Room List · Map View · Calibration Editor · Floor Plans**. Top right: **⬆ Import** and **＋ Add Room** (and **🚙 Rover Mode** on Map View).
+
+### 6.1 Explorer
+
+- One tile per building: floors, rooms, total area, and **⚠ N rooms missing details**.
+- **🖼 Picture** on a tile sets the building's picture (Admin).
+- **✕** on a tile **deletes the whole building** — its floor maps, rooms, and their places on every schedule. Two confirmations. Admin only. Never do this without Josh's explicit yes.
+- Tap a building → its floors → a floor's departments → the rooms. The trail at the top (**All buildings › Building › Floor**) steps back.
+- **🔎 Search every room — number, name, department…** finds a room anywhere.
+
+### 6.2 Room List
+
+- Filters: **Building, Floor, Department, Room type, Floor type, Priority**, plus a search box. The line under the filters says "N of M rooms".
+- Tap a column heading to sort.
+- Columns: Room, Name, Department, Room type, Floor type, Fixtures, Sq ft, Priority, Cleanable (a tick box you can change in place). **📝** beside a number means the room has a note.
+- At the end of each row: **✏** edit (opens the full editor) · **⧉** *duplicate this room* · **✕** delete (Admin).
+  - Careful: **⧉ in the Room List duplicates a room. ⧉ Merge on the map joins rooms.** Same symbol, different jobs.
+
+### 6.3 Map View
+
+The floor map, colored by how complete each room is: **Room data complete** or **Needs attention** (red).
+
+Above the map: **🏷 Departments · ⧉ Merge · ⎘ Clone · ✎ Rename**, and two pickers — **Room type** and **Task** — that fade every room that does not match, so you can see, say, all the Exam Rooms on a floor.
+
+**Tap a room** to open its panel:
+
+- **Room number, Room name, Room type, Floor type, Square feet, Priority, Cleanable, Department, Fixtures, Vacuum days/week.**
+- **Tasks this room needs** — tap a task to add or remove it. General Clean is always there where the type has one.
+- **Why N min** — the full sum for this room.
+- **open the full editor →** for notes and everything in one form.
+- **Save** / **✓ Saved**.
+
+Changing the room type brings that type's automatic tasks. Changing the floor type swaps the floor's automatic tasks (mopping ↔ vacuuming) and leaves hand-made changes alone. Schedules the room is on follow along by themselves.
+
+### 6.4 ＋ Add Room
+
+A form: Building, Floor, Department, Room number, Room name, room type, floor type, Fixtures, Square feet, Priority, Cleanable, tasks, Notes → **Add room**. A room added this way has no outline on the map until a floor plan carries it.
+
+### 6.5 🏷 Departments
+
+1. Tap **🏷 Departments**. The map recolors by department; the legend lists them ("No department yet" for the rest).
+2. Tap every room that belongs together (they show white stripes; the bar counts "N picked").
+3. Type or pick the department name, tap the color dot to choose its color.
+4. **✓ Assign N rooms**. Repeat for the next department. **Done** leaves.
+
+On the Max Schedules map, **🏛 Dept outlines** draws one border around each department's rooms.
+
+### 6.6 ⧉ Merge — several rooms become one
+
+Use it when the drawing split one real space into pieces (corridor segments, a suite drawn as two rooms).
+
+1. Tap **⧉ Merge**. The bar says *"Tap the room that stays, then each room to add to it"*.
+2. Tap the room that **stays**. It keeps its number, name, type and schedule places.
+3. Tap each room to add. Each tap merges at once: square feet are added together, the outline becomes one shape, the other room disappears from every list, and schedules that had it now have the room that stays. The first room stays picked, so a long corridor is one tap per piece.
+4. **↶ Undo** takes back the last merge. **✕ Start over** (or tapping the first room again) lets you pick a different room to stay. **Done** leaves.
+
+What you may see:
+
+- *"…It goes all the way around other rooms — those stay their own rooms"* — normal for a corridor that loops a block of rooms. The rooms inside are untouched and still tappable.
+- *"⚠ A and B don't share a wall on this map, so they can't be drawn as one shape."* or *"Another room sits between A and B…"* with **⧉ Merge anyway** — tap it if they really are one space. They become one room in all the data; on the map each keeps its shape and a thin line joins them.
+- Rooms on different floors or different floor maps cannot be merged at all.
+
+Merging cannot be un-done later except by **↶ Undo** right away, so confirm the list of rooms with Josh before a long merge session, and back up first.
+
+### 6.7 ⎘ Clone — copy details from one room onto others
+
+1. Tap **⎘ Clone**. Tap the room to copy **from**.
+2. The bar shows what will copy, each with a tick: **Room type, Floor type, Fixtures** are on by default; **Department, Priority, Cleanable, Tasks, Notes** are off until you tick them. The room number, name and square feet never copy.
+3. Tap each room to copy **onto**. Every tap copies at once.
+4. **Copy from another room** changes the source. **↶ Undo** puts the last room back. **Done** leaves.
+
+This is the fastest way to give a wing of identical rooms their floor type.
+
+### 6.8 ✎ Rename — rename many rooms by rule
+
+A side panel with three numbered steps:
+
+1. **Which rooms?** — *This floor* or *Whole building*; one room type or *Every room type*; and a tick for *Only rooms whose name looks unfinished* (blank, the number again, codes, dotted abbreviations like "PAT. RM."). Untick it to include names like "PAT TLT".
+2. **What should the name be?** — *The room's type* ("Patient Room") · *The room's type + its number* · *New letters + number + an ending you choose* (a letters table turns a prefix like FPKb into PKT; the ending can be the current name, the type shortened, the type in full, or nothing) · *My own pattern…*
+3. **Check, then rename** — the panel says "N rooms will change" and why any are left alone. The rooms that will change are outlined on the map; tap one to leave it out, tap any other room to add it. Then **✓ Rename**. **Undo** puts everything back.
+
+Nothing changes until **✓ Rename** is tapped.
+
+### 6.9 Compass and 3D
+
+- The round compass button at the top left of the map (Max Space and Rover only) sets how the map faces: **As drawn**, **North up**, or **Turns with me** (uses the device's compass). A plan does not know where north is, so each building is set once per device with **Set north for <building>…**.
+- **3D** shows the floor as raised blocks. Taps work the same. **2D** goes back.
+
+### 6.10 Floor Plans tab
+
+Opens the older floor-plan screen in Classic (Admin only). You rarely need it; plans are managed through **⬆ Import** and the **Calibration Editor**.
+
+---
+
+## 7. Rover Mode — validating rooms on a walk
+
+Max Space → Map View → **🚙 Rover Mode**. Full screen, made for walking a floor with an iPad and speaking each room's details.
+
+### 7.1 The screen
+
+- Tap a room → its card opens with six boxes: **ROOM NUMBER, ROOM NAME, ROOM TYPE, FLOOR TYPE, FIXTURES, DEPARTMENT**, a big **🎤** button, and **✓ Confirm — save this room**.
+- Map colors: green = **Validated this walk**, teal = **Data complete**, amber ⚠ = **Still needs details**.
+- **⎘ Clone** works here too. **📍 My location** — tap it, then tap the plan to drop a YOU pin (moved by hand as you walk). **✓ Save & Exit** leaves; every confirmed room is already saved.
+- A room saves when you say or tap confirm, tap the next room, tap ✕, or tap Save & Exit.
+
+### 7.2 Speaking
+
+Say **what it is, then the answer**:
+
+| Say | Result |
+|---|---|
+| "room number L one two three" | Room number **L123** (letters and digits said right after "room number" become one code) |
+| "room name elevator three" | Room name **Elevator 3** |
+| "room type office" | Room type Office |
+| "floor type carpet" | Floor type Carpet ("tile", "VCT", "concrete", "unfinished"… are understood) |
+| "two fixtures" / "zero fixtures" | Fixtures |
+| "department imaging" | Department — once a room with it is confirmed, it sticks for every room after, until a new one is said (a room that already has a department keeps its own) |
+| "confirm" or "save it" | Saves the room |
+| "next" or "looks good" | Saves too, but only at the end of a sentence that carried a room detail |
+| "undo" or "scratch that" (or **↩ Undo**) | The card goes back to before the last sentence |
+| "clear" (or "start over", "reset") | Empties the card |
+| "cancel" | Closes the card and throws away this room's unsaved changes — the only way out of a room that does not save |
+
+- Several details fit in one breath: "room number 102 room type office floor type carpet two fixtures confirm".
+- The quick form also works: "102 office Dr Smith's office carpet zero fixtures".
+- If a detail is said twice, the last one counts. After saying just "room name" you have about 12 seconds to say the name.
+- The card shows **Heard: "…"** so a mishearing is visible.
+- The mic turns itself off after **15 quiet seconds** — tap **🎤** to talk again. Tick **Keep listening** to leave it on.
+- Tapping into a box to type **pauses** the mic ("Paused while you type"); tap 🎤 or anywhere off the box to bring it back.
+
+### 7.3 If you cannot speak (an AI agent usually cannot)
+
+- Type straight into the six boxes and tap **✓ Confirm — save this room**; or
+- Tap **⌨️ Or say it with the keyboard's mic**, type a sentence exactly as it would be spoken ("room number 102 floor type carpet"), tap **✓ Use it**, then send "confirm" the same way. It goes through the same reader as speech.
+
+### 7.4 When the mic misbehaves
+
+- An amber box under 🎤 says what is wrong and lists the steps: Dictation switched off on the device, the microphone blocked, voice that won't stay on, or no sound reaching it. Read the box to Josh word for word.
+- The keyboard-mic box (7.3) always works as a way round.
+- **📋 Mic acting up? Copy what the mic heard** copies the device's own record. Ask Josh to tap it and send the text to the developer session — do not try to interpret it yourself.
+
+---
+
+## 8. Bringing floors in — ⬆ Import and the Calibration Editor
+
+**⬆ Import** (Max Space, Admin only) opens **"Upload space data"** with four choices.
+
+### 8.1 🗂 CAD floor with room data (.omfloor or DXF) — the normal road
+
+For a floor file from the team's CAD converter (`.omfloor`) or a CAD drawing that carries its rooms (`.dxf`). No AI. Every outline, number, name and square foot comes from the file.
+
+1. Fill in **Account** (the hospital system), **Building** and **Floor**. All three are required and decide where the floor files itself — spell the building exactly as it already exists, or a second building is created.
+2. **Choose the floor file**.
+3. The **Calibration Editor** opens with every room drawn and filled in. Check the drawing.
+4. **🚀 Ship to Max Space**.
+5. **Open the plan** to see it on the map.
+
+Good to know:
+
+- A **.dwg** will not import. It must be saved as DXF or run through the converter first. Ask Josh for the converted file.
+- Room types the app does not recognise from the CAD wording arrive blank ("Needs review") on purpose.
+- Every CAD room arrives **without a floor type**, so the whole floor starts red. Fix with the room panel, ⎘ Clone or Rover.
+- If rooms with the same building, floor and room number already exist (say, from a room list), the plan **attaches to them** instead of making duplicates.
+
+### 8.2 🗺 Floor plan — picture or PDF
+
+- **Full product:** asks whether the sizes are printed on the plan. *Yes* → the AI reads rooms, numbers and sizes and the editor opens filled in. *No* → the AI draws the rooms, then you correct and calibrate.
+- **Schedules edition (the live sites):** there is no AI. The picture opens in the Calibration Editor and the rooms are **traced by hand** (8.5). Prefer a CAD file whenever one exists.
+
+### 8.3 📊 Room list — Excel, CSV or raw data
+
+Opens a file picker (`.xlsx .xlsm .xls .csv .tsv`). A spreadsheet of rooms becomes rooms in Max Space with no floor map.
+
+- The importer finds the header row and the right columns itself, including which square-footage column is the filled one.
+- Room types are matched to Scope's types; anything unsure is left for review, never guessed.
+- A department comes from the department columns, or from the cost center when there are none.
+- Re-importing the **🔁 Re-import file** (section 13.2) updates the same rooms, never duplicates them, and never overwrites a newer manual edit.
+- The result screen ends with **Open the rooms**.
+
+### 8.4 ⚡ magicplan export — DXF + CSV
+
+Opens a file picker for the two files of a magicplan laser scan (`.dxf` and `.csv` together). Rooms are detected and drawn exactly.
+
+### 8.5 The Calibration Editor
+
+Reached during an import, or from Max Space → **Calibration Editor** (the list of every plan built there; **✏ Edit** reopens one).
+
+- **Toolbar:** ↩ Undo / ↪ Redo · ☝ Select · ✏ Trace · ⬒ Reshape · ⧉ Merge · ⌖ Snap · ✕ Delete · ▣ All.
+  - **Trace** draws a room; it snaps to the walls in the picture.
+  - **Reshape** shows pins on the selected room: square handles slide a whole edge; round pins move a corner; double-click an edge adds a pin, double-click a pin removes it.
+  - **Merge** joins two touching rooms (square feet are added when sizes came from the file).
+  - **Snap** seats the selection on the nearest walls and lines shared edges up with the neighbours.
+- **When sizes came from the file** (CAD, `.omfloor`, or a plan read with sizes): check, edit, then **🚀 Ship to Max Space**. There is no measuring step.
+- **When there are no sizes** (a bare picture): **✓ Finish editing** → pick up to three rooms whose real size you know and type each one's measurement → **📏 Measure all rooms** → fill in details (number, name, room type, floor type, fixtures, department) → **🚀 Ship to Max Space**.
+- Blank rooms may ship; they land in Max Space flagged for validation.
+- **Re-shipping after a remodel lands on the same rooms**, so schedules and history are kept: moved shapes update in place, new shapes become new rooms, deleted shapes leave their rooms in the list without a drawing.
+
+---
+
+## 9. Max Schedules — building the cleaning schedules
+
+Menu → **Max Schedules**. Tabs: **Map · Rooms · Schedules**, plus **⚠ Unassigned Tasks**.
+
+### 9.1 Make a schedule
+
+Schedules tab, top row: type a name ("East Wing — Daily"), pick the **shift**, optionally a **worker** ("Worker — add later (optional)" is fine — printed sheets never show a name), pick a **color**, tap **Create schedule**. Schedules are numbered 101, 102, … in the order they are made.
+
+You can also make one from a room's panel on the map: **＋ Add to schedule** → **＋ Make a new schedule…**.
+
+### 9.2 Put rooms on it — on the map (the usual way)
+
+- Schedules tab → **🗺 Edit on map** on the schedule's card; or on the Map tab, tap the schedule in the legend.
+- The bar reads **✏ Editing <schedule> — click rooms to add/remove · other schedules show lighter in their colors**, with the live total (`20m of 460m`) and a bar.
+- **Tap a room to add it; tap it again to take it off.** Rooms are cleaned in the order they were tapped.
+- Adding a room that another schedule was cleaning moves its General Clean to this schedule.
+- **Done** leaves editing.
+
+Build a route a person can walk: start at one end of a wing and tap neighbours in order. Unless Josh says otherwise, leave these off an ordinary daily housekeeping schedule: corridors and hallways, stairwells, elevators, shafts, roofs, shell space, and mechanical / electrical / data rooms (floor-crew or non-daily work), and ask before adding any single room that takes more than about 45 minutes. Stop when the card is close to full; do not go over.
+
+### 9.3 The Map tab
+
+- Filters: **Schedule**, **Coverage** (*Unscheduled rooms · Has unscheduled tasks · Fully scheduled*), **Shift**, **Room type**, **Task**, and **🏛 Dept outlines**.
+- Room colors: the schedule's color; grey = **Unscheduled**; stripes = on two schedules; **⚠** = something this room needs is not scheduled.
+- **Tap a room** (when not editing a schedule) for its panel:
+  - The header line (type · size · floor · how often) and **edit room details →** (jumps to Max Space with the room open).
+  - Notes on the room.
+  - **This room needs — tap a task to take it off this room or put it back.** General Clean's steps with their minutes; a tapped-off step is struck through. Extras can be removed; **+ task** buttons add one.
+  - 🧽 *Waiting on a Max Floor Care schedule: …* when floor-care work is not yet booked.
+  - **Who cleans this room** — each schedule and what it does there. **＋ Add to schedule** lists the schedules in their colors; tap one to add the room.
+
+### 9.4 The Rooms tab — scheduling from a list
+
+Filters (Building, Floor, search, **Only rooms nobody cleans yet**), **＋ New schedule…**, and one row per room: what it **needs** (⚠ on anything unscheduled), which **schedules** it is on (✕ removes it from one), and **＋ Add to…** to put it on another. Same rules as the map.
+
+### 9.5 ⚠ Unassigned Tasks
+
+Lists every room with work nobody is scheduled to do. Tap one to open it on the map. Floor-care items here are fixed in Max Floor Care, not here.
+
+### 9.6 A schedule's card (Schedules tab)
+
+- **Title line** — number · name, shift · worker, `Xm of Ym`, hours. The color dot changes the color.
+- **🖨 Print schedule · ⬇ Client schedule export · ⬇ Fill sample template** (or one button per saved client template) **· 🗺 Edit on map · ✕** (delete the schedule — ask first).
+- **▸ Breaks — …** opens this schedule's own breaks: switch one off, move its start, change its length. Changes here touch only this schedule; standard times are set in Scope. A break outside the shift's hours is skipped.
+- **S M T W T F S** day buttons, **hours**, and a **break schedule** picker — used by the client export.
+- **Cleaned in this order** — the numbered rooms with their tasks and minutes; **↑ ↓** fix a mis-tap.
+- **＋ Add non-space task (discharges…)** — pick the task, then how many. Time multiplies out, qualifiers included (5 discharges × (40 + 5 travel) = 225 minutes).
+- The **↻ end-of-day round** appears as its own block when the schedule has any.
+
+### 9.7 The checkbox above the cards
+
+**Include proprietary details when printing or exporting — times, estimated minutes.** Off by default ("kept back until a contract is signed"). Off: the printed sheet hides the time column and estimated minutes, and the client Excel shows "—" for minutes. Leave it **off** unless Josh says otherwise. (The five-sheet Schedules export in 13.2 always carries its timing.)
+
+---
+
+## 10. Printing and exporting a schedule
+
+### 10.1 🖨 Print schedule
+
+Opens a preview: *"This is exactly what prints. Two pages: the room list, and your area on the floor plan."*
+
+- **Page 1 — DAILY HOUSEKEEPING SCHEDULE:** shift, hours, date, unit, building; the cleaning procedure (when switched on in Scope); **ROOM CLEANING — IN ORDER** (#, room number, name, type, tasks for this clean, a DONE box); breaks and lunch in their place; the end-of-day round. Footer: "For Internal Use Only".
+- **Page 2 — YOUR AREA:** the floor plan with this schedule's rooms highlighted and numbered in order.
+- No employee name and no OpsMatrix branding appear anywhere on the sheet.
+- The bar has the proprietary checkbox, **🖨 Print**, and **⬇ Save as PDF**. Save as PDF builds the file; a second button then appears — **📤 Print or save the PDF** on an iPad (the share sheet: Print, Save to Files, AirDrop, Mail) or **⬇ Download the PDF** on a computer. The two taps are on purpose.
+- In the home-screen app the plain 🖨 Print button is not shown; use Save as PDF.
+- **← Back** returns to the schedules.
+
+### 10.2 ⬇ Client schedule export
+
+Downloads **"<number name> — client schedule.xlsx"**: one row per stop in cleaning order — Stop #, Room Number, Room Name, Room Type, Square Feet, Cleaning Tasks, Priority, Est. Minutes, Schedule #, Schedule, Shift, Hours, Building, Floor, Department — then the end-of-day round's return visits.
+
+### 10.3 Client templates
+
+**⬇ Fill sample template** fills the bundled sample layout. In the full product, Admin Settings → Exporting → **Schedule templates** can take a client's own sheet and add a button with its name to every schedule card; reading a new template needs the AI, so new templates cannot be added on the live sites.
+
+---
+
+## 11. Max Floor Care, Max Sanitation, Max Policing
+
+All three build a route on the map and **ship it into Max Schedules** as a finished schedule. They never count as a room's cleaning.
+
+### 11.1 Max Floor Care (tabs: Daily Schedules · Projects)
+
+**Daily Schedules** opens straight into the builder:
+
+1. **Schedule name**, **Shift**, **Technicians** (1–4), and an employee for each tech (or "assign employee later").
+2. **Select equipment** — for each of the five floor-care tasks, tap its tile and pick the maker and model, or leave "Scope rate". The machine's rate prices that task on this schedule. Every stop includes 2 minutes of setup, no stop is under 3 minutes, and a maker's "maximum" speed is scheduled at 67%.
+3. Pick who you are placing for (**For: Tech 1**) and optionally one task.
+4. **🗺 Map / ☰ List** — colored rooms have floor-care work; grey rooms are not selectable. Tap rooms in running order. A room's card shows **Needs** and **Does not need**. Dust Mopping and Machine Sweeping are the same pass done two ways: booking one removes the other.
+5. Watch **THIS SCHEDULE** on the right for each tech's hours.
+6. **✓ Confirm — ship to Max Schedules**.
+
+**☰ All floor-care schedules** lists the ones already built; **＋ Build Floor Care Schedule** starts another.
+
+**Projects** is a month calendar. **＋ Add Project** → the kind of work (Carpet Extraction, Scrub, Scrub & Recoat, Strip & Refinish, Miscellaneous), hours × team members, a note, the room → then tap the date.
+
+### 11.2 Max Sanitation — the soiled-utility run
+
+1. **Route name** and **Shift**.
+2. **📍 Drop the sanitation dock pin**, then tap where the dock is on the plan.
+3. Tap soiled utility rooms in running order (only soiled utility / soiled hold rooms can be tapped). Tap a room twice and it is visited twice. **⏎ Return to dock** adds an unload mid-route.
+4. The route is priced by real distance on the plan: 250 ft per minute walking, 3 minutes per pickup, 4 minutes per dock unload; the trip home is always included.
+5. **✓ Ship to Max Schedules**. **Start over** clears it.
+
+One floor per route. If the plan has no scale the app says so instead of inventing distances.
+
+### 11.3 Max Policing — the porter round
+
+Only lobbies, restrooms, waiting areas and corridors can be tapped. Tap the same space again to add another pass (three passes a day = three stops). **✓ Ship to Max Schedules**. The fuller frequency model is not built yet.
+
+---
+
+## 12. Scope — the rulebook (Admin only)
+
+Menu → **Scope**. Everything that decides how long a room takes lives here. **A change here re-times every room and every schedule in the workspace at once** — back up first and change only what Josh asked for.
+
+From top to bottom:
+
+1. **📋 Set up Scope from an intake form** — choose the `.html` intake form a facility filled in. Every change is shown before anything is saved.
+2. **General Clean — what it includes** — the account's one list of steps. Ticked = part of General Clean (no extra time). Unticked = an extra that adds its own time wherever a room carries it.
+3. **Room types** — one card per type, grouped under the same 18 headings as the pickers. On a card:
+   - **How often** (7x / week … Monthly, As needed) and the **ISSA match**; **Reset to ISSA** puts the industry rate back.
+   - **How it is timed:** *Timed by size* · *fixed minutes per room* · *fixed minutes + size* · *by its tasks* · *No General Clean — à la carte* (the extras are the whole job).
+   - **General Clean = [fixed] + sq ft ÷ [rate] [unit]** with a live example ("Your typical 142 sq ft Patient Room = 3.9 min").
+   - **General Clean includes** — follows the account's list, or is changed for this type only.
+   - **Extras every <type> gets** — **＋ extra…** adds a task to every room of the type.
+   - **Check the numbers** — a line such as "3 rooms of this type · typical 142 sq ft → 4 min · sizes 72–420 sq ft …" and a list of rooms whose size or time does not fit the rest. Use it to find mistakes.
+   - **Duplicate type** copies a type to make a variant. **✕** deletes it.
+   - **Add room type** at the bottom.
+4. **Space tasks (Cleaning · Floor care)** — each task's rate (minutes per square feet, or flat minutes), **Floor care only**, **Automatic on every room with** [Carpet / Hard floor — finished / Hard floor — unfinished] **except** [room types], **how often**, and **↻ End-of-day round**. **Create space task** adds one.
+5. **Non-space tasks** — work that is not a room (Discharges, Day Porter, Cart Setup, Cart Teardown): minutes each, **＋ qualifier…**, and when it happens (*Any time · Start of shift · End of shift*). **Create non-space task**.
+6. **Non-space task qualifiers** — add-ons per occurrence. **Travel time** (5 minutes) is built in. **Add qualifier**.
+7. **Cleaning procedure** — the numbered steps printed above the room list, with **Print the procedure on schedules**, ↑ ↓ and **Add step**. The built-in steps are an example and print labeled as one.
+8. **Break and lunch times** — each row: name, **on** [every shift / 1st / 2nd / 3rd Shift], **starts at**, **for N min**, **Unpaid**. **Add break**.
+9. **Break schedules** — named sets of break and lunch windows used by the client export. **+ Break, + Lunch, Add break schedule**.
+10. **Reset to healthcare standards** — puts the whole rulebook back to its defaults. Never without Josh's explicit yes and a backup.
+11. **Data backup** — **💾 Download backup** saves everything (rooms, plans, schedules, rules, floor care) as one file. **Restore from a backup…** replaces what is on the device with the file — and, on a sign-in site, that then uploads to the organization. Treat Restore as the most dangerous button in the app.
+
+---
+
+## 13. Workload Intelligence, Exporting, Admin Settings, Max Team
+
+### 13.1 Workload Intelligence (Admin) — how much work the building is
+
+- **Overview** — Estimated FTE Requirement, daily and weekly hours, Model Coverage (the share of square footage classified well enough to calculate), cleanable / non-cleanable / unresolved areas, FTE by department, hours by floor.
+- **Space Validation** — counts of what is missing (Needs review, Missing floor type, Missing square feet, No department assigned…), a searchable table, and multi-select to set room type, floor type, cleanability or department on many rooms at once. Approvals are remembered so the next import classifies itself.
+- **Workload Breakdown** — System → Building → Floor → Department → Room. Tap a room for the full plain-English sum.
+- **Assumptions** — the numbers the engine uses: productive minutes per shift (with a **Use N** button that takes Scope's figure) and shifts per week per full-time employee. *Estimated FTE = weekly workload minutes ÷ (productive minutes × shifts per week).*
+
+### 13.2 Exporting (Admin)
+
+1. **What do you want to export?** — Building, Floor, Department, Room. The line underneath confirms ("Exporting: Everything — 4 rooms, 654 sq ft").
+2. **Pick the format:**
+   - **📄 Data export — Excel** — one row per room: Building, Floor, Department, Room Number, Room Name, Room Type, Floor Type, Fixtures, Square Feet, Priority.
+   - **🔁 Re-import file — Excel** — the same rooms in OpsMatrix's own import layout. Uploaded back through ⬆ Import it updates the same rooms and never overwrites a newer manual edit.
+   - **🗓 Schedules export — Excel** — five sheets of raw rows (Schedules, Room Stops, Task Minutes, Schedule Tasks, Breaks): everything another system needs to re-create the schedules.
+3. **Schedule templates** — see 10.3.
+
+For a complete copy of the workspace use Scope → **Data backup**, not these.
+
+### 13.3 Admin Settings (Admin; a Classic page)
+
+Tabs: **Shifts · Scope · Exporting · Workload Intelligence · Training · Account · Data** (and **＋ add a teammate** on the sign-in sites).
+
+- **Shifts** — each shift's name, start, end, code, target hours, and whether it is active. These hours drive every schedule's capacity and the printed times.
+- **Account** — Organization Name (written into client exports when set) and Default Campus Name.
+- **Data** — **Export JSON**, **Import JSON**, **Clear All Data**. Prefer Scope → Data backup. **Never tap Clear All Data.**
+- **Training** — huddle topics for the Dashboard (full product only).
+
+### 13.4 ＋ Add a teammate (Admin, sign-in sites)
+
+Status pill → **＋ Add a teammate**: their name, email, **Scheduler** or **View only**, a suggested password → **Create login**. The card shows the email and password **once**. Josh does this himself — you must not see or carry the password. Changing a password, removing a teammate or changing a role is not in the app yet.
+
+### 13.5 Max Team (a Classic page)
+
+The roster by shift. **Add Employee** and **Import Roster**. Schedules can name a worker from this list; printed sheets never show the name.
+
+---
+
+## 14. Pages that exist only in the full product
+
+Not on the live sign-in sites. You may meet them on the no-sign-in site or a local run.
+
+- **Dashboard** — a day-at-a-glance page with reminders.
+- **Max Calendar, Max Inspections, Max Logs, Max Reports, Max Notes** — management pages from the older app. Floor Care projects also appear on the calendar.
+- **Ask Max** — an AI assistant (chat and voice) that can read and change data. It needs an API key or the organization's AI service. Do not use it for client work unless Josh asks.
+
+---
+
+## 15. Step-by-step playbooks
+
+### A. Bring in a new floor from CAD (Admin)
+
+1. Back up (Scope → Data backup → 💾 Download backup).
+2. Max Space → Explorer: read the exact spelling of the building if it already exists.
+3. **⬆ Import → 🗂 CAD floor with room data**. Type Account, Building, Floor. Choose the file.
+4. In the Calibration Editor, look the floor over: rooms where they should be, numbers present.
+5. **🚀 Ship to Max Space → Open the plan**.
+6. Report: rooms imported, rooms with no number, rooms with no room type, and that all need a floor type.
+
+### B. Validate a floor
+
+1. Max Space → Map View, pick the building and floor. Count the red rooms (Explorer shows "⚠ N rooms missing details").
+2. **Names:** ✎ Rename with "Only rooms whose name looks unfinished" → check the preview → ✓ Rename.
+3. **Room types:** use the Room type picker to find rooms with no type; set each in the room panel, or set one and ⎘ Clone it onto the identical rooms.
+4. **Floor types:** set one room of each kind, then ⎘ Clone (Floor type ticked) onto the rest. Only use values Josh gave you or that were recorded on the walk.
+5. **Corridors and split rooms:** ⧉ Merge (playbook C).
+6. **Departments:** 🏷 Departments (playbook D).
+7. Re-check: Map View should show no red; Workload Intelligence → Space Validation should show zeros for Needs review, Missing floor type and Missing square feet.
+8. Report what is still missing and why.
+
+### C. Merge a floor's corridors into one
+
+1. Back up. Agree with Josh which pieces are one corridor.
+2. Map View → **⧉ Merge** → tap the piece that should keep its number → tap each other piece, working outward so each one touches what is already merged.
+3. If a piece is refused for not touching, look at the map: if it really is the same corridor, **⧉ Merge anyway**.
+4. After each tap read the green line (the new square footage). **↶ Undo** immediately if a wrong room went in.
+5. **Done**. Tap a room inside the loop to confirm it is still its own room.
+
+### D. Assign departments
+
+Map View → **🏷 Departments** → tap the rooms → name and color → **✓ Assign N rooms** → repeat → **Done**. Check with **🏛 Dept outlines** on the Max Schedules map.
+
+### E. Build the schedules for a floor
+
+1. Make sure the floor is validated (playbook B) — schedules built on blank rooms have wrong minutes.
+2. Max Schedules → Schedules → create one schedule per worker-shift (name, shift, color).
+3. **🗺 Edit on map** → tap rooms in walking order until the card is nearly full (`Xm of Ym`) → **Done**.
+4. Repeat for the next schedule.
+5. Map tab → Coverage → **Unscheduled rooms**: nothing that should be cleaned daily should be left grey.
+6. **⚠ Unassigned Tasks**: clear what belongs to cleaning schedules; floor-care items go to Max Floor Care.
+7. Add non-space tasks (discharges, cart setup) on each card where Josh wants them.
+8. Report each schedule: number, name, rooms, minutes of minutes.
+
+### F. Print or save schedules
+
+Schedules tab → **🖨 Print schedule** → check the proprietary box is as Josh wants → **⬇ Save as PDF** → **📤 Print or save the PDF** / **⬇ Download the PDF**. Repeat per schedule. Report the file names.
+
+### G. Hand data to someone else
+
+- Rooms: Exporting → narrow the selection → **📄 Data export**.
+- One schedule for a client: the card's **⬇ Client schedule export**.
+- Every schedule for another system: Exporting → **🗓 Schedules export**.
+
+### H. Back up, and restore
+
+- Back up: Scope → Data backup → **💾 Download backup**. Tell Josh the file name.
+- Restore: only on Josh's explicit instruction, after a fresh backup of the current state, and after reading him the warning that it replaces everything on the device.
+
+### I. A day with no signal
+
+Before leaving signal: pill says **☁ Saved to your organization** and, opened, **✓ Ready to work offline**. Work normally. Back in signal: wait for **☁ Saved to your organization** before closing or signing out.
+
+---
+
+## 16. What the messages mean, and what to do
+
+| You see | Meaning | Do this |
+|---|---|---|
+| Rooms red on Max Space's map / "Needs attention" | A required detail is missing, usually floor type. | Open the room; fill what you were given; report the rest. |
+| ⚠ on a room in Max Schedules | It needs a task nobody is scheduled to do. | Open it; add it to a schedule, or take the task off if Josh says it is not needed. |
+| 🧽 "Waiting on a Max Floor Care schedule: …" | Floor-care work is not booked. | Build it in Max Floor Care. |
+| "A and B don't share a wall on this map, so they can't be drawn as one shape." (or "Another room sits between A and B…") + **⧉ Merge anyway** | The two rooms cannot be drawn as one outline. | Merge anyway only if they are truly one space. |
+| "This device couldn't save the merge (it's out of storage space), so nothing changed." | The device is full. | Stop. Tell Josh; nothing was half-done. |
+| "↩ This login can't delete rooms or change settings — … put back" | A Scheduler login tried something only Admin may do. | Nothing was lost. Ask the Admin to do it. |
+| **📴 Offline — …** | No connection. | Keep working. Do not sign out. |
+| "STOP — … NOT been uploaded" on sign-out | There is unsent work. | Cancel. Get a connection and wait for "Saved to your organization". |
+| "Which building?" on a map page | More than one building has floor maps. | Tap the building. |
+| A map page is empty for a building | Its rooms came from a room list with no floor plan. | Normal. Use Room List; a plan can be attached later. |
+| A button named in this guide is missing | Your login may not use it, or the page is not in this edition. | Check 3.2 and 3.3; tell Josh. |
+| Rover: an amber box under 🎤 | The device's voice service has a problem. | Read Josh the steps in the box; use the keyboard-mic box meanwhile. |
+| A .dwg file is refused | DWG is not readable. | Ask for the DXF or the converted `.omfloor`. |
+
+---
+
+## 17. Appendix for agents that drive a browser by script
+
+Prefer the screens. This section is for getting to the right place and reading results reliably.
+
+### 17.1 Addresses
+
+| Address (after the site) | Screen |
+|---|---|
+| `maps.html` | Max Schedules — Map |
+| `maps.html#tab-rooms` · `#tab-schedules` | Max Schedules — Rooms · Schedules |
+| `maps.html#spaces` | Max Space — Explorer |
+| `maps.html#spaces?view=list` · `?view=map` · `?view=studio` | Room List · Map View · Calibration Editor |
+| `maps.html#scope` · `#workload` · `#exporting` | Scope · Workload Intelligence · Exporting |
+| `maps.html#floorcare` · `#sanitation` · `#policing` | The three route engines |
+| `classic.html` | Classic (Max Team, Admin Settings; in the full product also the Dashboard) |
+| `classic.html?demo=1` | Loads the made-up demo hospital — **no-sign-in builds only; never where real work lives** |
+
+A change of only the part after `#` does not reload the page; reload if you need a clean state (an open dialog otherwise stays open).
+
+### 17.2 Things that hold still on the page
+
+- Rooms on a map: `g.proom path` (in list order). The selected room's group has class `sel`.
+- The room side panel: `aside.pro-side`. Dialogs: `.pro-modal`. The building chooser: `.bcard`.
+- Merge bar: `.mergebar`. Rename panel: `.renamepanel`. Rover: `.rover`. Print preview: `.printwrap` with pages `.printpage`.
+- Buttons are best found by their visible words, exactly as written in this guide.
+- The map is an SVG that zooms and pans; to tap a room, use the room path's on-screen box, not plan coordinates.
+
+### 17.3 Where the data sits (browser storage)
+
+| Key | Holds |
+|---|---|
+| `opsmatrix_v7` | Rooms (`spaces`), schedules, employees, shifts, settings |
+| `opsmatrix_v7_plans` | Floor maps |
+| `opsmatrix_fusion_rules` | Scope's rulebook |
+| `opsmatrix_fusion_nonspace` | Non-space tasks on schedules |
+| `opsmatrix_fusion_floorcare` | Floor-care schedules and projects |
+| `opsmatrix_fusion_routes` | Sanitation and policing routes |
+| `opsmatrix_fusion_planstudio` | The Calibration Editor's saved drawings |
+| `opsmatrix_fusion_aliases` | Remembered room-name → type approvals |
+
+**Reading these to count or check is fine. Writing them directly is not**, on any site where real work lives: on a sign-in site a direct write uploads to the whole organization, skips every check the screens make, and cannot be undone. The one exception is the local, offline way of working described in `OPERATOR.md`, with a backup taken first.
+
+A browser you start yourself has its own empty storage. It does not see what Josh's browser holds. On a sign-in site the data arrives after sign-in (which Josh does); on a no-sign-in site it arrives only by **Restore from a backup…**.
+
+### 17.4 Checking your own work
+
+After any change, re-read the screen: the "N of M rooms" line, the schedule card's `Xm of Ym`, the green ✓ line in a bulk tool, the status pill. Report those numbers.
+
+---
+
+## 18. Known limits — say these plainly when they matter
+
+- **No real iPad or live sign-in was used to write this guide.** It comes from the code and from running the full product locally on 2026-12-09. Wording on the live sites can differ slightly where the AI is switched off.
+- **Undo is one step deep** and only on the device that made the change. An undone merge brings the rooms back everywhere, but another device that had already redrawn its floor picture may keep showing the merged shape.
+- **Overlapping wall lines on CAD floors** are how the map is drawn today (each room draws its own walls). They do not stop merging.
+- **CAD names and types stay as drawn** until someone renames or types them; CAD has no floor type.
+- **Fixtures do not add time** yet.
+- **Max Policing** has no frequency model yet; passes are added by tapping again.
+- **Teammates:** creating a login is in the app; changing a password or role, or removing someone, is not.
+- **Client schedule templates** cannot be added on the live sites (that step used the AI).
+- **Classic's own room form** offers an older, shorter list of room types — set room types in the hub's panels instead.
+- **Rover's voice** depends on the device's own speech service; when it mishears, the card shows what it heard, and Undo fixes it.
