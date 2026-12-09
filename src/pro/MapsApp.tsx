@@ -223,9 +223,12 @@ export function MapsApp() {
   // merge (Josh, 2026-10-22): ⧉ Merge in Max Space's Map View — tap the room that stays, then
   // the room right next to it, and they are one room in all the data (mergeRooms.ts). Undo is
   // there right after, until anything else changes.
+  // (2026-12-09: the room that stays STAYS picked, so a floor's corridors go in one tap each; a
+  // merge that wraps around other rooms is allowed; rooms that can't be drawn as one shape can be
+  // merged anyway — `force` on the note is that offer.)
   const [mergeMode, setMergeMode] = useState(false);
   const [mergeFirst, setMergeFirst] = useState<string | null>(null);
-  const [mergeNote, setMergeNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [mergeNote, setMergeNote] = useState<{ ok: boolean; text: string; force?: { keep: string; other: string } } | null>(null);
   const [mergeUndo, setMergeUndo] = useState<{
     after: ClassicData; data: ClassicData; plans: boolean;
     routes: RouteStore | null; floorCare: FcStore | null; sets: StudioSet[];
@@ -322,14 +325,17 @@ export function MapsApp() {
   // the floor map and the Calibration Editor's drawing — or nothing changes and the note says why
   const roomName = (sp: ClassicSpace) =>
     String(sp.roomNumber ?? "").trim() || String(sp.roomName ?? "").trim() || "the room";
-  const mergeInto = (keepId: string, otherId: string) => {
+  const mergeInto = (keepId: string, otherId: string, force = false) => {
     const routesBefore = loadRoutes(), floorCareBefore = loadFloorCare(), setsBefore = loadStudioSets();
     const work: MergeStores = {
       data: JSON.parse(JSON.stringify(data)),
       routes: loadRoutes(), floorCare: loadFloorCare(), sets: loadStudioSets()
     };
-    const res = mergeRooms(work, keepId, [otherId], rules);
-    if (!res.ok) { setMergeNote({ ok: false, text: res.reason }); return; }
+    const res = mergeRooms(work, keepId, [otherId], rules, undefined, { force });
+    if (!res.ok) {
+      setMergeNote({ ok: false, text: res.reason, force: res.canForce ? { keep: keepId, other: otherId } : undefined });
+      return;
+    }
     try {
       saveClassic(work.data);
       if (res.plansChanged) localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(work.data.plans));
@@ -355,11 +361,14 @@ export function MapsApp() {
       floorCare: res.floorCareChanged ? floorCareBefore : null,
       sets: setsBefore.filter((s) => res.setsChanged.some((c) => c.id === s.id))
     });
-    setMergeFirst(null);
+    // the room that stays stays picked: the next tap adds the next room to it
+    setMergeFirst(keepId);
     setMergeNote({
       ok: true,
       text: `${res.merged.map(roomName).join(", ")} merged into ${roomName(res.keep)} — one room now, ` +
-        `${Math.round(Number(res.keep.squareFeet) || 0).toLocaleString()} sq ft`
+        `${Math.round(Number(res.keep.squareFeet) || 0).toLocaleString()} sq ft` +
+        (res.apart ? ". They aren't next to each other, so a thin line joins the two shapes"
+          : res.wraps ? ". It goes all the way around other rooms — those stay their own rooms" : "")
     });
   };
   const undoMerge = () => {
@@ -594,7 +603,7 @@ export function MapsApp() {
               🏷 Departments
             </button>
           )}
-          {tab === "spaces" && spacesView === "map" && can(role, "delete-spaces") && (
+          {tab === "spaces" && spacesView === "map" && can(role, "merge-spaces") && (
             <button className={"pbtn small" + (mergeMode ? " primary" : "")}
               title="Tap the room that stays, then the room right next to it — they become one room everywhere"
               onClick={() => {
@@ -688,9 +697,18 @@ export function MapsApp() {
                 {mergeNote && (
                   <em className={mergeNote.ok ? "mergeok" : "mergewarn"}>{mergeNote.ok ? "✓ " : "⚠ "}{mergeNote.text}</em>
                 )}
+                {mergeNote?.force && (() => {
+                  const f = mergeNote.force;
+                  return (
+                    <>
+                      <span>Merge anyway? They become one room in all the data; on the map each keeps its shape, with a thin line between them.</span>
+                      <button className="pbtn small primary" onClick={() => mergeInto(f.keep, f.other, true)}>⧉ Merge anyway</button>
+                    </>
+                  );
+                })()}
                 {first
-                  ? <span>⧉ <b>{roomName(first)}</b> stays — now tap the room right next to it</span>
-                  : <span>⧉ Tap the room that stays, then the room right next to it</span>}
+                  ? <span>⧉ <b>{roomName(first)}</b> stays — tap each room to add to it</span>
+                  : <span>⧉ Tap the room that stays, then each room to add to it</span>}
                 {mergeUndo && mergeUndo.after === data && (
                   <button className="pbtn small" onClick={undoMerge}>↶ Undo</button>
                 )}
@@ -795,7 +813,7 @@ export function MapsApp() {
               if (tab === "spaces" && mergeMode) {
                 if (!sp) return;
                 if (!mergeFirst) { setMergeFirst(sp.id); setMergeNote(null); return; }
-                if (sp.id === mergeFirst) { setMergeFirst(null); return; }
+                if (sp.id === mergeFirst) { setMergeFirst(null); setMergeNote(null); return; }
                 mergeInto(mergeFirst, sp.id);
                 return;
               }

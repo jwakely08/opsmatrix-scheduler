@@ -8,10 +8,13 @@
 //   • SIGN-IN build: the signed-in profile's role decides.
 //       director   = ADMIN      everything.
 //       supervisor = SCHEDULER  the day's work — room details, Rover, Clone, Rename, departments,
-//                               schedules and routes, printing, exporting a schedule. NOT Scope,
-//                               Admin Settings, Workload Intelligence, Exporting setup, backup or
-//                               restore; NOT uploading, re-drawing or deleting a floor plan; NOT
-//                               deleting or merging rooms, floors or buildings.
+//                               MERGING rooms on the map (Josh, 2026-12-09: "They've been trained
+//                               how to use merge, so they should at least be able to use it" —
+//                               it is part of validating space), schedules and routes, printing,
+//                               exporting a schedule. NOT Scope, Admin Settings, Workload
+//                               Intelligence, Exporting setup, backup or restore; NOT uploading,
+//                               re-drawing or deleting a floor plan; NOT deleting rooms, floors or
+//                               buildings.
 //       staff      = VIEW ONLY  looks, changes nothing.
 //
 // THREE LAYERS, on purpose: the screens leave out what a role can't do (this file's `can`); the sync
@@ -30,11 +33,12 @@ export type AccountRole = "owner" | "director" | "supervisor" | "staff";
 export type Ability =
   | "settings"       // Scope, Admin Settings, Workload Intelligence, Exporting setup, backup / restore
   | "floorplans"     // upload, re-draw (Calibration Editor) or delete a floor plan
-  | "delete-spaces"  // delete or merge rooms, floors, buildings
+  | "delete-spaces"  // delete rooms, floors, buildings
+  | "merge-spaces"   // ⧉ Merge on the map: two rooms become one (a room goes, but nothing is lost)
   | "rooms"          // room details, Rover, Clone, Rename, departments, add a room
   | "schedules";     // schedules, routes, who cleans what
 
-const SCHEDULER: readonly Ability[] = ["rooms", "schedules"];
+const SCHEDULER: readonly Ability[] = ["rooms", "schedules", "merge-spaces"];
 
 export function can(role: AccountRole, what: Ability): boolean {
   if (role === "owner" || role === "director") return true;
