@@ -5,10 +5,10 @@
 // duplicate/edit/delete on every row and NO scheduling controls (scheduling
 // lives in Max Schedules, full stop). Writes go through classicStore on this
 // separate document, so Classic's save effect can never clobber them.
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   syncSpaceMinutes, refreshScheduleCoverage, spaceIncomplete, spacePriority, deleteSpace, duplicateSpace,
-  deleteBuilding, buildingFootprint,
+  deleteBuilding, buildingFootprint, applyRoomPatch, fixtureChoices, notCleaned,
   FLOOR_TYPES, PRIORITIES, PRIORITY_NUM, PRIORITY_WORD,
   type ClassicData, type ClassicSpace, type Priority
 } from "./classicStore";
@@ -17,11 +17,13 @@ import {
   BUILDING_PRESETS, buildingArtMap, buildingArtUrl, setBuildingArt, fileToBuildingArt
 } from "./buildingArt";
 import {
-  autoTasksFor, tasksAfterFloorChange, typeIdFromLabel, isCarpet, spaceCleanability, includedTasksFor, type Rules
+  autoTasksFor, tasksAfterFloorChange, typeIdFromLabel, typeIdFromLabelStrict, requiredTasks, isCarpet,
+  spaceCleanability, includedTasksFor, type Rules
 } from "./rules";
 import { hasGeneralClean } from "./rules";
 import { useCan } from "./roleContext";
 import { RoomTypeOptions } from "./RoomTypeOptions";
+import { DeptSelect, FixtureSelect, LazySelect, VacuumDaysSelect } from "./fieldSelects";
 
 const fmt = (n: number) => Math.round(n).toLocaleString();
 
@@ -53,7 +55,7 @@ function shortFloor(v: string | undefined): string {
 }
 
 export function PriorityChip({ p }: { p: Priority }) {
-  return <span className={"priochip " + p.toLowerCase()} title={PRIORITY_WORD[p]}>{PRIORITY_NUM[p]}</span>;
+  return <span className={"priochip " + p.toLowerCase()} aria-label={PRIORITY_WORD[p]}>{PRIORITY_NUM[p]}</span>;
 }
 
 // ── the room editor (add + edit) ────────────────────────────────────────────
@@ -153,9 +155,8 @@ export function RoomEditor({ data, rules, space, onClose, commit }: {
               <datalist id="re-floors">{opts((s) => s.floor).map((b) => <option key={b} value={b} />)}</datalist>
             </label>
             <label className="pfield">Department
-              <input list="re-depts" value={String(draft.department ?? "")}
-                onChange={(e) => set({ department: e.target.value })} />
-              <datalist id="re-depts">{opts((s) => s.department).map((b) => <option key={b} value={b} />)}</datalist>
+              <DeptSelect value={draft.department} options={opts((s) => s.department)}
+                onChange={(v) => set({ department: v })} />
             </label>
           </div>
         )}
@@ -188,8 +189,7 @@ export function RoomEditor({ data, rules, space, onClose, commit }: {
 
         <div className="prow">
           <label className="pfield">Fixtures <small>sinks, toilets…</small>
-            <input type="number" min={0} value={Number(draft.fixtureCount) || 0}
-              onChange={(e) => set({ fixtureCount: Number(e.target.value) || 0 })} />
+            <FixtureSelect value={draft.fixtureCount} onChange={(n) => set({ fixtureCount: n ?? 0 })} />
           </label>
           <label className="pfield">Square feet
             <input type="number" min={0} value={Number(draft.squareFeet) || 0}
@@ -197,8 +197,7 @@ export function RoomEditor({ data, rules, space, onClose, commit }: {
           </label>
           {isCarpet(draft.floorType) && (
             <label className="pfield accent">Vacuum days/week
-              <input type="number" min={1} max={7} value={Number(draft.vacuumDaysPerWeek) || 5}
-                onChange={(e) => set({ vacuumDaysPerWeek: Math.max(1, Math.min(7, Number(e.target.value) || 5)) })} />
+              <VacuumDaysSelect value={draft.vacuumDaysPerWeek} onChange={(n) => set({ vacuumDaysPerWeek: n })} />
             </label>
           )}
         </div>
@@ -264,8 +263,44 @@ export function RoomEditor({ data, rules, space, onClose, commit }: {
 }
 
 // ── the room table (shared by Room List and Explorer's room level) ─────────
+// EVERY FIELD IS EDITED RIGHT IN THE ROW (Josh, 2026-12-09: "in the list views I want all fields
+// editable … fixtures, room type, all drop-down selections instead of typing values in"). What can
+// be picked is a drop-down; only the number, the name and the measured square feet are typed, and
+// they save on Enter or on leaving the box. ✏ still opens the full editor (tasks, notes).
 
 type SortField = "roomNumber" | "roomName" | "department" | "roomType" | "floorType" | "fixtureCount" | "squareFeet" | "priority";
+
+/** rows drawn at a time — a hospital has thousands of rooms, and an iPad should not carry them all at once */
+const ROWS_AT_A_TIME = 200;
+
+/** a typed cell: it keeps what is being typed to itself, and saves on Enter or on leaving the box */
+function CellText({ value, onCommit, label, placeholder, numeric }: {
+  value: string;
+  onCommit: (v: string) => void;
+  label: string;
+  placeholder?: string;
+  numeric?: boolean;
+}) {
+  const [text, setText] = useState<string | null>(null); // null = not being edited
+  const cancel = useRef(false);
+  return (
+    <input className={"cellin" + (numeric ? " num" : "")} aria-label={label} placeholder={placeholder}
+      inputMode={numeric ? "decimal" : undefined} enterKeyHint="done" autoCapitalize="off" autoCorrect="off"
+      value={text ?? value}
+      onFocus={(e) => { setText(value); if (numeric) e.currentTarget.select(); }}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        const v = (text ?? value).trim();
+        if (!cancel.current && text !== null && v !== value.trim()) onCommit(v);
+        cancel.current = false;
+        setText(null);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") { cancel.current = true; e.currentTarget.blur(); }
+      }} />
+  );
+}
 
 function RoomTable({ data, rules, rows, showDept, commit, onEdit }: {
   data: ClassicData;
@@ -277,9 +312,14 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit }: {
 }) {
   const [sortF, setSortF] = useState<SortField>("roomNumber");
   const [sortD, setSortD] = useState<1 | -1>(1);
+  const [showing, setShowing] = useState(ROWS_AT_A_TIME);
   const mayDelete = useCan("delete-spaces"); // deleting rooms is the admin's (accountRole.ts)
+  const mayEdit = useCan("rooms");           // a view-only login reads the list, changes nothing
 
-  const sorted = useMemo(() => {
+  // The ORDER is worked out when the list or the sort changes — not on every edit — so a row does
+  // not jump away from under the finger the moment its name or type is changed.
+  const idsKey = rows.map((r) => r.id).join("|");
+  const order = useMemo(() => {
     const val = (sp: ClassicSpace): string | number => {
       if (sortF === "priority") return PRIORITIES.indexOf(spacePriority(sp));
       if (sortF === "fixtureCount" || sortF === "squareFeet") return Number(sp[sortF]) || 0;
@@ -289,8 +329,18 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit }: {
       const av = val(a), bv = val(b);
       if (typeof av === "number" && typeof bv === "number") return (av - bv) * sortD;
       return String(av).localeCompare(String(bv), undefined, { numeric: true }) * sortD;
-    });
-  }, [rows, sortF, sortD]);
+    }).map((r) => r.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idsKey, sortF, sortD]);
+  useEffect(() => { setShowing(ROWS_AT_A_TIME); }, [idsKey, sortF, sortD]);
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const sorted = order.map((id) => byId.get(id)).filter((r): r is ClassicSpace => Boolean(r));
+  const page = sorted.slice(0, showing);
+
+  const deptOptions = useMemo(
+    () => [...new Set((data.v7.spaces ?? []).map((s) => String(s.department ?? "").trim()).filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+    [data.v7.spaces]);
 
   const th = (f: SortField, label: string, cls = "") => (
     <th className={cls + " sortable"} onClick={() => {
@@ -300,106 +350,211 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit }: {
   );
 
   const act = (sp: ClassicSpace, mut: (d: ClassicData) => void) => commit(mut);
+  const patch = (sp: ClassicSpace, p: Partial<ClassicSpace>) => commit((d) => { applyRoomPatch(d, rules, sp.id, p); });
 
   return (
-    <div className="wi-tablewrap">
-      <table className="wi-table rooms">
-        <thead>
-          <tr>
-            {th("roomNumber", "Room")}
-            {th("roomName", "Name")}
-            {showDept && th("department", "Department")}
-            {th("roomType", "Room type")}
-            {th("floorType", "Floor type")}
-            {th("fixtureCount", "Fixtures", "num")}
-            {th("squareFeet", "Sq ft", "num")}
-            {th("priority", "Priority")}
-            <th>Cleanable</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((sp) => {
-            const issues = spaceIncomplete(sp, rules);
-            const clean = spaceCleanability(rules, sp);
-            return (
-              <tr key={sp.id} className={issues.length ? "warn" : ""}>
-                <td><b>{String(sp.roomNumber ?? "") || "—"}</b>{hasNote(data, sp) && <span className="noteflag" title="Has a note"> 📝</span>}</td>
-                <td>{String(sp.roomName ?? "") || <em className="dim">—</em>}</td>
-                {showDept && <td>{String(sp.department ?? "") || <em className="dim">—</em>}</td>}
-                <td>{String(sp.roomType ?? "") || <em className="dim">pick…</em>}</td>
-                <td className={sp.floorType ? "" : "misscell"}>{shortFloor(sp.floorType)}</td>
-                <td className="num">{Number(sp.fixtureCount) || 0}</td>
-                <td className="num">{fmt(Number(sp.squareFeet) || 0)}</td>
-                <td><PriorityChip p={spacePriority(sp)} /></td>
-                <td className="cleancell">
-                  <input type="checkbox" checked={clean !== "Non-cleanable"}
-                    title={clean === "Needs review" ? "Needs review — set the room type" : clean}
-                    onChange={(e) => act(sp, (d) => {
-                      const t = (d.v7.spaces ?? []).find((s) => s.id === sp.id);
-                      if (!t) return;
-                      t.cleanability = e.target.checked ? "Cleanable" : "Non-cleanable";
-                      syncSpaceMinutes(t, rules);
-                      refreshScheduleCoverage(d, rules, [t.id]);
-                    })} />
-                </td>
-                <td className="rowacts">
-                  <button className="pbtn small" title="Edit" onClick={() => onEdit(sp)}>✏</button>
-                  <button className="pbtn small" title="Duplicate" onClick={() => act(sp, (d) => { duplicateSpace(d, sp.id); })}>⧉</button>
-                  {mayDelete && (
-                    <button className="pbtn small danger" title="Delete" onClick={() => {
-                      if (confirm(`Delete ${sp.roomNumber || sp.roomName || "this room"}? It comes off every schedule too.`)) {
-                        act(sp, (d) => deleteSpace(d, sp.id));
-                      }
-                    }}>✕</button>
+    <>
+      <div className="wi-tablewrap">
+        <table className={"wi-table rooms" + (mayEdit ? " editable" : "")}>
+          <thead>
+            <tr>
+              {th("roomNumber", "Room")}
+              {th("roomName", "Name")}
+              {showDept && th("department", "Department")}
+              {th("roomType", "Room type")}
+              {th("floorType", "Floor type")}
+              {th("fixtureCount", "Fixtures", "num")}
+              {th("squareFeet", "Sq ft", "num")}
+              {th("priority", "Priority")}
+              <th>Cleanable</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {page.map((sp) => {
+              const issues = spaceIncomplete(sp, rules);
+              const clean = spaceCleanability(rules, sp);
+              const typeId = typeIdFromLabelStrict(rules, String(sp.roomType ?? "")) ?? "";
+              const typeShown = typeId ? (rules.roomTypes.find((rt) => rt.id === typeId)?.label ?? String(sp.roomType))
+                : String(sp.roomType ?? "").trim() ? String(sp.roomType) + " (?)" : "— pick room type —";
+              const fixtures = Math.round(Number(sp.fixtureCount) || 0);
+              const floorMissing = !sp.floorType && issues.includes("floor type");
+              const note = hasNote(data, sp) && <span className="noteflag" aria-label="Has a note"> 📝</span>;
+              return (
+                <tr key={sp.id} className={issues.length ? "warn" : ""}>
+                  {mayEdit ? (
+                    <>
+                      <td className="c-num"><span className="cellrow">
+                        <CellText label="Room number" placeholder="number" value={String(sp.roomNumber ?? "")}
+                          onCommit={(v) => patch(sp, { roomNumber: v })} />{note}
+                      </span></td>
+                      <td className="c-name"><CellText label="Room name" placeholder="name" value={String(sp.roomName ?? "")}
+                        onCommit={(v) => patch(sp, { roomName: v })} /></td>
+                      {showDept && (
+                        <td className="c-dept"><DeptSelect lazy value={sp.department} options={deptOptions}
+                          onChange={(v) => patch(sp, { department: v })} /></td>
+                      )}
+                      <td className="c-type">
+                        <LazySelect label="Room type" value={typeId} shown={typeShown}
+                          className={typeId ? "" : "miss"}
+                          onChange={(v) => {
+                            if (v === typeId) return;
+                            patch(sp, { roomType: rules.roomTypes.find((rt) => rt.id === v)?.label ?? "" });
+                          }}>
+                          {() => (<>
+                            <option value="">{typeId ? "— no room type —" : typeShown}</option>
+                            <RoomTypeOptions rules={rules} />
+                          </>)}
+                        </LazySelect>
+                      </td>
+                      <td className="c-floor">
+                        <select aria-label="Floor type" className={floorMissing ? "miss" : ""} value={String(sp.floorType ?? "")}
+                          onChange={(e) => patch(sp, { floorType: e.target.value })}>
+                          <option value="">— pick —</option>
+                          {FLOOR_TYPES.map((f) => <option key={f} value={f}>{shortFloor(f)}</option>)}
+                          {sp.floorType && !FLOOR_TYPES.includes(String(sp.floorType)) &&
+                            <option value={String(sp.floorType)}>{String(sp.floorType)}</option>}
+                        </select>
+                      </td>
+                      <td className="c-fix">
+                        <LazySelect label="Fixtures" value={String(fixtures)} shown={String(fixtures)}
+                          onChange={(v) => patch(sp, { fixtureCount: Number(v) || 0 })}>
+                          {() => fixtureChoices(fixtures).map((n) => <option key={n} value={n}>{n}</option>)}
+                        </LazySelect>
+                      </td>
+                      <td className="c-sq"><CellText numeric label="Square feet" value={String(Number(sp.squareFeet) || 0)}
+                        onCommit={(v) => {
+                          const n = Number(v.replace(/,/g, ""));
+                          if (Number.isFinite(n) && n >= 0) patch(sp, { squareFeet: n });
+                        }} /></td>
+                      <td className="c-pri">
+                        <select aria-label="Priority" value={spacePriority(sp)}
+                          onChange={(e) => patch(sp, { priority: e.target.value as Priority })}>
+                          {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_WORD[p].replace(" priority", "").replace(" — ", " · ")}</option>)}
+                        </select>
+                      </td>
+                    </>
+                  ) : (
+                    <>
+                      <td><b>{String(sp.roomNumber ?? "") || "—"}</b>{note}</td>
+                      <td>{String(sp.roomName ?? "") || <em className="dim">—</em>}</td>
+                      {showDept && <td>{String(sp.department ?? "") || <em className="dim">—</em>}</td>}
+                      <td>{String(sp.roomType ?? "") || <em className="dim">—</em>}</td>
+                      <td className={floorMissing ? "misscell" : ""}>{shortFloor(sp.floorType)}</td>
+                      <td className="num">{fixtures}</td>
+                      <td className="num">{fmt(Number(sp.squareFeet) || 0)}</td>
+                      <td><PriorityChip p={spacePriority(sp)} /></td>
+                    </>
                   )}
-                </td>
-              </tr>
-            );
-          })}
-          {!sorted.length && <tr><td colSpan={showDept ? 10 : 9}><p className="pnote">No rooms match.</p></td></tr>}
-        </tbody>
-      </table>
-    </div>
+                  <td className="cleancell">
+                    <input type="checkbox" checked={clean !== "Non-cleanable"} disabled={!mayEdit}
+                      aria-label={"Cleanable" + (clean === "Needs review" ? " — needs review until the room type is set" : "")}
+                      onChange={(e) => patch(sp, { cleanability: e.target.checked ? "Cleanable" : "Non-cleanable" })} />
+                  </td>
+                  <td className="rowacts">
+                    {mayEdit && <button className="pbtn small" aria-label="Open the full editor — tasks and notes" onClick={() => onEdit(sp)}>✏</button>}
+                    {mayEdit && <button className="pbtn small" aria-label="Duplicate this room" onClick={() => act(sp, (d) => { duplicateSpace(d, sp.id); })}>⧉</button>}
+                    {mayDelete && (
+                      <button className="pbtn small danger" aria-label="Delete this room" onClick={() => {
+                        if (confirm(`Delete ${sp.roomNumber || sp.roomName || "this room"}? It comes off every schedule too.`)) {
+                          act(sp, (d) => deleteSpace(d, sp.id));
+                        }
+                      }}>✕</button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+            {!sorted.length && <tr><td colSpan={showDept ? 10 : 9}><p className="pnote">No rooms match.</p></td></tr>}
+          </tbody>
+        </table>
+      </div>
+      {sorted.length > page.length && (
+        <div className="morerows">
+          <span>Showing the first {fmt(page.length)} of {fmt(sorted.length)} rooms.</span>
+          <button className="pbtn small" onClick={() => setShowing(showing + ROWS_AT_A_TIME)}>Show {Math.min(ROWS_AT_A_TIME, sorted.length - page.length)} more</button>
+          <button className="pbtn small" onClick={() => setShowing(sorted.length)}>Show all</button>
+        </div>
+      )}
+    </>
   );
 }
 
 // ── Room List: every room, filterable, sortable ─────────────────────────────
 
-export function RoomListView({ data, rules, commit, onEdit }: {
+/** the filter choice "this field is empty" */
+const NOT_SET = "\u0000none";
+const NO_FILTERS = { building: "", floor: "", dept: "", rtype: "", ftype: "", pri: "", show: "", task: "" };
+export type RoomListFilters = typeof NO_FILTERS;
+
+/** does this room pass the Room List's filters? (the search box is separate) */
+export function roomMatchesFilters(sp: ClassicSpace, f: RoomListFilters, rules: Rules): boolean {
+  const is = (v: unknown, want: string) => (want === NOT_SET ? !String(v ?? "").trim() : String(v ?? "").trim() === want);
+  if (f.building && !is(sp.building, f.building)) return false;
+  if (f.floor && !is(sp.floor, f.floor)) return false;
+  if (f.dept && !is(sp.department, f.dept)) return false;
+  if (f.rtype && !is(sp.roomType, f.rtype)) {
+    // the same type under an older wording still counts
+    const want = f.rtype === NOT_SET ? null : typeIdFromLabelStrict(rules, f.rtype);
+    if (!want || typeIdFromLabelStrict(rules, String(sp.roomType ?? "")) !== want) return false;
+  }
+  if (f.ftype && !is(sp.floorType, f.ftype)) return false;
+  if (f.pri && spacePriority(sp) !== f.pri) return false;
+  if (f.task && !requiredTasks(rules, sp).includes(f.task)) return false;
+  if (f.show === "attention" && !spaceIncomplete(sp, rules).length) return false;
+  if (f.show === "complete" && spaceIncomplete(sp, rules).length) return false;
+  if (f.show === "notcleaned" && !notCleaned(rules, sp)) return false;
+  if (f.show === "cleaned" && notCleaned(rules, sp)) return false;
+  return true;
+}
+
+export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTaken }: {
   data: ClassicData;
   rules: Rules;
   commit: (mut: (d: ClassicData) => void) => void;
   onEdit: (sp: ClassicSpace) => void;
+  /** filters handed over by the Map View's "☰ List these rooms" */
+  preset?: Partial<RoomListFilters> | null;
+  onPresetTaken?: () => void;
 }) {
   const spaces = data.v7.spaces ?? [];
-  const [f, setF] = useState({ building: "", floor: "", dept: "", rtype: "", ftype: "", pri: "" });
+  const [f, setF] = useState<RoomListFilters>(() => ({ ...NO_FILTERS, ...(preset ?? {}) }));
   const [q, setQ] = useState("");
+  const mayEdit = useCan("rooms");
+  useEffect(() => { if (preset) onPresetTaken?.(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const opts = (get: (sp: ClassicSpace) => unknown, pred?: (sp: ClassicSpace) => boolean) =>
     [...new Set(spaces.filter(pred ?? (() => true)).map((sp) => String(get(sp) ?? "").trim()).filter(Boolean))]
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const anyBlank = (get: (sp: ClassicSpace) => unknown) => spaces.some((sp) => !String(get(sp) ?? "").trim());
 
-  const rows = spaces.filter((sp) => {
-    if (f.building && String(sp.building ?? "").trim() !== f.building) return false;
-    if (f.floor && String(sp.floor ?? "").trim() !== f.floor) return false;
-    if (f.dept && String(sp.department ?? "").trim() !== f.dept) return false;
-    if (f.rtype && String(sp.roomType ?? "") !== f.rtype) return false;
-    if (f.ftype && String(sp.floorType ?? "") !== f.ftype) return false;
-    if (f.pri && spacePriority(sp) !== f.pri) return false;
+  // WHICH rooms are listed is worked out when a filter (or the search) changes — not on every
+  // edit: a room being fixed stays in front of you until you change the filter, even once it no
+  // longer matches (filter "Needs attention", pick the floor type, and the row is still there for
+  // its fixtures).
+  const fKey = JSON.stringify(f);
+  const ids = useMemo(() => spaces.filter((sp) => {
+    if (!roomMatchesFilters(sp, f, rules)) return false;
     if (q) {
       const hay = `${sp.roomNumber} ${sp.roomName} ${sp.department} ${sp.roomType}`.toLowerCase();
       if (!hay.includes(q.toLowerCase())) return false;
     }
     return true;
-  });
+  }).map((sp) => sp.id),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [fKey, q, spaces.length]);
+  const byId = new Map(spaces.map((sp) => [sp.id, sp]));
+  const rows = ids.map((id) => byId.get(id)).filter((sp): sp is ClassicSpace => Boolean(sp));
+  const sqft = rows.reduce((a, sp) => a + (Number(sp.squareFeet) || 0), 0);
 
-  const sel = (label: string, key: keyof typeof f, values: string[]) => (
+  const sel = (label: string, key: keyof RoomListFilters, values: string[], blank = false) => (
     <label className="psel">
       <span>{label}</span>
       <select value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })}>
         <option value="">All</option>
         {values.map((v) => <option key={v} value={v}>{v}</option>)}
+        {f[key] && f[key] !== NOT_SET && !values.includes(f[key]) && <option value={f[key]}>{f[key]}</option>}
+        {blank && <option value={NOT_SET}>(not set)</option>}
       </select>
     </label>
   );
@@ -411,21 +566,39 @@ export function RoomListView({ data, rules, commit, onEdit }: {
       <div className="pro-filters wrap">
         {sel("Building", "building", opts((s) => s.building))}
         {sel("Floor", "floor", opts((s) => s.floor, (s) => !f.building || String(s.building ?? "").trim() === f.building))}
-        {sel("Department", "dept", opts((s) => s.department, (s) => !f.building || String(s.building ?? "").trim() === f.building))}
-        {sel("Room type", "rtype", opts((s) => s.roomType))}
-        {sel("Floor type", "ftype", [...FLOOR_TYPES])}
+        {sel("Department", "dept", opts((s) => s.department, (s) => !f.building || String(s.building ?? "").trim() === f.building), anyBlank((s) => s.department))}
+        {sel("Room type", "rtype", opts((s) => s.roomType), anyBlank((s) => s.roomType))}
+        {sel("Floor type", "ftype", [...FLOOR_TYPES], anyBlank((s) => s.floorType))}
         <label className="psel"><span>Priority</span>
           <select value={f.pri} onChange={(e) => setF({ ...f, pri: e.target.value })}>
             <option value="">All</option>
             {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_WORD[p]}</option>)}
           </select>
         </label>
-        {anyF && <button className="pbtn small" onClick={() => { setF({ building: "", floor: "", dept: "", rtype: "", ftype: "", pri: "" }); setQ(""); }}>Clear</button>}
+        <label className="psel"><span>Task</span>
+          <select value={f.task} onChange={(e) => setF({ ...f, task: e.target.value })}>
+            <option value="">All</option>
+            {rules.tasks.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+          </select>
+        </label>
+        <label className="psel"><span>Show</span>
+          <select value={f.show} onChange={(e) => setF({ ...f, show: e.target.value })}>
+            <option value="">All rooms</option>
+            <option value="attention">Needs attention</option>
+            <option value="complete">Room data complete</option>
+            <option value="cleaned">Cleaned by EVS</option>
+            <option value="notcleaned">Not cleaned by EVS</option>
+          </select>
+        </label>
+        {anyF && <button className="pbtn small" onClick={() => { setF(NO_FILTERS); setQ(""); }}>Clear</button>}
       </div>
       {/* the search gets its own full row — big enough to see what you type */}
       <input className="wi-search wide" placeholder="🔎 Search rooms — number, name, department or type…"
         value={q} onChange={(e) => setQ(e.target.value)} />
-      <p className="pnote counts">{rows.length} of {spaces.length} rooms</p>
+      <p className="pnote counts">
+        {fmt(rows.length)} of {fmt(spaces.length)} rooms · {fmt(sqft)} ft²
+        {mayEdit ? " — change anything right in its row; it saves as you go." : ""}
+      </p>
       <RoomTable data={data} rules={rules} rows={rows} showDept commit={commit} onEdit={onEdit} />
     </div>
   );
