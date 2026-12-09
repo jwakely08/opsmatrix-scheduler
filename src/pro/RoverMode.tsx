@@ -41,6 +41,7 @@ import { RoverVoice, micHelp, type RecognizerLike, type VoiceState } from "./rov
 import { readFlag, writeFlag } from "./flags";
 import { useCloneMode, CloneBar } from "./CloneMode";
 import { RoomTypeOptions } from "./RoomTypeOptions";
+import { DeptSelect, FixtureSelect } from "./fieldSelects";
 
 type Shapes = Map<string, { pts: { x: number; y: number }[]; path: string; c: { x: number; y: number } }>;
 
@@ -181,7 +182,7 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
    */
   const saveOpen = useCallback((force = false): boolean => {
     const id = selRef.current;
-    if (!id) return false;
+    if (!id || leavingUnsavedRef.current) return false; // ✕ Cancel & Exit: the open room is left as it was
     // words said a moment ago that the mic hasn't handed over yet belong to this room
     voiceRef.current?.flush();
     // leaving a room saves what the walker typed or said there; ✓ Confirm saves the whole card
@@ -229,6 +230,18 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
     setTimeout(() => setFlash(""), 1400);
     return true;
   }, [commit, rules]);
+
+  /**
+   * ✕ Cancel & Exit (Josh, 2026-12-09: "the availability to cancel and exit without having to save
+   * and exit"): leave Rover and throw away what is on the open room's card. Rooms already saved on
+   * this walk (✓ Confirm, or left by tapping the next room) stay saved — they were saved then.
+   */
+  const leavingUnsavedRef = useRef(false);
+  const cancelAndExit = () => {
+    leavingUnsavedRef.current = true; // every way out saves (unmount, the page hiding) — not this one
+    voiceRef.current?.close(); // nothing said from here on is heard
+    onExit();
+  };
 
   /** close the open room's card — saving it, unless the walker said "cancel" */
   const closeRoom = useCallback((save = true) => {
@@ -510,6 +523,7 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
           }}>⎘ Clone</button>
         <button className={"pbtn small" + (placingMe ? " on" : "")}
           onClick={() => setPlacingMe(!placingMe)}>📍 My location</button>
+        <button className="pbtn" onClick={cancelAndExit}>✕ Cancel &amp; Exit</button>
         <button className="pbtn primary" onClick={() => { saveOpen(); onExit(); }}>✓ Save &amp; Exit</button>
       </header>
       {clone.on && <div className="rover-clone"><CloneBar clone={clone} rules={rules} /></div>}
@@ -633,25 +647,25 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
               </select>
             </label>
             <label>Fixtures
-              <input type="number" min={0} value={draft.fixtureCount ?? ""}
-                placeholder="0"
-                onChange={(e) => edit({ fixtureCount: e.target.value === "" ? undefined : Number(e.target.value) })} />
+              <FixtureSelect value={draft.fixtureCount} blank="— say or pick —"
+                onChange={(n) => edit({ fixtureCount: n })} />
             </label>
             <label>Department
-              <input list="rover-depts" value={draft.department ?? ""}
-                placeholder='say "department imaging"'
-                onChange={(e) => edit({ department: e.target.value || undefined })} />
-              <datalist id="rover-depts">
-                {deptOptions.map((d) => <option key={d} value={d} />)}
-              </datalist>
+              <DeptSelect value={draft.department} options={deptOptions} blank="— say or pick —"
+                onChange={(v) => edit({ department: v || undefined })} />
             </label>
           </div>
-          <button className="pbtn primary rover-confirm" onClick={confirmRoom}>
-            ✓ Confirm — save this room
-          </button>
+          <div className="rover-endrow">
+            <button className="pbtn primary rover-confirm" onClick={confirmRoom}>
+              ✓ Confirm — save this room
+            </button>
+            <button className="pbtn rover-cancel" onClick={() => closeRoom(false)}>
+              ✕ Cancel — don't save
+            </button>
+          </div>
           <small className="rover-say">Say what it is, then the answer: <b>“room number L 123”</b> · <b>“room name elevator 3”</b> · <b>“room type office”</b> · <b>“floor type carpet”</b> · <b>“2 fixtures”</b> · <b>“department imaging”</b> — then <b>“confirm”</b>. {keepMic
             ? "The mic stays on until you tap it."
-            : "The mic turns itself off after 15 quiet seconds — tap 🎤 to talk again."} Typing in a box pauses the mic; tap 🎤 (or anywhere off the box) and it's back. Got it wrong? Tap ↩ Undo or say “undo”. Changes save when you tap the next room, ✕, or Save &amp; Exit — say “cancel” to throw them away. The department sticks for every room after, until you say a new one.</small>
+            : "The mic turns itself off after 15 quiet seconds — tap 🎤 to talk again."} Typing in a box pauses the mic; tap 🎤 (or anywhere off the box) and it's back. Got it wrong? Tap ↩ Undo or say “undo”. Changes save when you tap the next room, the ✕ at the top of this card, or Save &amp; Exit. To throw them away: tap <b>✕ Cancel — don't save</b> (or say “cancel”) for this room, or <b>✕ Cancel &amp; Exit</b> to leave Rover without saving it — rooms you already saved on this walk stay saved. The department sticks for every room after, until you say a new one.</small>
           {micState !== "unsupported" && (
             <div className="rover-micfoot">
               <button className="rover-miclog" onClick={copyMicLog}>📋 Mic acting up? Copy what the mic heard</button>

@@ -216,21 +216,28 @@ Menu → **Max Space**. Tabs: **Explorer · Room List · Map View · Calibration
 
 ### 6.2 Room List
 
-- Filters: **Building, Floor, Department, Room type, Floor type, Priority**, plus a search box. The line under the filters says "N of M rooms".
+- Filters: **Building, Floor, Department, Room type, Floor type, Priority, Task, Show**, plus a search box. Department, Room type and Floor type also offer **(not set)** — the rooms where that field is empty. **Show** is: All rooms · **Needs attention** · Room data complete · Cleaned by EVS · **Not cleaned by EVS**. The line under the filters says "N of M rooms · total ft²".
 - Tap a column heading to sort.
-- Columns: Room, Name, Department, Room type, Floor type, Fixtures, Sq ft, Priority, Cleanable (a tick box you can change in place). **📝** beside a number means the room has a note.
-- At the end of each row: **✏** edit (opens the full editor) · **⧉** *duplicate this room* · **✕** delete (Admin).
+- **Every field is edited right in its row** (Admin and Scheduler; View only just reads). Columns: Room, Name, Department, Room type, Floor type, Fixtures, Sq ft, Priority, Cleanable.
+  - **Picked from a drop-down:** Department (the last choice, **＋ New department…**, turns into a box to name a new one), Room type, Floor type, Fixtures (0–40), Priority. **Ticked:** Cleanable.
+  - **Typed:** Room, Name and Sq ft — these save when you press Enter or leave the box. Escape throws the typing away.
+  - There is no Save button: a change is saved the moment it is made.
+  - A row you are working on **stays where it is** — it does not jump to a new place in the sort, and it stays listed even once it no longer matches the filter. Change a filter (or the sort) to refresh the list.
+  - A long list shows the first 200 rooms, then **Show 200 more** / **Show all** at the bottom.
+  - On a narrow screen the table slides sideways; the row's buttons stay pinned at the right.
+- **📝** beside a number means the room has a note.
+- At the end of each row: **✏** opens the full editor (tasks and notes live there) · **⧉** *duplicate this room* · **✕** delete (Admin).
   - Careful: **⧉ in the Room List duplicates a room. ⧉ Merge on the map joins rooms.** Same symbol, different jobs.
 
 ### 6.3 Map View
 
 The floor map, colored by how complete each room is: **Room data complete** or **Needs attention** (red). Rooms EVS does not clean are always "Room data complete" (5.2).
 
-Above the map: **🏷 Departments · ⧉ Merge · ⎘ Clone · ✎ Rename**, and two pickers — **Room type** and **Task** — that fade every room that does not match, so you can see, say, all the Exam Rooms on a floor.
+Above the map: **🏷 Departments · ⧉ Merge · ⎘ Clone · ✎ Rename**, and two pickers — **Room type** and **Task** — that fade every room that does not match, so you can see, say, all the Exam Rooms on a floor. With either picker set, **☰ List these N rooms** opens the Room List on exactly those rooms (same building, floor, room type and task), ready to edit.
 
 **Tap a room** to open its panel:
 
-- **Room number, Room name, Room type, Floor type, Square feet, Priority, Cleanable, Department, Fixtures, Vacuum days/week.**
+- **Room number, Room name, Room type, Floor type, Square feet, Priority, Cleanable, Department, Fixtures, Vacuum days/week.** Only the number, the name and the square feet are typed; everything else is picked (Fixtures 0–40; Department ends in **＋ New department…**).
 - **Tasks this room needs** — tap a task to add or remove it. General Clean is always there where the type has one.
 - **Why N min** — the full sum for this room.
 - **open the full editor →** for notes and everything in one form.
@@ -304,10 +311,11 @@ Max Space → Map View → **🚙 Rover Mode**. Full screen, made for walking a 
 
 ### 7.1 The screen
 
-- Tap a room → its card opens with six boxes: **ROOM NUMBER, ROOM NAME, ROOM TYPE, FLOOR TYPE, FIXTURES, DEPARTMENT**, a big **🎤** button, and **✓ Confirm — save this room**.
+- Tap a room → its card opens with six boxes: **ROOM NUMBER, ROOM NAME, ROOM TYPE, FLOOR TYPE, FIXTURES, DEPARTMENT** (the last four are drop-downs), a big **🎤** button, **✓ Confirm — save this room** and, beside it, **✕ Cancel — don't save**.
 - Map colors: green = **Validated this walk**, teal = **Data complete**, amber ⚠ = **Still needs details**.
 - **⎘ Clone** works here too. **📍 My location** — tap it, then tap the plan to drop a YOU pin (moved by hand as you walk). **✓ Save & Exit** leaves; every confirmed room is already saved.
-- A room saves when you say or tap confirm, tap the next room, tap ✕, or tap Save & Exit.
+- A room saves when you say or tap confirm, tap the next room, tap the ✕ at the top of its card, or tap Save & Exit.
+- **To leave a room without saving:** **✕ Cancel — don't save** on its card (or say "cancel"). **To leave Rover without saving the open room:** **✕ Cancel & Exit** in the header. Neither undoes rooms already saved earlier on the walk — those were saved when you confirmed them or tapped the next room.
 
 ### 7.2 Speaking
 
@@ -606,7 +614,7 @@ Not on the live sign-in sites. You may meet them on the no-sign-in site or a loc
 
 ### B. Validate a floor
 
-1. Max Space → Map View, pick the building and floor. Count the red rooms (Explorer shows "⚠ N rooms missing details"). Shell space, mechanical and electrical rooms are not red and need nothing from you — but if one is plainly mis-typed (an "ELEC CLOSET" that came in as Storage is red and cleanable), report it; do not retype it unless Josh says so.
+1. Max Space → Map View, pick the building and floor. Count the red rooms (Explorer shows "⚠ N rooms missing details"). Shell space, mechanical and electrical rooms are not red and need nothing from you. (Rooms an older import typed Storage because they were named "ELEC CLOSET" / "MECH CLOSET" are switched to Electrical Room / Mechanical by the app itself the next time it opens — once per room; one put back to Storage by hand stays Storage.) The fastest way to work through what is left: Room List → Show › **Needs attention**, and fix each row in place.
 2. **Names:** ✎ Rename with "Only rooms whose name looks unfinished" → check the preview → ✓ Rename.
 3. **Room types:** use the Room type picker to find rooms with no type; set each in the room panel, or set one and ⎘ Clone it onto the identical rooms.
 4. **Floor types:** set one room of each kind, then ⎘ Clone (Floor type ticked) onto the rest. Only use values Josh gave you or that were recorded on the walk.
