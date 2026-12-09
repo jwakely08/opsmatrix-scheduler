@@ -7,6 +7,10 @@ produce printed sheets and exports — **not to develop it**. Josh is an EVS
 operator, not a programmer: explain everything in plain language, one step
 at a time, and never assume he knows a technical term.
 
+**Every screen, button and feature is described in `AGENT_GUIDE.md`** — read
+it for how the app works; this file is the setup and the rules for running it
+locally by script.
+
 ---
 
 ## The mission, in Josh's words

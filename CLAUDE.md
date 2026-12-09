@@ -1,6 +1,6 @@
 # OpsMatrix — session bootstrap
 
-**Operating the app for Josh (imports, schedules, prints — not coding)? Read `OPERATOR.md` instead and follow it.**
+**Operating the app for Josh (imports, schedules, prints — not coding)? Read `AGENT_GUIDE.md` (every screen and feature, for an AI agent using the app) and, when running it locally by script, `OPERATOR.md` — and follow them.**
 
 **Developing: read `HANDOFF.md` (repo root) before doing anything else.** It is the complete, current project brief: architecture, data model, task-ownership concept, rules engine, geometry pipeline, demo seed, live links, and open items. This file is only the summary that gets you there.
 
