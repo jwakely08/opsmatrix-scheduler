@@ -254,7 +254,7 @@ A form: Building, Floor, Department, Room number, Room name, room type, floor ty
 1. Tap **🏷 Departments**. The map recolors by department; the legend lists them ("No department yet" for the rest).
 2. Pick the rooms that belong together (they show white stripes; the bar counts "N picked"):
    - **Tap** each room; tapping a picked room takes it off.
-   - Or tap **▭ Drag to select** (it lights up and says "on"), then **press and drag a box across the rooms**. Every room whose number is inside the box is picked. Each new box **adds** to the pick, so a wing that is not a rectangle takes two or three boxes. While this is on, one finger draws the box and **two fingers move and zoom the map** (the ＋ / － buttons still zoom). Tap the button again to go back to one-finger moving. The device remembers how you left it.
+   - Or **press and drag a box across the rooms**. Every room whose number is inside the box is picked. Each new box **adds** to the pick, so a wing that is not a rectangle takes two or three boxes. This works because the **▭ Drag to select — on** button in the bar starts switched on: while it is on, one finger draws the box and **two fingers move and zoom the map** (the ＋ / － buttons still zoom). Tap the button (it then reads **— off**) to go back to one-finger moving. The device remembers how you left it, and the **same one switch** shows in ⎘ Clone, ✎ Rename and on the Max Schedules map while a schedule is being edited (§6.7, §6.8, §9.2).
    - Rooms faded by the Room type / Task pickers are never boxed in. **Unpick all** clears the pick.
    - Drag to select works on the flat map only, not in 3D.
 3. Pick the department from the drop-down — or its last choice, **＋ New department…**, to name a new one — and tap a color dot to choose its color.
@@ -283,8 +283,8 @@ Merging cannot be un-done later except by **↶ Undo** right away, so confirm th
 
 1. Tap **⎘ Clone**. Tap the room to copy **from**.
 2. The bar shows what will copy, each with a tick: **Room type, Floor type, Fixtures** are on by default; **Department, Priority, Cleanable, Tasks, Notes** are off until you tick them. The room number, name and square feet never copy.
-3. Tap each room to copy **onto**. Every tap copies at once.
-4. **Copy from another room** changes the source. **↶ Undo** puts the last room back. **Done** leaves.
+3. Tap each room to copy **onto**. Every tap copies at once. Or, with **▭ Drag to select — on** in the bar (it starts on), **drag a box across several rooms**: every room whose number is inside the box gets the copy in one go (the bar says "✓ Copied to N rooms"). The source room is never changed, and rooms faded by the Room type / Task pickers are left out. A box dragged before a source room is picked copies nothing — the bar says to tap the room to copy from first.
+4. **Copy from another room** changes the source. **↶ Undo** puts the last copy back — one room for a tap, the **whole box** for a box. **Done** leaves.
 
 This is the fastest way to give a wing of identical rooms their floor type.
 
@@ -294,7 +294,7 @@ A side panel with three numbered steps:
 
 1. **Which rooms?** — *This floor* or *Whole building*; one room type or *Every room type*; and a tick for *Only rooms whose name looks unfinished* (blank, the number again, codes, dotted abbreviations like "PAT. RM."). Untick it to include names like "PAT TLT".
 2. **What should the name be?** — *The room's type* ("Patient Room") · *The room's type + its number* · *New letters + number + an ending you choose* (a letters table turns a prefix like FPKb into PKT; the ending can be the current name, the type shortened, the type in full, or nothing) · *My own pattern…*
-3. **Check, then rename** — the panel says "N rooms will change" and why any are left alone. The rooms that will change are outlined on the map; tap one to leave it out, tap any other room to add it. Then **✓ Rename**. **Undo** puts everything back.
+3. **Check, then rename** — the panel says "N rooms will change" and why any are left alone. The rooms that will change are outlined on the map; tap one to leave it out, tap any other room to add it — or, with **▭ Drag to select — on** in the bar above the map (it starts on), drag a box across several rooms to **add** them all (a box never takes a room out). Then **✓ Rename**. **Undo** puts everything back.
 
 Nothing changes until **✓ Rename** is tapped.
 
@@ -428,8 +428,9 @@ You can also make one from a room's panel on the map: **＋ Add to schedule** �
 ### 9.2 Put rooms on it — on the map (the usual way)
 
 - Schedules tab → **🗺 Edit on map** on the schedule's card; or on the Map tab, tap the schedule in the legend.
-- The bar reads **✏ Editing <schedule> — click rooms to add/remove · other schedules show lighter in their colors**, with the live total (`20m of 460m`) and a bar.
+- The bar reads **✏ Editing <schedule> — tap a room to add/remove it, or drag across several to add them · two fingers move the map · other schedules show lighter in their colors**, with the live total (`20m of 460m`), a bar, and the **▭ Drag to select — on** switch.
 - **Tap a room to add it; tap it again to take it off.** Rooms are cleaned in the order they were tapped.
+- **Drag a box across several rooms to add them all at once** (Drag to select starts on; tap the switch to turn it off and move the map with one finger again). A box only ever **adds**, and only rooms nobody is cleaning yet: a room **already on another schedule stays there** (tap it to move it), a room **EVS does not clean** is left out, and rooms faded by the filters above the map are left out. The bar then says what happened — e.g. "✓ 14 rooms added · left out: 3 already on another schedule (tap one to move it)" — with **↶ Undo**, which takes exactly those rooms back off. Boxed rooms go on in floor-plan order, not walking order, so check the route order on the schedule's card afterwards. Schedules built in Max Floor Care / Sanitation / Policing cannot be boxed (or tapped) here.
 - Adding a room that another schedule was cleaning moves its General Clean to this schedule.
 - **Done** leaves editing.
 
