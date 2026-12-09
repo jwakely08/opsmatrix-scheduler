@@ -165,11 +165,13 @@ There is no store download. In Safari: Share → **Add to Home Screen**, then al
 | Fixtures | Sinks, toilets and the like. Counted and exported; they do not add time today. |
 | Department | A name. Departments also have a color on the maps. |
 | Priority | 1 — top priority · 2 — standard · 3 — low. Kept on the room and in Excel exports. |
-| Cleanable | Ticked = counts toward the EVS workload. Mechanical, electrical, shafts and the like are not cleanable. |
+| Cleanable | Ticked = counts toward the EVS workload. Shell space, mechanical, electrical, data/telecom, shafts and roofs come in **unticked** on their own (their room type says so). |
 | Tasks this room needs | See 5.3. |
 | Notes | Show wherever the room appears, including while scheduling. |
 
 A room **"Needs attention"** (red in Max Space's Map View) when a required detail is missing — most often the floor type, sometimes the number or name.
+
+**A room EVS does not clean is never "Needs attention".** Shell Space, Mechanical, Electrical Room, Data / Telecom Room, Shaft and Roof — and any room with **Cleanable** unticked — count as complete as they stand, on every floor: no floor type is asked for, they are not red, and their panel says **"✓ Not cleaned by EVS — nothing more is needed for this room."** Do not fill in details on them to "finish" them. Tick Cleanable on one and it is checked like any other room again.
 
 ### 5.3 Tasks and minutes
 
@@ -190,6 +192,7 @@ A room **"Needs attention"** (red in Max Space's Map View) when a required detai
 - The **first schedule** a room is added to takes the General Clean. A second schedule can take the remaining tasks (for example High Dusting). A room on two schedules is drawn **striped** in both colors.
 - Only one schedule can hold a room's General Clean. Adding the room to another schedule *as its main clean* moves it.
 - **⚠** on a room or in **⚠ Unassigned Tasks** means the room needs work that nobody is scheduled to do.
+- A room EVS does not clean (5.2) never gets a ⚠ for being on no schedule: its sidebar and its row on the Rooms tab say **"Not cleaned by EVS"**, and it is left out of ⚠ Unassigned Tasks and of the "Unscheduled rooms" filter. It can still be put on a schedule on purpose.
 
 ### 5.5 Shifts, breaks and how full a schedule is
 
@@ -221,7 +224,7 @@ Menu → **Max Space**. Tabs: **Explorer · Room List · Map View · Calibration
 
 ### 6.3 Map View
 
-The floor map, colored by how complete each room is: **Room data complete** or **Needs attention** (red).
+The floor map, colored by how complete each room is: **Room data complete** or **Needs attention** (red). Rooms EVS does not clean are always "Room data complete" (5.2).
 
 Above the map: **🏷 Departments · ⧉ Merge · ⎘ Clone · ✎ Rename**, and two pickers — **Room type** and **Task** — that fade every room that does not match, so you can see, say, all the Exam Rooms on a floor.
 
@@ -437,7 +440,7 @@ Filters (Building, Floor, search, **Only rooms nobody cleans yet**), **＋ New s
 
 ### 9.5 ⚠ Unassigned Tasks
 
-Lists every room with work nobody is scheduled to do. Tap one to open it on the map. Floor-care items here are fixed in Max Floor Care, not here.
+Lists every room with work nobody is scheduled to do (rooms EVS does not clean are never listed). Tap one to open it on the map. Floor-care items here are fixed in Max Floor Care, not here.
 
 ### 9.6 A schedule's card (Schedules tab)
 
@@ -603,7 +606,7 @@ Not on the live sign-in sites. You may meet them on the no-sign-in site or a loc
 
 ### B. Validate a floor
 
-1. Max Space → Map View, pick the building and floor. Count the red rooms (Explorer shows "⚠ N rooms missing details").
+1. Max Space → Map View, pick the building and floor. Count the red rooms (Explorer shows "⚠ N rooms missing details"). Shell space, mechanical and electrical rooms are not red and need nothing from you — but if one is plainly mis-typed (an "ELEC CLOSET" that came in as Storage is red and cleanable), report it; do not retype it unless Josh says so.
 2. **Names:** ✎ Rename with "Only rooms whose name looks unfinished" → check the preview → ✓ Rename.
 3. **Room types:** use the Room type picker to find rooms with no type; set each in the room panel, or set one and ⎘ Clone it onto the identical rooms.
 4. **Floor types:** set one room of each kind, then ⎘ Clone (Floor type ticked) onto the rest. Only use values Josh gave you or that were recorded on the walk.
@@ -661,6 +664,7 @@ Before leaving signal: pill says **☁ Saved to your organization** and, opened,
 | You see | Meaning | Do this |
 |---|---|---|
 | Rooms red on Max Space's map / "Needs attention" | A required detail is missing, usually floor type. | Open the room; fill what you were given; report the rest. |
+| "✓ Not cleaned by EVS — nothing more is needed for this room." | The room's type is one EVS does not clean (shell, mechanical, electrical, telecom, shaft, roof), or Cleanable is unticked. It is complete and needs no schedule. | Nothing. If EVS does clean it, tick **Cleanable**. |
 | ⚠ on a room in Max Schedules | It needs a task nobody is scheduled to do. | Open it; add it to a schedule, or take the task off if Josh says it is not needed. |
 | 🧽 "Waiting on a Max Floor Care schedule: …" | Floor-care work is not booked. | Build it in Max Floor Care. |
 | "A and B don't share a wall on this map, so they can't be drawn as one shape." (or "Another room sits between A and B…") + **⧉ Merge anyway** | The two rooms cannot be drawn as one outline. | Merge anyway only if they are truly one space. |

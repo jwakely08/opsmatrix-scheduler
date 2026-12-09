@@ -4,7 +4,7 @@ import { reloadWhenSaved } from "./reloadWhenSaved";
 import {
   loadClassic, saveClassic, syncSpaceMinutes, refreshAutoTasks, coverageForSpace, uncovered, setCoverage,
   coverageMinutes, scheduleMinutes, createSchedule, deleteSchedule, scheduleColor, SCHED_COLORS,
-  spaceIncomplete, FLOOR_TYPES, rectifyForDisplay, pathFrom, centroidOf, boundsOf, pointIn,
+  spaceIncomplete, notCleaned, FLOOR_TYPES, rectifyForDisplay, pathFrom, centroidOf, boundsOf, pointIn,
   moveInSchedule, spacePriority, PRIORITIES, PRIORITY_WORD, nonSpaceTaskMinutes, stripIncludedTasks, renameRoomTypes,
   refreshScheduleCoverage, adoptRenamedTypes, preloadShifts,
   type ClassicData, type ClassicSpace, type ClassicSchedule, type NonSpaceTask
@@ -751,7 +751,7 @@ export function MapsApp() {
                   // unassigned rooms recede
                   return colorForDept(sp.department, deptColorMap(data)) ?? "#33404d";
                 }
-                return spaceIncomplete(sp).length ? RED : "#475569";
+                return spaceIncomplete(sp, rules).length ? RED : "#475569";
               }
               const active = !anyFilter || matches(sp);
               if (!active) return "#33404d";
@@ -1388,7 +1388,9 @@ function ScheduleRoomSidebar({ space, data, rules, schedules, onClose, onEditSpa
       </div>
 
       <div className="pfield"><span>Who cleans this room</span></div>
-      {cov.length === 0 && <p className="pnote">Nobody yet — tap <b>＋ Add to schedule</b> below to give it to a schedule.</p>}
+      {cov.length === 0 && (notCleaned(rules, space)
+        ? <p className="pnote offevs">✓ Not cleaned by EVS — it needs no schedule. (It can still be put on one below.)</p>
+        : <p className="pnote">Nobody yet — tap <b>＋ Add to schedule</b> below to give it to a schedule.</p>)}
       {cov.map((c) => {
         const sched = schedules.find((s) => s.id === c.scheduleId);
         if (!sched) return null;
@@ -1582,7 +1584,8 @@ function SpaceSidebar({ space, rules, deptOptions, onClose, onChange, onOpenEdit
   const req = rawSpaceTasks(rules, cur);
   const included = includedTasksFor(rules, typeId);
   const autoTasks = autoTasksFor(rules, typeId, cur.floorType);
-  const issues = spaceIncomplete(cur);
+  const issues = spaceIncomplete(cur, rules);
+  const offEvs = notCleaned(rules, cur);
 
   return (
     <aside className="pro-side">
@@ -1591,6 +1594,7 @@ function SpaceSidebar({ space, rules, deptOptions, onClose, onChange, onOpenEdit
         <button className="pbtn ghost" onClick={onClose}>✕</button>
       </div>
       {issues.length > 0 && <p className="warntext">⚠ Missing: {issues.join(", ")}</p>}
+      {offEvs && <p className="pnote offevs">✓ Not cleaned by EVS — nothing more is needed for this room. Tick “Cleanable” below if it should be.</p>}
       <p className="pnote">
         {[cur.building, cur.floor, cur.department].map((v) => String(v ?? "").trim()).filter(Boolean).join(" · ") || " "}
         {" "}<button className="plink" onClick={onOpenEditor}>open the full editor →</button>
@@ -2132,9 +2136,11 @@ function RoomsScheduleTab({ data, rules, schedules, commit, onNewSchedule }: {
                   <td>{String(sp.roomName ?? "")}</td>
                   <td>{String(sp.department ?? "")}</td>
                   <td className="needcell">
-                    {hasGeneralClean(rules, sp)
-                      ? <span className={"ptask sm" + (un.baseUncovered ? " warn" : " on")}>General Clean{un.baseUncovered ? " ⚠" : ""}</span>
-                      : <span className="ptask sm incl">No General Clean — tasks only</span>}
+                    {!cov.length && notCleaned(rules, sp)
+                      ? <span className="ptask sm incl">Not cleaned by EVS</span>
+                      : hasGeneralClean(rules, sp)
+                        ? <span className={"ptask sm" + (un.baseUncovered ? " warn" : " on")}>General Clean{un.baseUncovered ? " ⚠" : ""}</span>
+                        : <span className="ptask sm incl">No General Clean — tasks only</span>}
                     {req.map((t) => {
                       const covd = cov.some((c) => c.tasks.includes(t));
                       return <span key={t} className={"ptask sm" + (covd ? " on" : " warn")}>

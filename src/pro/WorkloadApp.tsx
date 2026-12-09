@@ -267,7 +267,7 @@ function ValidationTab({ spaces, rules, commit }: {
       else if (cl === "Non-cleanable") { c.nonclean++; c.noncleanSq += sq; }
       else { c.review++; c.unresolvedSq += sq; }
       if (!(Number(sp.squareFeet) > 0)) c.noSqft++;
-      if (!sp.floorType) c.noFloorType++;
+      if (!sp.floorType && cl !== "Non-cleanable") c.noFloorType++;   // a room EVS doesn't clean needs no floor type
       const key = String(sp.departmentKey ?? "").trim();
       if (key && !String(sp.department ?? "").trim()) c.blankDeptName++;
       if (!key && !String(sp.department ?? "").trim()) c.noDept++;
@@ -281,7 +281,7 @@ function ValidationTab({ spaces, rules, commit }: {
     if (flt === "review" && cl !== "Needs review") return false;
     if (flt === "nonclean" && cl !== "Non-cleanable") return false;
     if (flt === "noSqft" && Number(sp.squareFeet) > 0) return false;
-    if (flt === "noFloorType" && sp.floorType) return false;
+    if (flt === "noFloorType" && (sp.floorType || cl === "Non-cleanable")) return false;
     if (flt === "blankDeptName" && !(String(sp.departmentKey ?? "").trim() && !String(sp.department ?? "").trim())) return false;
     if (flt === "noDept" && (String(sp.departmentKey ?? "").trim() || String(sp.department ?? "").trim())) return false;
     if (q) {

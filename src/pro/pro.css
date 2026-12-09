@@ -120,6 +120,8 @@ body {
 .pline.total { border-top: 1px solid rgba(148,163,184,.2); margin-top: 6px; padding-top: 8px; }
 .pline.total b { color: #2dd4bf; font-size: 14px; }
 .pnote { color: #64748b; font-size: 12px; line-height: 1.5; margin: 8px 0; }
+/* a room EVS does not clean: calm, settled — never a warning */
+.pnote.offevs { color: #2dd4bf; font-weight: 600; }
 
 /* drawers (rules / non-space) */
 .pro-drawer {

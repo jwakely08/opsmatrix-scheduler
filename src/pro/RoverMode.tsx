@@ -530,9 +530,9 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
           onCanvas={placingMe ? (pt) => { setMePin(pt); setPlacingMe(false); } : undefined}
           fillFor={(sp) =>
             confirmedIds.has(sp.id) ? "#16a34a"
-              : spaceIncomplete(sp).length ? "#b45309"
+              : spaceIncomplete(sp, rules).length ? "#b45309"
                 : "#0d9488"}
-          flagFor={(sp) => (!confirmedIds.has(sp.id) && spaceIncomplete(sp).length ? "⚠" : null)}
+          flagFor={(sp) => (!confirmedIds.has(sp.id) && spaceIncomplete(sp, rules).length ? "⚠" : null)}
           overlayFor={clone.on ? (sp) => (sp.id === clone.source?.id ? "#ffffff" : clone.pasted.has(sp.id) ? "#22c55e" : null) : undefined}
           selectedId={selId}
           onRoom={(sp) => {

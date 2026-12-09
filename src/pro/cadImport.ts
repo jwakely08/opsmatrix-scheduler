@@ -228,9 +228,11 @@ export function cadUsageToScopeLabel(usage: string): string {
   if (has(/ LOBBY /)) return "Lobby";
   if (has(/ (WAIT|WAITING) /)) return "Waiting Room";
   if (has(/ (LOUNGE|BREAK (RM|ROOM)) /)) return "Lounge";
-  if (has(/ (STOR|STORAGE|CLST|CLOSET) /)) return "Storage";
+  // before storage: an electrical or mechanical closet is that room, not a store room
   if (has(/ ELEC(T(RICAL)?)? /)) return "Electrical Room";
   if (has(/ MECH(ANICAL)? /)) return "Mechanical Room";
+  if (has(/ SHELL(ED)? /)) return "Shell Space";
+  if (has(/ (STOR|STORAGE|CLST|CLOSET) /)) return "Storage";
   if (has(/ (DATA|TELECOM|TELE|IT (RM|ROOM)) /)) return "Data / Telecom Room";
   if (has(/ SHAFT /)) return "Shaft";
   if (has(/ STAIR /)) return "Stairwell";

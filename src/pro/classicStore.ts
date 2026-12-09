@@ -14,7 +14,7 @@
 import {
   computeMinutes, requiredTasks, toClassicRoomTasks, fromClassicRoomTasks,
   loadRules, autoTasksFor, tasksAfterFloorChange, typeIdFromLabel, typeIdFromLabelStrict, includedConflicts,
-  isFloorCareTask, ISSA_HELPER_TASK, renamedTypeLabel, type Rules
+  isFloorCareTask, ISSA_HELPER_TASK, renamedTypeLabel, spaceCleanability, type Rules
 } from "./rules";
 import { resolvePendingRoomTypes, loadAliases } from "./roomListImport";
 
@@ -485,6 +485,9 @@ export function coverageForSpace(data: ClassicData, spaceId: string): Coverage[]
 export function uncovered(data: ClassicData, rules: Rules, space: ClassicSpace):
   { baseUncovered: boolean; tasks: string[] } {
   const cov = coverageForSpace(data, space.id);
+  // a room EVS does not clean has nothing waiting for a schedule — unless someone put it on one
+  // anyway, and then it is treated like any other room
+  if (!cov.length && notCleaned(rules, space)) return { baseUncovered: false, tasks: [] };
   const covered = new Set<string>();
   let baseCovered = false;
   for (const c of cov) {
@@ -740,11 +743,24 @@ export function duplicateSpace(data: ClassicData, spaceId: string): ClassicSpace
   return copy;
 }
 
+/** A room EVS does not clean: its room type is non-cleanable, or "Cleanable" is unticked on it. */
+export function notCleaned(rules: Rules, space: ClassicSpace): boolean {
+  return spaceCleanability(rules, space as never) === "Non-cleanable";
+}
+
 /** the three floor finishes (wax or no wax, plus carpet) */
 export const FLOOR_TYPES = ["Carpet", "Hard floor — finished", "Hard floor — unfinished"];
 
-/** data-completeness check for the Spaces map (red = fix me) */
-export function spaceIncomplete(space: ClassicSpace): string[] {
+/**
+ * data-completeness check for the Spaces map (red = fix me).
+ * A room EVS does not clean — Shell Space, Mechanical, Electrical Room, or any room with
+ * "Cleanable" unticked — has nothing left to fill in (Josh, 2026-12-09: "auto verify all of the
+ * shell space and mechanical and electrical room as verified and uncleanable for all floors"):
+ * no floor type, no fixtures, no walk. Worked out, never stored, so it holds on every floor, on
+ * every device and for every floor imported later; tick "Cleanable" on one and it is checked again.
+ */
+export function spaceIncomplete(space: ClassicSpace, rules: Rules): string[] {
+  if (notCleaned(rules, space)) return [];
   const issues: string[] = [];
   const number = String(space.roomNumber ?? "").trim();
   const name = String(space.roomName ?? "").trim();
