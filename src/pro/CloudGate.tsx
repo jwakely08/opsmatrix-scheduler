@@ -7,6 +7,7 @@ import { cloud, authStorageKey } from "./cloud";
 import { schedulesOnly } from "./edition";
 import { AddTeammate } from "./AddTeammate";
 import { SyncEngine, renewSignInNow, clearSyncMeta, SYNC_META_KEY, SIGNOUT_PENDING_KEY, WORKSPACE_APPLIED_EVENT, type SyncState } from "./syncEngine";
+import { followMergesOnDevice } from "./mergeRooms";
 import { WORKSPACE_KEYS } from "./workspaceStore";
 import {
   offlineIdentity, storedSession, keepProfile, keptProfile, forgetProfile, hasUnsavedWork, within
@@ -168,6 +169,9 @@ export default function CloudGate({ children }: { children: React.ReactNode }) {
       // another device's changes just landed in this device's storage: a screen that can show them
       // without restarting says so (the hub's maps and lists — MapsApp); otherwise the page reloads
       onApplied: (keys) => {
+        // rooms merged on a device that may not send the floor plans (a Scheduler login) arrive as
+        // rooms only: finish the merge on this device's floor maps before any screen reads them
+        if (followMergesOnDevice() > 0) keys = [...new Set([...keys, "opsmatrix_v7_plans"])];
         const ev = new CustomEvent(WORKSPACE_APPLIED_EVENT, { detail: { keys }, cancelable: true });
         return !window.dispatchEvent(ev);
       },

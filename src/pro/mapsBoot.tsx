@@ -7,6 +7,7 @@ import { buildClassicDemo, demoStamp } from "../bridge/fusionEntry";
 import { healApiKey, loadApiKey } from "./classicStore";
 import { repairPlaceNames } from "./placeNames";
 import { healMissingPlans } from "./planHeal";
+import { followMergesOnDevice } from "./mergeRooms";
 import { initMonitoring } from "../lib/logger";
 import "./pro.css";
 import "../motion.css"; // the motion system — must load after pro.css to win the cascade
@@ -60,6 +61,8 @@ try { repairPlaceNames(); } catch { /* never block the app */ }
 
 // a floor whose rooms are in but whose map isn't gets its map drawn again from those rooms
 healMissingPlans();
+// …and a merge made on another device that arrived as rooms only is finished on this one's maps
+followMergesOnDevice();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

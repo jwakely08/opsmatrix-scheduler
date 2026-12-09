@@ -8,10 +8,19 @@
 // room is in the way. Then it traces one outline around the lot. Square corners stay square, and
 // rooms further apart than a thick wall (or touching only at a corner) aren't next to each other —
 // the join says so instead of inventing floor.
+//
+// (Josh, 2026-12-09: "I can't merge because it says they'll surround a room … but like corridors,
+// I wanna merge them all on a floor". A floor's corridors run in loops around blocks of rooms, so
+// joining them ALWAYS ends up wrapping around rooms — and until today that was refused. Now the
+// rooms inside stay exactly as they are, and the joined outline carries the hole they sit in. A
+// room's outline is still ONE list of corners: the hole is reached by a cut of no width — out along
+// a line, around the hole the other way, back along the same line — so everything that fills, hit-
+// tests or measures an outline keeps working, and the hole shows as a hole. The same cut joins two
+// shapes that are NOT next to each other, when the walker says "merge anyway": stitchOutlines.)
 import { rdp, type XY } from "./planSnap";
 
-/** why rooms can't join: not next to each other · another room sits between them · joined, they'd wrap around another room */
-export type JoinRefusal = "apart" | "between" | "around";
+/** why rooms can't join: not next to each other · another room sits between them */
+export type JoinRefusal = "apart" | "between";
 
 export interface JoinOptions {
   /** drawing units (plan pixels) per foot */
@@ -22,7 +31,8 @@ export interface JoinOptions {
   others?: XY[][];
 }
 
-export type JoinResult = { pts: XY[] } | { refused: JoinRefusal };
+/** `around` = how many blocks of other rooms the joined outline goes all the way around (each is a hole in it) */
+export type JoinResult = { pts: XY[]; around?: number } | { refused: JoinRefusal };
 
 const CELL_FT = 0.1;
 const MAX_CELLS = 1_500_000; // a join the size of a whole wing gets a coarser grid, never a slow one
@@ -114,6 +124,83 @@ function traceOutline(region: Uint8Array, W: number, H: number, start: number): 
     d = nd;
   } while (!(x === sx && y === sy && d === 0) && ++steps < limit);
   return out;
+}
+
+const signedArea = (pts: XY[]) => {
+  let a = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) a += (pts[j].x + pts[i].x) * (pts[j].y - pts[i].y);
+  return a / 2;
+};
+
+/** the point of segment a–b nearest to p */
+function nearestOn(a: XY, b: XY, p: XY): XY {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  if (!(len2 > 0)) return { x: a.x, y: a.y };
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  return { x: a.x + t * dx, y: a.y + t * dy };
+}
+const same = (a: XY, b: XY) => a.x === b.x && a.y === b.y;
+
+/**
+ * Several loops as ONE outline: each loop is reached from the rest by a cut of no width, where the
+ * two come closest (out along the cut, around the loop, back along the cut). Fill it and every
+ * loop is filled; a loop that runs the other way round is a hole.
+ */
+function stitch(base: XY[], extra: XY[][]): XY[] {
+  let out = base.map((p) => ({ x: p.x, y: p.y }));
+  const rest = extra.filter((l) => l.length >= 3).map((l) => l.map((p) => ({ x: p.x, y: p.y })));
+  while (rest.length) {
+    // the closest pair: a corner of one against a corner or a side of the other
+    let best = { d: Infinity, li: 0, at: { x: 0, y: 0 } as XY, i: 0, onOut: true, j: 0, to: { x: 0, y: 0 } as XY, onLoop: true };
+    for (let li = 0; li < rest.length; li++) {
+      const loop = rest[li];
+      for (let i = 0; i < out.length; i++) {
+        const a = out[i], b = out[(i + 1) % out.length];
+        for (let j = 0; j < loop.length; j++) {
+          const c = loop[j], e = loop[(j + 1) % loop.length];
+          // a corner of the loop against this side of the outline
+          const q = nearestOn(a, b, c);
+          let d = (q.x - c.x) ** 2 + (q.y - c.y) ** 2;
+          if (d < best.d) best = { d, li, at: q, i, onOut: false, j, to: c, onLoop: true };
+          // a corner of the outline against this side of the loop
+          const w = nearestOn(c, e, a);
+          d = (w.x - a.x) ** 2 + (w.y - a.y) ** 2;
+          if (d < best.d) best = { d, li, at: a, i, onOut: true, j, to: w, onLoop: false };
+        }
+      }
+    }
+    const loop = rest.splice(best.li, 1)[0];
+    // the two ends of the cut, each a corner of its own outline (added to a side where it falls on one)
+    const at = { x: best.at.x, y: best.at.y }, to = { x: best.to.x, y: best.to.y };
+    let i = best.i;
+    if (!best.onOut) {
+      if (same(at, out[i])) { /* it is the corner itself */ }
+      else if (same(at, out[(i + 1) % out.length])) i = (i + 1) % out.length;
+      else { out.splice(i + 1, 0, at); i = i + 1; }
+    }
+    let j = best.j;
+    if (!best.onLoop) {
+      if (same(to, loop[j])) { /* the corner itself */ }
+      else if (same(to, loop[(j + 1) % loop.length])) j = (j + 1) % loop.length;
+      else { loop.splice(j + 1, 0, to); j = j + 1; }
+    }
+    out = [...out.slice(0, i + 1), ...loop.slice(j), ...loop.slice(0, j + 1), ...out.slice(i)];
+  }
+  return out;
+}
+
+/**
+ * Shapes that are NOT next to each other, as one outline all the same: each keeps its own shape,
+ * and a thin line (a cut of no width) joins it to the nearest other. For "merge anyway".
+ */
+export function stitchOutlines(piecesIn: XY[][]): XY[] | null {
+  const pieces = piecesIn.filter(usable);
+  if (!pieces.length) return null;
+  const turn = Math.sign(signedArea(pieces[0])) || 1;
+  // all the same way round, so filling one never un-fills another
+  const loops = pieces.map((p) => (Math.sign(signedArea(p)) === -turn ? [...p].reverse() : p));
+  return stitch(loops[0], loops.slice(1));
 }
 
 /**
@@ -250,44 +337,94 @@ export function joinOutlines(piecesIn: XY[][], opts: JoinOptions): JoinResult {
       if (i < last) push(i + W);
     }
   }
-  const hole = new Uint8Array(N);
-  for (let i = 0; i < N; i++) if (!region[i] && !outer[i]) hole[i] = 1;
-  if (coveredRooms((i) => hole[i] === 1).size) return { refused: "around" };
-  for (let i = 0; i < N; i++) if (hole[i]) region[i] = 1;
+  // …each enclosed gap on its own: one that holds a real part of another room is a block of rooms
+  // the joined outline goes AROUND, and stays a hole; every other one is filled
+  const gap = new Int32Array(N); // which enclosed gap a cell is in (1, 2, 3…)
+  let gaps = 0;
+  {
+    const last = W * (H - 1);
+    for (let s0 = 0; s0 < N; s0++) {
+      if (region[s0] || outer[s0] || gap[s0]) continue;
+      gaps++;
+      let head = 0, tail = 0;
+      gap[s0] = gaps; queue[tail++] = s0;
+      const push = (i: number) => { if (!region[i] && !outer[i] && !gap[i]) { gap[i] = gaps; queue[tail++] = i; } };
+      while (head < tail) {
+        const i = queue[head++];
+        const x = i % W;
+        if (x > 0) push(i - 1);
+        if (x < W - 1) push(i + 1);
+        if (i >= W) push(i - W);
+        if (i < last) push(i + W);
+      }
+    }
+  }
+  const holds = new Set<number>(); // the gaps with rooms in them
+  if (gaps) {
+    const count = new Map<number, number>(); // gap × room → cells
+    for (let i = 0; i < N; i++) if (gap[i] && other[i]) {
+      const k = gap[i] * otherFt2.length + other[i];
+      count.set(k, (count.get(k) ?? 0) + 1);
+    }
+    for (const [k, n] of count) {
+      const id = k % otherFt2.length;
+      const ft2 = n * cellFt * cellFt;
+      if (ft2 > 1 && ft2 > otherFt2[id] * 0.25) holds.add(Math.floor(k / otherFt2.length));
+    }
+  }
+  for (let i = 0; i < N; i++) if (gap[i] && !holds.has(gap[i])) region[i] = 1;
 
   // trace it, straighten the stair-steps, and put the corners back exactly where the rooms had them
   let first = -1;
   for (let i = 0; i < N && first < 0; i++) if (region[i]) first = i;
   const loop = traceOutline(region, W, H, first);
   if (loop.length < 3) return { refused: "apart" };
-  // the trace ends on its top-left corner; start there instead
-  const corners = [loop[loop.length - 1], ...loop.slice(0, -1)].map((p) => ({ x: g.ox + p.x * cell, y: g.oy + p.y * cell }));
-  const straight = rdp([...corners, corners[0]], cell).slice(0, -1);
-  // a corner near one of the rooms' own corners takes it; otherwise each coordinate takes the
-  // nearest wall line the rooms have (where a wall ends against another room's side)
-  const originals = pieces.flat();
-  const near = 1.5 * cell;
-  const nearest = (v: number, key: "x" | "y") => {
-    let best = v, bestD = near;
-    for (const q of originals) {
-      const d = Math.abs(q[key] - v);
-      if (d <= bestD) { bestD = d; best = q[key]; }
-    }
-    return best;
-  };
-  const snapped = straight.map((p) => {
-    let best: XY | null = null, bestD = near * near;
-    for (const q of originals) {
-      const dd = (q.x - p.x) ** 2 + (q.y - p.y) ** 2;
-      if (dd <= bestD) { bestD = dd; best = q; }
-    }
-    return best ? { x: best.x, y: best.y } : { x: nearest(p.x, "x"), y: nearest(p.y, "y") };
-  });
-  const pts: XY[] = [];
-  for (const p of snapped) {
-    const prev = pts[pts.length - 1];
-    if (!prev || prev.x !== p.x || prev.y !== p.y) pts.push(p);
+  const outerPts = tidy(loop);
+  if (outerPts.length < 3) return { refused: "apart" };
+  if (!holds.size) return { pts: outerPts };
+  // the blocks of rooms it goes around: each one's edge, the other way round, on a cut of no width
+  const holes: XY[][] = [];
+  const mask = new Uint8Array(N);
+  for (const h of holds) {
+    let start0 = -1;
+    for (let i = 0; i < N; i++) { mask[i] = gap[i] === h ? 1 : 0; if (mask[i] && start0 < 0) start0 = i; }
+    const edge = tidy(traceOutline(mask, W, H, start0));
+    if (edge.length >= 3) holes.push(edge.reverse());
   }
-  while (pts.length > 1 && pts[0].x === pts[pts.length - 1].x && pts[0].y === pts[pts.length - 1].y) pts.pop();
-  return pts.length >= 3 ? { pts } : { refused: "apart" };
+  return { pts: stitch(outerPts, holes), around: holes.length };
+
+  /** a traced loop (cell units) as corners on the plan: straightened, and put back where the rooms had them */
+  function tidy(traced: XY[]): XY[] {
+    if (traced.length < 3) return [];
+    // the trace ends on its top-left corner; start there instead
+    const corners = [traced[traced.length - 1], ...traced.slice(0, -1)].map((p) => ({ x: g.ox + p.x * cell, y: g.oy + p.y * cell }));
+    const straight = rdp([...corners, corners[0]], cell).slice(0, -1);
+    // a corner near one of the rooms' own corners takes it; otherwise each coordinate takes the
+    // nearest wall line the rooms have (where a wall ends against another room's side)
+    const originals = pieces.flat();
+    const near = 1.5 * cell;
+    const nearest = (v: number, key: "x" | "y") => {
+      let best = v, bestD = near;
+      for (const q of originals) {
+        const d = Math.abs(q[key] - v);
+        if (d <= bestD) { bestD = d; best = q[key]; }
+      }
+      return best;
+    };
+    const snapped = straight.map((p) => {
+      let best: XY | null = null, bestD = near * near;
+      for (const q of originals) {
+        const dd = (q.x - p.x) ** 2 + (q.y - p.y) ** 2;
+        if (dd <= bestD) { bestD = dd; best = q; }
+      }
+      return best ? { x: best.x, y: best.y } : { x: nearest(p.x, "x"), y: nearest(p.y, "y") };
+    });
+    const pts: XY[] = [];
+    for (const p of snapped) {
+      const prev = pts[pts.length - 1];
+      if (!prev || prev.x !== p.x || prev.y !== p.y) pts.push(p);
+    }
+    while (pts.length > 1 && pts[0].x === pts[pts.length - 1].x && pts[0].y === pts[pts.length - 1].y) pts.pop();
+    return pts.length >= 3 ? pts : [];
+  }
 }

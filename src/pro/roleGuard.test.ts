@@ -26,6 +26,14 @@ describe("what each login may do", () => {
     expect(can("supervisor", "floorplans")).toBe(false);
     expect(can("supervisor", "delete-spaces")).toBe(false);
   });
+  // Josh, 2026-12-09: "They've been trained how to use merge, so they should at least be able to use it"
+  it("the scheduler merges rooms on the map — and still deletes nothing", () => {
+    expect(can("supervisor", "merge-spaces")).toBe(true);
+    expect(can("director", "merge-spaces")).toBe(true);
+    expect(can("owner", "merge-spaces")).toBe(true);
+    expect(can("staff", "merge-spaces")).toBe(false);
+    expect(can("supervisor", "delete-spaces")).toBe(false);
+  });
   it("view-only changes nothing", () => {
     for (const what of ["settings", "floorplans", "delete-spaces", "rooms", "schedules"] as const) {
       expect(can("staff", what)).toBe(false);
@@ -121,5 +129,30 @@ describe("a scheduler's rooms-and-schedules store, corrected before it is sent",
     const twice = guardMainStore(once.content, BASE);
     expect(twice.fixed).toEqual([]);
     expect(twice.content).toBe(once.content);
+  });
+});
+
+describe("a scheduler's merge is not a delete", () => {
+  it("a room merged into one that is still there goes through — the very same text", () => {
+    const local = v7({ ...JSON.parse(BASE), spaces: [room("a", { squareFeet: 300, mergedFrom: ["b"] }), room("c")] });
+    const out = guardMainStore(local, BASE);
+    expect(out.content).toBe(local);
+    expect(out.fixed).toEqual([]);
+  });
+  it("…a room deleted alongside it still comes back", () => {
+    const local = v7({ ...JSON.parse(BASE), spaces: [room("a", { mergedFrom: ["b"] })] });
+    const out = guardMainStore(local, BASE);
+    expect(out.fixed).toEqual(["1 deleted room was put back"]);
+    expect(JSON.parse(out.content).spaces.map((s: { id: string }) => s.id)).toEqual(["a", "c"]);
+  });
+  it("…and naming a room as merged into one that is itself gone does not excuse it", () => {
+    const local = v7({ ...JSON.parse(BASE), spaces: [room("c")] });
+    const out = guardMainStore(local, BASE);
+    expect(out.fixed).toEqual(["2 deleted rooms were put back"]);
+  });
+  it("the floor plans still never leave a scheduler's device", () => {
+    expect(mayPush("supervisor", "opsmatrix_v7_plans")).toBe(false);
+    expect(mayPush("supervisor", "opsmatrix_fusion_planstudio")).toBe(false);
+    expect(mayPush("supervisor", "opsmatrix_v7")).toBe(true);
   });
 });

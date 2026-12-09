@@ -5,9 +5,20 @@
 // the two outlines joined (outlineJoin.ts). Everything that pointed at the second room now points
 // at the first: schedules (running order, tasks, route stop minutes), non-space tasks, inspections,
 // manager notes, the floor map and its picture, Sanitation and Policing routes, Floor Care stops
-// and projects, and the Calibration Editor's saved drawing. Rooms that aren't right next to each
-// other don't merge, and nothing changes.
-import { joinOutlines } from "./outlineJoin";
+// and projects, and the Calibration Editor's saved drawing.
+//
+// (Josh, 2026-12-09: his partner's Scheduler login must be able to merge, and corridors must merge
+// "all on a floor" even though, joined, they wrap around the rooms between them.
+//   • Wrapping around other rooms is no longer refused: those rooms stay as they are, in a hole of
+//     the joined outline (outlineJoin.ts).
+//   • Rooms that are NOT right next to each other are still refused first — but the refusal can be
+//     answered "merge anyway" (`force`): one room in all the data, its shapes joined by a thin line.
+//   • The room that stays remembers the ids it took in (`mergedFrom`). A Scheduler's device may not
+//     send the floor plans (roleGuard.ts), so a merge made there reaches the other devices as rooms
+//     only; `followMerges` then finishes it on each device — the floor map's own outlines and
+//     picture, the Calibration Editor's drawing — from that memory. It is also how the sync knows a
+//     merged room from a deleted one.)
+import { joinOutlines, stitchOutlines } from "./outlineJoin";
 import type { XY } from "./planSnap";
 import { syncSpaceMinutes, type ClassicData, type ClassicPlan, type ClassicSpace } from "./classicStore";
 import { fromClassicRoomTasks, includedTasksFor, toClassicRoomTasks, typeIdFromLabel, type Rules } from "./rules";
@@ -36,8 +47,18 @@ export type MergeResult =
     routesChanged: boolean;
     floorCareChanged: boolean;
     setsChanged: StudioSet[];
+    /** how many blocks of other rooms the merged room now goes all the way around (they stay as they are) */
+    wraps: number;
+    /** merged although not next to each other: the shapes are joined by a thin line */
+    apart: boolean;
   }
-  | { ok: false; reason: string };
+  /** `canForce`: the rooms aren't next to each other on the map, but may be merged anyway (`force`) */
+  | { ok: false; reason: string; canForce?: boolean };
+
+export interface MergeOptions {
+  /** merge rooms that are not right next to each other: each keeps its shape, a thin line joins them */
+  force?: boolean;
+}
 
 /** the thickest wall still "right next to each other" — rooms further apart don't merge */
 export const MERGE_MAX_WALL_FT = 2;
@@ -89,7 +110,8 @@ export function mergeRooms(
   keepId: string,
   otherIds: string[],
   rules: Rules,
-  now = new Date().toISOString()
+  now = new Date().toISOString(),
+  opts: MergeOptions = {}
 ): MergeResult {
   const { data } = stores;
   const spaces = data.v7.spaces ?? [];
@@ -118,6 +140,7 @@ export function mergeRooms(
   const planId = planIds[0] ?? "";
   const plan = data.plans.find((p) => String(p.id) === planId);
   let outline: XY[] | null = null;
+  let wraps = 0, apart = false;
   if (drawn.length >= 2) {
     const onPlan = spaces.filter((sp) => String(sp.visualPlanId ?? "") === planId);
     const memberIds = new Set(members.map((m) => m.id));
@@ -126,18 +149,25 @@ export function mergeRooms(
       maxWallFt: MERGE_MAX_WALL_FT,
       others: onPlan.filter((sp) => !memberIds.has(sp.id) && usable(sp.visualPts)).map((sp) => sp.visualPts as XY[])
     });
+    let pts: XY[] | null = "refused" in joined ? null : joined.pts;
     if ("refused" in joined) {
       const a = roomLabel(keep), b = roomLabel(gone[0]);
-      return {
-        ok: false,
-        reason: joined.refused === "between"
-          ? `Another room sits between ${a} and ${b} — only rooms right next to each other can merge.`
-          : joined.refused === "around"
-            ? `Joined, ${a} and ${b} would wrap all the way around another room — merge them in smaller pieces.`
-            : `${a} and ${b} aren't right next to each other — only rooms that share a wall can merge.`
-      };
+      if (!opts.force) {
+        return {
+          ok: false,
+          canForce: true,
+          reason: joined.refused === "between"
+            ? `Another room sits between ${a} and ${b}, so they can't be drawn as one shape.`
+            : `${a} and ${b} don't share a wall on this map, so they can't be drawn as one shape.`
+        };
+      }
+      pts = stitchOutlines(drawn.map((sp) => sp.visualPts as XY[]));
+      if (!pts) return { ok: false, reason: `${a} and ${b} have no outline to join.` };
+      apart = true;
+    } else {
+      wraps = joined.around ?? 0;
     }
-    outline = joined.pts.map((p) => ({ x: round1(p.x), y: round1(p.y) }));
+    outline = pts!.map((p) => ({ x: round1(p.x), y: round1(p.y) }));
   } else if (drawn.length === 1) {
     outline = (drawn[0].visualPts as XY[]).map((p) => ({ x: p.x, y: p.y }));
   }
@@ -186,6 +216,11 @@ export function mergeRooms(
     if (!keep.visualFloor && from.visualFloor) keep.visualFloor = from.visualFloor;
     keep.visualUpdatedAt = now;
   }
+  // which rooms went into this one — theirs too, when they had taken rooms in themselves
+  const took = new Set<string>(idList(keep.mergedFrom));
+  for (const o of gone) { took.add(o.id); for (const id of idList(o.mergedFrom)) took.add(id); }
+  took.delete(keep.id);
+  keep.mergedFrom = [...took];
   syncSpaceMinutes(keep, rules);
   keep.updatedAt = now;
   data.v7.spaces = spaces.filter((s) => !into.has(s.id));
@@ -271,26 +306,7 @@ export function mergeRooms(
   }
 
   // ── the floor map: one outline for the room, and a picture without the wall between ──
-  let plansChanged = false;
-  for (const p of data.plans) {
-    if (!Array.isArray(p.rooms) || !p.rooms.some((r) => isMember.has(r.spaceId))) continue;
-    const rooms: NonNullable<ClassicPlan["rooms"]> = [];
-    let placed = false;
-    for (const r of p.rooms) {
-      if (!isMember.has(r.spaceId)) { rooms.push(r); continue; }
-      if (outline && String(p.id) === planId) {
-        if (!placed) { rooms.push({ spaceId: keep.id, pts: outline }); placed = true; }
-        continue;
-      }
-      rooms.push({ spaceId: keep.id, pts: r.pts });
-    }
-    p.rooms = rooms;
-    if (drawn.length >= 2 && String(p.id) === planId && drawnFromRooms(p)) {
-      const ratio = Number(p.ratio);
-      p.img = drawRoomsPicture(rooms.filter((r) => usable(r.pts)).map((r) => r.pts), p.w, p.h, ratio > 0 ? ratio : null);
-    }
-    plansChanged = true;
-  }
+  const plansChanged = mergeOnPlans(data.plans, keep, isMember, outline, planId, drawn.length >= 2);
 
   // ── Sanitation and Policing routes ────────────────────────────────────────
   let routesChanged = false;
@@ -344,12 +360,62 @@ export function mergeRooms(
   }
 
   // ── the Calibration Editor's saved drawing: one shape for the merged room ─
-  // (re-shipping the set after a remodel must land on the merged room, never bring the other back)
+  const setsChanged = mergeOnSets(stores.sets, keep, isMember, outline, planId, plan, now);
+
+  return { ok: true, keep, merged, plansChanged, routesChanged, floorCareChanged, setsChanged, wraps, apart };
+}
+
+const idList = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(Boolean) : []);
+
+/**
+ * The floor maps after a merge: one outline where the merged rooms were, and — on a map whose
+ * picture is drawn from its rooms — the picture drawn again without the walls between them.
+ * True = a map changed.
+ */
+function mergeOnPlans(
+  plans: ClassicPlan[], keep: ClassicSpace, isMember: Set<string>, outline: XY[] | null, planId: string, redraw: boolean
+): boolean {
+  let changed = false;
+  for (const p of plans) {
+    if (!Array.isArray(p.rooms) || !p.rooms.some((r) => isMember.has(r.spaceId) && r.spaceId !== keep.id) &&
+      !(outline && String(p.id) === planId && p.rooms.some((r) => r.spaceId === keep.id && !samePts(r.pts, outline)))) continue;
+    const rooms: NonNullable<ClassicPlan["rooms"]> = [];
+    let placed = false;
+    for (const r of p.rooms) {
+      if (!isMember.has(r.spaceId)) { rooms.push(r); continue; }
+      if (outline && String(p.id) === planId) {
+        if (!placed) { rooms.push({ spaceId: keep.id, pts: outline }); placed = true; }
+        continue;
+      }
+      rooms.push({ spaceId: keep.id, pts: r.pts });
+    }
+    p.rooms = rooms;
+    if (redraw && String(p.id) === planId && drawnFromRooms(p)) {
+      const ratio = Number(p.ratio);
+      p.img = drawRoomsPicture(rooms.filter((r) => usable(r.pts)).map((r) => r.pts), p.w, p.h, ratio > 0 ? ratio : null);
+    }
+    changed = true;
+  }
+  return changed;
+}
+
+const samePts = (a: unknown, b: XY[]): boolean =>
+  Array.isArray(a) && a.length === b.length && a.every((p, i) => p && (p as XY).x === b[i].x && (p as XY).y === b[i].y);
+
+/**
+ * The Calibration Editor's saved drawings after a merge: one shape for the merged room (re-shipping
+ * the set after a remodel must land on the merged room, never bring the other back). Returns the
+ * sets that changed.
+ */
+function mergeOnSets(
+  sets: StudioSet[], keep: ClassicSpace, isMember: Set<string>, outline: XY[] | null, planId: string,
+  plan: ClassicPlan | undefined, now: string
+): StudioSet[] {
   const setsChanged: StudioSet[] = [];
-  for (const set of stores.sets) {
+  for (const set of sets) {
     const map = set.spaceIdByShape ?? {};
     const hits = Object.entries(map).filter(([, sid]) => isMember.has(sid));
-    if (!hits.length) continue;
+    if (!hits.length || hits.every(([, sid]) => sid === keep.id)) continue;
     const keepShapeId = (hits.find(([, sid]) => sid === keep.id) ?? hits[0])[0];
     const goneShapes = new Set(hits.map(([sh]) => sh).filter((sh) => sh !== keepShapeId));
     const shape = (set.shapes ?? []).find((s) => s.id === keepShapeId);
@@ -376,6 +442,57 @@ export function mergeRooms(
     set.updatedAt = now;
     setsChanged.push(set);
   }
+  return setsChanged;
+}
 
-  return { ok: true, keep, merged, plansChanged, routesChanged, floorCareChanged, setsChanged };
+/**
+ * Merges this device hasn't finished: rooms merged on another device arrive as rooms only when that
+ * device may not send the floor plans (a Scheduler login). Every room remembers what it took in
+ * (`mergedFrom`); wherever a floor map or a Calibration Editor drawing still shows one of those
+ * rooms, the merge is finished here, exactly as the device that made it did. Changes `plans` and
+ * `sets` in place; safe to run as often as you like (the second run finds nothing).
+ */
+export function followMerges(
+  spaces: ClassicSpace[], plans: ClassicPlan[], sets: StudioSet[]
+): { plansChanged: boolean; setsChanged: StudioSet[] } {
+  let plansChanged = false;
+  const setsChanged: StudioSet[] = [];
+  const live = new Set(spaces.map((s) => s.id));
+  for (const keep of spaces) {
+    // only rooms that are really gone — a room put back (an undo) is its own room again
+    const took = idList(keep.mergedFrom).filter((id) => !live.has(id));
+    if (!took.length) continue;
+    const isMember = new Set([keep.id, ...took]);
+    const stale = plans.some((p) => Array.isArray(p.rooms) && p.rooms.some((r) => r.spaceId !== keep.id && isMember.has(r.spaceId)));
+    const staleSet = sets.some((set) => Object.values(set.spaceIdByShape ?? {}).some((sid) => sid !== keep.id && isMember.has(sid)));
+    if (!stale && !staleSet) continue;
+    const planId = String(keep.visualPlanId ?? "");
+    const outline = usable(keep.visualPts) ? (keep.visualPts as XY[]) : null;
+    const plan = plans.find((p) => String(p.id) === planId);
+    if (stale && mergeOnPlans(plans, keep, isMember, outline, planId, true)) plansChanged = true;
+    if (staleSet) {
+      for (const set of mergeOnSets(sets, keep, isMember, outline, planId, plan, String(keep.updatedAt ?? ""))) {
+        if (!setsChanged.includes(set)) setsChanged.push(set);
+      }
+    }
+  }
+  return { plansChanged, setsChanged };
+}
+
+/** followMerges on this device's own storage. Returns how many floor maps / drawings were finished (0 = nothing to do). */
+export function followMergesOnDevice(store: Pick<Storage, "getItem" | "setItem"> = localStorage): number {
+  try {
+    const v7 = JSON.parse(store.getItem("opsmatrix_v7") ?? "null");
+    if (!v7 || !Array.isArray(v7.spaces)) return 0;
+    if (!v7.spaces.some((s: ClassicSpace) => Array.isArray(s?.mergedFrom) && s.mergedFrom.length)) return 0;
+    const plans = JSON.parse(store.getItem("opsmatrix_v7_plans") ?? "[]");
+    const sets = JSON.parse(store.getItem("opsmatrix_fusion_planstudio") ?? "[]");
+    if (!Array.isArray(plans) || !Array.isArray(sets)) return 0;
+    const res = followMerges(v7.spaces, plans, sets);
+    if (res.plansChanged) store.setItem("opsmatrix_v7_plans", JSON.stringify(plans));
+    if (res.setsChanged.length) store.setItem("opsmatrix_fusion_planstudio", JSON.stringify(sets));
+    return (res.plansChanged ? 1 : 0) + res.setsChanged.length;
+  } catch {
+    return 0; // never block the app
+  }
 }
