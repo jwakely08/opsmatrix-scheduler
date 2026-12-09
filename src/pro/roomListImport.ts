@@ -308,6 +308,9 @@ const TYPE_RULES: [RegExp, string | string[]][] = [
   [/(hskpg|housekeeping|\bevs\b|janitor|\bjan\b)\.?\s*(cl|clo|clos|closet)\b/i, ["evs-closet", "utility-room"]],
   [/soiled|\butil(ity)?\b|hskpg|housekeeping|\bevs\b|janitor|decontam|^ante\b|\blinen\b|equip\.?(ment)?\s*(rm|room|stor|alcove)/i, "utility-room"],
   [/locker|lkrs?\.?\b/i, "locker-room"],
+  // an electrical or mechanical closet is that room, not storage (it used to land on "closet" first)
+  [/\belec(t|trical)?\.?\s*(cl|clo|clos|clst|closet)\b/i, "electrical-room"],
+  [/\bmech(anical)?\.?\s*(cl|clo|clos|clst|closet)\b/i, "mechanical-room"],
   [/stor(age)?\.?$|^stor|closet|\bsupply\b/i, "storage"],
   [/stair/i, "stairwell"],
   [/elev(ator)?\.?/i, "elevator"],

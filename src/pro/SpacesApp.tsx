@@ -320,7 +320,7 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit }: {
         </thead>
         <tbody>
           {sorted.map((sp) => {
-            const issues = spaceIncomplete(sp);
+            const issues = spaceIncomplete(sp, rules);
             const clean = spaceCleanability(rules, sp);
             return (
               <tr key={sp.id} className={issues.length ? "warn" : ""}>
@@ -481,7 +481,7 @@ export function SpaceExplorerView({ data, rules, commit, onEdit }: {
         label: name || "(not set)",
         rooms: rs.length,
         sqft: rs.reduce((a, s) => a + (Number(s.squareFeet) || 0), 0),
-        missing: rs.filter((s) => spaceIncomplete(s).length > 0).length
+        missing: rs.filter((s) => spaceIncomplete(s, rules).length > 0).length
       };
     });
   };
