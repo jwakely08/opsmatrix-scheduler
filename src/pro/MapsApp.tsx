@@ -45,6 +45,10 @@ import { DeptSelect, FixtureSelect, VacuumDaysSelect } from "./fieldSelects";
 import { readDragSelect, writeDragSelect } from "./boxSelect";
 import { buildingSystemsPlan, fileBuildingSystems, NOT_CLEANED_GRAY } from "./buildingSystems";
 import { HistoryApp } from "./HistoryApp";
+import { useSplitMode, SplitBar, roomWord } from "./SplitMode";
+import { applySplit, type SplitPiece } from "./splitRoom";
+import { syncPlansToRooms } from "./planFollow";
+import { unmergeRoom, mergeMemory, cantUnmerge } from "./mergeRooms";
 import { cloudConfigured } from "./cloudConfig";
 import { PrintSchedule } from "./PrintSchedule";
 import { AiPlanImport } from "./AiPlanImport";
@@ -306,8 +310,12 @@ export function MapsApp() {
     setData(next);
   }, [setData]);
   // the History page's undo: already worked out on a copy — save it whole, then show it
-  const applyUndo = useCallback((next: ClassicData, undoOf: string, note: string): boolean => {
-    try { saveClassic(next, { undoOf, note }); } catch { return false; }
+  const applyUndo = useCallback((next: ClassicData, undoOf: string, note: string, roomIds: string[] = []): boolean => {
+    try {
+      saveClassic(next, { undoOf, note });
+      // rooms that came back, went, or changed shape: the floor map's own copy follows (planFollow.ts)
+      if (syncPlansToRooms(next.plans, next.v7.spaces ?? [], roomIds)) localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(next.plans));
+    } catch { return false; }
     setData(next);
     return true;
   }, [setData]);
@@ -329,6 +337,81 @@ export function MapsApp() {
   const rename = useRenameMode({ floorSpaces: spaces, buildingSpaces, rules, commit });
   const stopRename = rename.stop;
   useEffect(() => { stopRename(); }, [navToken]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ▦ Split (Josh, 2026-12-10): tap a room, it turns into squares, pick the squares that make each
+  // new room (SplitMode.tsx / splitRoom.ts). Saved once, whole, with the floor map brought along —
+  // or nothing changes and the bar says why.
+  const [splitUndo, setSplitUndo] = useState<{ after: ClassicData; before: ClassicData; plans: boolean; what: string; roomId: string } | null>(null);
+  const splitRoomNow = (roomId: string, pieces: SplitPiece[]): { ok: boolean; text: string } => {
+    const before = dataNow.current;
+    const next: ClassicData = JSON.parse(JSON.stringify(before));
+    const res = applySplit(next, roomId, pieces, rules);
+    if (!res.ok) return { ok: false, text: res.reason };
+    const all = [res.stays, ...res.made];
+    const plansChanged = syncPlansToRooms(next.plans, next.v7.spaces ?? [], all.map((r) => r.id));
+    const what = roomWord(res.stays);
+    try {
+      saveClassic(next, { note: `Split ${what} into ${all.length} rooms` });
+      if (plansChanged) localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(next.plans));
+    } catch {
+      try { saveClassic(before); localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(before.plans)); } catch { /* nothing more to do */ }
+      return { ok: false, text: "This device couldn't save the split (it's out of storage space), so nothing changed." };
+    }
+    setData(next);
+    setSplitUndo({ after: next, before, plans: plansChanged, what, roomId });
+    return {
+      ok: true,
+      text: `${what} is now ${all.length} rooms — ${all.map((r) => `${roomWord(r)} (${Math.round(Number(r.squareFeet) || 0).toLocaleString()} sq ft)`).join(", ")}. ` +
+        "The new rooms have the same type, floor, department and tasks, and are on the same schedules."
+    };
+  };
+  const split = useSplitMode({ floorSpaces: spaces, allSpaces: data.v7.spaces ?? [], doSplit: splitRoomNow });
+  const stopSplit = split.stop;
+  useEffect(() => { stopSplit(); setSplitUndo(null); }, [navToken, plan?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const undoSplit = () => {
+    const u = splitUndo;
+    if (!u || u.after !== data) return;
+    // the room as it was — stamped, so the other devices bring their floor maps back too (planFollow)
+    const back: ClassicData = JSON.parse(JSON.stringify(u.before));
+    const whole = (back.v7.spaces ?? []).find((s) => s.id === u.roomId);
+    const now = new Date().toISOString();
+    if (whole) { whole.reshapedAt = now; whole.visualUpdatedAt = now; }
+    try {
+      saveClassic(back, { note: `Undid the split of ${u.what}` });
+      if (u.plans) localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(back.plans));
+    } catch {
+      split.setNote({ ok: false, text: "This device couldn't save the undo (it's out of storage space)." });
+      return;
+    }
+    setData(back);
+    setSplitUndo(null);
+    split.setNote({ ok: true, text: `Split undone — ${u.what} is one room again.` });
+  };
+
+  // ⤺ Unmerge (Josh, 2026-12-10: "undo feature for merging or unmerge and have it remember"): a
+  // merged room remembers the rooms it was made from (mergeRooms.ts `mergeParts`), so they can all
+  // be put back any time later — not only with the ↶ Undo right after the merge
+  const [unmergeAsk, setUnmergeAsk] = useState<string | null>(null);
+  const unmergeNow = (keepId: string) => {
+    setUnmergeAsk(null);
+    const next: ClassicData = JSON.parse(JSON.stringify(dataNow.current));
+    const res = unmergeRoom(next, keepId, rules);
+    if (!res.ok) { setMergeNote({ ok: false, text: res.reason }); return; }
+    const plansChanged = syncPlansToRooms(next.plans, next.v7.spaces ?? [], res.rooms.map((r) => r.id));
+    const names = res.rooms.map(roomWord);
+    try {
+      saveClassic(next, { note: `Unmerged ${names[0]} — ${listWords(names.slice(1))} ${names.length === 2 ? "is a room" : "are rooms"} again` });
+      if (plansChanged) localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(next.plans));
+    } catch {
+      try { saveClassic(dataNow.current); localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(dataNow.current.plans)); } catch { /* nothing more to do */ }
+      setMergeNote({ ok: false, text: "This device couldn't save the unmerge (it's out of storage space), so nothing changed." });
+      return;
+    }
+    setData(next);
+    setMergeFirst(null);
+    setMergeUndo(null);
+    setMergeNote({ ok: true, text: `Unmerged — ${listWords(names)} are separate rooms again, as they were before the merge, on the same schedules.` });
+  };
 
   const commitRules = useCallback((next: Rules) => {
     const prev = loadRules(); // the rulebook as it stood before this change
@@ -352,6 +435,8 @@ export function MapsApp() {
 
   // ⧉ Merge: `otherId` becomes part of `keepId` everywhere — rooms, schedules, routes, Floor Care,
   // the floor map and the Calibration Editor's drawing — or nothing changes and the note says why
+  /** "A", "A and B", "A, B and C" */
+  const listWords = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
   const roomName = (sp: ClassicSpace) =>
     String(sp.roomNumber ?? "").trim() || String(sp.roomName ?? "").trim() || "the room";
   const mergeInto = (keepId: string, otherId: string, force = false) => {
@@ -366,7 +451,7 @@ export function MapsApp() {
       return;
     }
     try {
-      saveClassic(work.data);
+      saveClassic(work.data, { note: `Merged ${listWords(res.merged.map(roomWord))} into ${roomWord(res.keep)}` });
       if (res.plansChanged) localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(work.data.plans));
       if (res.routesChanged) saveRoutes(work.routes);
       if (res.floorCareChanged) saveFloorCare(work.floorCare);
@@ -404,7 +489,7 @@ export function MapsApp() {
     const u = mergeUndo;
     if (!u || u.after !== data) return;
     try {
-      saveClassic(u.data);
+      saveClassic(u.data, { note: "Undid the merge" });
       if (u.plans) localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(u.data.plans));
       if (u.routes) saveRoutes(u.routes);
       if (u.floorCare) saveFloorCare(u.floorCare);
@@ -655,7 +740,7 @@ export function MapsApp() {
               onClick={() => {
                 setDeptMode(!deptMode); setDeptPick(new Set()); setRoomSel(null);
                 setMergeMode(false); setMergeFirst(null); setMergeNote(null); setMergeUndo(null);
-                clone.stop(); rename.stop();
+                clone.stop(); rename.stop(); split.stop();
               }}>
               🏷 Departments
             </button>
@@ -664,11 +749,24 @@ export function MapsApp() {
             <button className={"pbtn small" + (mergeMode ? " primary" : "")}
               title="Tap the room that stays, then the room right next to it — they become one room everywhere"
               onClick={() => {
-                setMergeMode(!mergeMode); setMergeFirst(null); setMergeNote(null); setMergeUndo(null);
+                setMergeMode(!mergeMode); setMergeFirst(null); setMergeNote(null); setMergeUndo(null); setUnmergeAsk(null);
                 setDeptMode(false); setDeptPick(new Set()); setRoomSel(null);
-                clone.stop(); rename.stop();
+                clone.stop(); rename.stop(); split.stop();
               }}>
               ⧉ Merge
+            </button>
+          )}
+          {tab === "spaces" && spacesView === "map" && can(role, "merge-spaces") && (
+            <button className={"pbtn small" + (split.on ? " primary" : "")}
+              aria-label="Split a room into smaller rooms"
+              onClick={() => {
+                if (split.on) split.stop(); else split.start();
+                setSplitUndo(null);
+                setDeptMode(false); setDeptPick(new Set()); setRoomSel(null);
+                setMergeMode(false); setMergeFirst(null); setMergeNote(null); setMergeUndo(null); setUnmergeAsk(null);
+                clone.stop(); rename.stop();
+              }}>
+              ▦ Split
             </button>
           )}
           {tab === "spaces" && spacesView === "map" && (
@@ -678,7 +776,7 @@ export function MapsApp() {
                 if (clone.on) clone.stop(); else clone.start();
                 setDeptMode(false); setDeptPick(new Set()); setRoomSel(null);
                 setMergeMode(false); setMergeFirst(null); setMergeNote(null); setMergeUndo(null);
-                rename.stop();
+                rename.stop(); split.stop();
               }}>
               ⎘ Clone
             </button>
@@ -690,7 +788,7 @@ export function MapsApp() {
                 if (rename.on) rename.stop(); else rename.start();
                 setDeptMode(false); setDeptPick(new Set()); setRoomSel(null);
                 setMergeMode(false); setMergeFirst(null); setMergeNote(null); setMergeUndo(null);
-                clone.stop();
+                clone.stop(); split.stop();
               }}>
               ✎ Rename
             </button>
@@ -796,12 +894,34 @@ export function MapsApp() {
                 })()}
                 {first
                   ? <span>⧉ <b>{roomName(first)}</b> stays — tap each room to add to it</span>
-                  : <span>⧉ Tap the room that stays, then each room to add to it</span>}
+                  : <span>⧉ Tap the room that stays, then each room to add to it — or tap a merged room to unmerge it</span>}
+                {first && mergeMemory(first).length > 0 && unmergeAsk !== first.id && (
+                  <button className="pbtn small" onClick={() => { setUnmergeAsk(first.id); setMergeNote(null); }}>
+                    ⤺ Unmerge — bring back {mergeMemory(first).slice(1).map(roomName).slice(0, 3).join(", ")}{mergeMemory(first).length > 4 ? "…" : ""}
+                  </button>
+                )}
+                {first && unmergeAsk === first.id && (() => {
+                  const why = cantUnmerge(data.v7.spaces ?? [], first);
+                  const parts = mergeMemory(first);
+                  return why ? <em className="mergewarn">⚠ {why}</em> : (
+                    <>
+                      <span>
+                        Unmerge <b>{roomWord(first)}</b>? {parts.length} rooms come back exactly as they were before the merge
+                        ({parts.slice(0, 6).map(roomName).join(", ")}{parts.length > 6 ? "…" : ""}). Anything changed on the merged room since then is not kept.
+                      </span>
+                      <button className="pbtn small primary" onClick={() => unmergeNow(first.id)}>Yes, unmerge</button>
+                      <button className="pbtn small" onClick={() => setUnmergeAsk(null)}>No</button>
+                    </>
+                  );
+                })()}
+                {first && !mergeMemory(first).length && Array.isArray(first.mergedFrom) && first.mergedFrom.length > 0 && (
+                  <em>This room was merged before merges were remembered — to divide it, use ▦ Split.</em>
+                )}
                 {mergeUndo && mergeUndo.after === data && (
                   <button className="pbtn small" onClick={undoMerge}>↶ Undo</button>
                 )}
                 {first && (
-                  <button className="pbtn small" onClick={() => { setMergeFirst(null); setMergeNote(null); }}>✕ Start over</button>
+                  <button className="pbtn small" onClick={() => { setMergeFirst(null); setMergeNote(null); setUnmergeAsk(null); }}>✕ Start over</button>
                 )}
                 <button className="pbtn small primary" onClick={() => {
                   setMergeMode(false); setMergeFirst(null); setMergeNote(null); setMergeUndo(null);
@@ -809,6 +929,11 @@ export function MapsApp() {
               </span>
             );
           })()}
+          {tab === "spaces" && spacesView === "map" && split.on && (
+            <SplitBar split={split} extra={split.room ? dragToggle : undefined}
+              undo={splitUndo && splitUndo.after === data
+                ? <button className="pbtn small" onClick={undoSplit}>↶ Undo the split</button> : undefined} />
+          )}
           {tab === "spaces" && spacesView === "map" && clone.on && (
             <CloneBar clone={clone} rules={rules} drag={dragSelect} extra={dragToggle} />
           )}
@@ -832,7 +957,8 @@ export function MapsApp() {
             plan={plan} plans={buildingPlans} onPlan={setPlanId}
             badge={<BuildingBadge building={activeBuilding ?? ""}
               onChange={buildings.length > 1 ? () => chooseBuilding(null) : undefined} />}
-            spaces={spaces} shapes={shapes}
+            spaces={tab === "spaces" && split.room ? split.mapSpaces : spaces}
+            shapes={tab === "spaces" && split.room ? split.mapShapes(shapes) : shapes}
             mode={tab === "spaces" ? "spaces" : "map"}
             compass={tab === "spaces"}
             // the Schedules map labels EVS cleaning minutes — floor care is Max Floor Care's time, and
@@ -840,6 +966,8 @@ export function MapsApp() {
             minutesFor={tab === "map" ? (sp) => roomMinutes(rules, sp).cleaning : undefined}
             fillFor={(sp) => {
               if (tab === "spaces") {
+                // ▦ Split: the room being split is squares (each its own color); the rest step back
+                if (split.room) return split.fill(sp) ?? "#33404d";
                 // the Room type and Task pickers above this map: rooms that don't fit step back, the
                 // same way they do on the Max Schedules map (they were on screen here and did nothing)
                 if (!matchesRoomFilters(sp)) return "#33404d";
@@ -889,6 +1017,7 @@ export function MapsApp() {
             // "Drag to select" on: a box only ever ADDS (a tap still takes one room off / out), and
             // rooms the pickers above the map have faded are left out of it
             onBox={!dragSelect ? undefined
+              : tab === "spaces" && split.room ? (ids) => split.box(ids)
               : tab === "spaces" && (deptMode || clone.on || rename.on) ? (ids) => {
                 const boxed = new Set(ids);
                 const rooms = spaces.filter((sp) => boxed.has(sp.id) && matchesRoomFilters(sp));
@@ -908,6 +1037,13 @@ export function MapsApp() {
               }
               : undefined}
             onRoom={(sp) => {
+              // ▦ Split: the first tap picks the room, taps after that pick its squares
+              if (tab === "spaces" && split.on) {
+                if (!sp) return;
+                setSplitUndo(null);
+                if (split.room) split.tap(sp); else split.pick(sp);
+                return;
+              }
               // department assign mode: taps SELECT rooms, nothing else
               if (tab === "spaces" && deptMode) {
                 if (!sp) return;
@@ -933,6 +1069,7 @@ export function MapsApp() {
               }
               if (tab === "spaces" && mergeMode) {
                 if (!sp) return;
+                setUnmergeAsk(null);
                 if (!mergeFirst) { setMergeFirst(sp.id); setMergeNote(null); return; }
                 if (sp.id === mergeFirst) { setMergeFirst(null); setMergeNote(null); return; }
                 mergeInto(mergeFirst, sp.id);

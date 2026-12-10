@@ -1816,3 +1816,21 @@ input[type="checkbox"], input[type="radio"] {
   .histbtns { width: 100%; flex-direction: row; }
   .histbtns .pbtn { flex: 1; }
 }
+
+/* ── ▦ Split (SplitMode.tsx): the room being split is drawn as squares ── */
+.proom.tile path { fill-opacity: 0.62; stroke: rgba(4, 10, 22, 0.95); stroke-width: 1px; stroke-opacity: 1; }
+.proom.tile:hover path { transform: none; fill-opacity: 0.8; stroke-width: 1px; filter: brightness(1.15); }
+.proom.ghost path { pointer-events: none; }
+.linkhint.splitbar { flex-wrap: wrap; row-gap: 8px; }
+.splitbar .splitsize { display: inline-flex; gap: 6px; }
+.splitbar .splitrow { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; color: #e2e8f0; }
+.splitbar .splitrow label { display: inline-flex; align-items: center; gap: 6px; color: #94a3b8; font-size: 12.5px; }
+.splitbar .splitrow input {
+  background: #1e293b; color: #e2e8f0; border: 1px solid rgba(148,163,184,.3); border-radius: 7px;
+  padding: 7px 9px; font-size: 14px; font-family: inherit; width: auto;
+}
+.splitbar .splitchip { display: inline-flex; align-items: center; gap: 7px; padding: 5px 6px 5px 9px; border: 1px solid; border-radius: 999px; font-size: 13px; color: #e2e8f0; }
+.splitbar .splitchip i { width: 11px; height: 11px; border-radius: 3px; flex: none; }
+.splitbar .splitchip .plink { padding: 2px 7px; font-size: 14px; }
+.splitbar .splitleft { color: #cbd5e1; font-size: 13px; }
+.splitbar .pbtn:disabled { opacity: .45; cursor: default; transform: none; }

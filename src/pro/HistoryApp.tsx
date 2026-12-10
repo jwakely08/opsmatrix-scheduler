@@ -24,7 +24,7 @@ export function HistoryApp({ data, rules, apply }: {
   data: ClassicData;
   rules: Rules;
   /** save the undone copy; false when the device couldn't */
-  apply: (next: ClassicData, undoOf: string, note: string) => boolean;
+  apply: (next: ClassicData, undoOf: string, note: string, roomIds: string[]) => boolean;
 }) {
   const log = useMemo(() => [...readLog(data.v7)].reverse(), [data.v7]);
   const [q, setQ] = useState("");
@@ -69,7 +69,7 @@ export function HistoryApp({ data, rules, apply }: {
     const { copy, words } = tryUndo(e);
     setAsking(null);
     if (!words.ok) { setNote(words); return; }
-    const saved = apply(copy, e.id, `Undid: ${headline(e).title}`);
+    const saved = apply(copy, e.id, `Undid: ${headline(e).title}`, e.changes.filter((c) => c.k === "room").map((c) => c.id));
     setNote(saved ? words : { ok: false, text: "This device couldn't save the undo (it's out of storage space), so nothing changed." });
   };
 
