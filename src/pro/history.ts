@@ -249,7 +249,8 @@ const FIELD: Record<string, string> = {
   hoursStart: "Start time", hoursEnd: "End time", breakScheduleId: "Break schedule", tasks: "Tasks"
 };
 /** fields the app sets for its own bookkeeping: never shown as a person's change */
-const HIDDEN = (field: string) => /Fix$/.test(field) || field === "visualW" || field === "visualH";
+const HIDDEN = (field: string) => /Fix$/.test(field) ||
+  ["visualW", "visualH", "mergeParts", "splitFrom", "reshapedAt", "visualUpdatedAt"].includes(field);
 
 export function fieldLabel(field: string): string {
   if (FIELD[field]) return FIELD[field];
@@ -365,10 +366,5 @@ export function detailLines(e: HistoryEntry, roomName: (id: string) => string, m
 export function cantUndo(e: HistoryEntry): string {
   if (e.undone) return "Already undone";
   if (e.big) return "Too large to undo from here";
-  const taken = new Set(e.changes.filter((c) => c.k === "room" && c.op === "changed" && c.f?.mergedFrom)
-    .flatMap((c) => (Array.isArray(c.f!.mergedFrom[1]) ? (c.f!.mergedFrom[1] as unknown[]).map(String) : [])));
-  if (e.changes.some((c) => c.k === "room" && c.op === "removed" && taken.has(c.id))) {
-    return "A merge can't be undone from here — it also redrew the floor map";
-  }
   return "";
 }

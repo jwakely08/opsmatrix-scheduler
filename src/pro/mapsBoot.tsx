@@ -8,6 +8,7 @@ import { healApiKey, loadApiKey } from "./classicStore";
 import { repairPlaceNames } from "./placeNames";
 import { healMissingPlans } from "./planHeal";
 import { followMergesOnDevice } from "./mergeRooms";
+import { followRoomsOnDevice } from "./planFollow";
 import { initMonitoring } from "../lib/logger";
 import "./pro.css";
 import "../motion.css"; // the motion system — must load after pro.css to win the cascade
@@ -63,6 +64,8 @@ try { repairPlaceNames(); } catch { /* never block the app */ }
 healMissingPlans();
 // …and a merge made on another device that arrived as rooms only is finished on this one's maps
 followMergesOnDevice();
+// …and so is a room split or unmerged there (planFollow.ts)
+followRoomsOnDevice();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

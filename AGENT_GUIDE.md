@@ -102,7 +102,7 @@ On the sign-in sites the hub's address is `/maps` (the older `maps.html` address
 | The app calls it | Can do | Cannot do |
 |---|---|---|
 | **Admin** (Josh) | Everything. | — |
-| **Scheduler** (his partner) | Edit any room's details · **＋ Add Room** · **🚙 Rover Mode** · **⎘ Clone** · **✎ Rename** · **🏷 Departments** · **⧉ Merge** on the map · build and edit schedules · Max Team's roster. | Scope · Admin Settings · Workload Intelligence · Exporting · **History** · backup / restore · **⬆ Import** · Calibration Editor · Floor Plans · deleting rooms, floor maps or buildings · a building's picture. |
+| **Scheduler** (his partner) | Edit any room's details · **＋ Add Room** · **🚙 Rover Mode** · **⎘ Clone** · **✎ Rename** · **🏷 Departments** · **⧉ Merge** and **▦ Split** on the map · build and edit schedules · Max Team's roster. | Scope · Admin Settings · Workload Intelligence · Exporting · **History** · backup / restore · **⬆ Import** · Calibration Editor · Floor Plans · deleting rooms, floor maps or buildings · a building's picture. |
 | **View only** | Look. | Change anything. |
 
 A Scheduler's tablet also refuses these at the sync: if a room is deleted or a setting changed on a Scheduler login, the app puts it back and the status pill says *"↩ This login can't delete rooms or change settings — … put back"*. A merge is not a delete and goes through.
@@ -237,7 +237,7 @@ Menu → **Max Space**. Tabs: **Explorer · Room List · Map View · Calibration
 
 The floor map, colored by how complete each room is: **Room data complete**, **Needs attention** (red) or **Not cleaned by EVS** (a solid dark-grey block — mechanical, electrical, data, shafts, shell space, roof; they need nothing more, 5.2).
 
-Above the map: **🏷 Departments · ⧉ Merge · ⎘ Clone · ✎ Rename**, and two pickers — **Room type** and **Task** — that fade every room that does not match, so you can see, say, all the Exam Rooms on a floor. With either picker set, **☰ List these N rooms** opens the Room List on exactly those rooms (same building, floor, room type and task), ready to edit.
+Above the map: **🏷 Departments · ⧉ Merge · ▦ Split · ⎘ Clone · ✎ Rename**, and two pickers — **Room type** and **Task** — that fade every room that does not match, so you can see, say, all the Exam Rooms on a floor. With either picker set, **☰ List these N rooms** opens the Room List on exactly those rooms (same building, floor, room type and task), ready to edit.
 
 **Tap a room** to open its panel:
 
@@ -273,7 +273,7 @@ Use it when the drawing split one real space into pieces (corridor segments, a s
 1. Tap **⧉ Merge**. The bar says *"Tap the room that stays, then each room to add to it"*.
 2. Tap the room that **stays**. It keeps its number, name, type and schedule places.
 3. Tap each room to add. Each tap merges at once: square feet are added together, the outline becomes one shape, the other room disappears from every list, and schedules that had it now have the room that stays. The first room stays picked, so a long corridor is one tap per piece.
-4. **↶ Undo** takes back the last merge. **✕ Start over** (or tapping the first room again) lets you pick a different room to stay. **Done** leaves.
+4. **↶ Undo** takes back the last merge. **✕ Start over** (or tapping the first room again) lets you pick a different room to stay. **Done** leaves. To take a merge back later, see **⤺ Unmerge** below.
 
 What you may see:
 
@@ -281,7 +281,42 @@ What you may see:
 - *"⚠ A and B don't share a wall on this map, so they can't be drawn as one shape."* or *"Another room sits between A and B…"* with **⧉ Merge anyway** — tap it if they really are one space. They become one room in all the data; on the map each keeps its shape and a thin line joins them.
 - Rooms on different floors or different floor maps cannot be merged at all.
 
-Merging cannot be un-done later except by **↶ Undo** right away, so confirm the list of rooms with Josh before a long merge session, and back up first.
+Still confirm the list of rooms with Josh before a long merge session, and back up first.
+
+#### ⤺ Unmerge — a merged room remembers the rooms it was made from
+
+Any time later (another day, another login, the other iPad): **⧉ Merge** → tap the merged room → **⤺ Unmerge — bring back 502, 503…** → the bar asks *"Unmerge Room 501? 3 rooms come back exactly as they were before the merge (501, 502, 503). Anything changed on the merged room since then is not kept."* → **Yes, unmerge** / **No**.
+
+- Every room comes back with the number, name, type, square feet, fixtures, notes and shape it had **before the merge** — including the room that stayed. A room merged in several steps (a corridor, piece by piece) comes apart in one go.
+- The rooms brought back go on the schedules the merged room is on **now**, with the same tasks picked.
+- **Not kept:** anything edited on the merged room after the merge (a new type, a new name, new square feet). Say so before unmerging a room that has been worked on.
+- Not brought back: stops on Sanitation / Policing routes and Floor Care that pointed at the rooms merged away — they stay on the room that stayed.
+- *"This room was merged before merges were remembered — to divide it, use ▦ Split."* — merges made before 2026-12-10 have no memory.
+- *"502 is already a room of its own again."* — it was already put back (by ↶ Undo or History); nothing to do.
+- A merged room that has since been **split** can no longer be unmerged (its old shapes no longer add up to it).
+
+### 6.6a ▦ Split — one room becomes several
+
+Use it when the drawing has one room where there are really several: an open area that has offices along a wall, a corridor running through a large room, a suite drawn as one box.
+
+1. Tap **▦ Split**. The bar says *"▦ Tap the room you want to split into smaller rooms"*. Tap the room.
+2. The room turns into **squares** that follow its shape (an L-shaped room gets an L of squares; a room drawn at an angle gets squares along its walls). The bar says how big one square is — *"Each square is about 2 ft × 2 ft"* when the room's square feet are known. **− Bigger squares / ＋ Smaller squares** change that (only before the first new room is made).
+3. Pick the squares that make ONE new room — tap them one by one (tap again to un-pick), or with **▭ Drag to select — on**, drag a box across them. They must all touch along a side. The bar counts: *"12 squares picked — about 48 sq ft"*.
+4. **Room number** is filled in for you (501 → 501A, 501B… never I or O); change it if Josh gave a number. **Square feet** is worked out from the squares; type over it when the real measurement is known.
+5. **＋ Make this a room**. It becomes a colored block on the map and a chip on the bar (✕ on the chip frees its squares). Repeat 3–5 for each new room.
+6. The bar says what is left: *"What's left stays Room 501 — 420 sq ft"*. If the new rooms cut the room in two (a corridor through the middle), it adds *"it is in 2 pieces, so Room 501B (180 sq ft) is made too"* — the larger piece keeps the number, the other becomes a room of its own.
+7. **✓ Split the room**. Nothing is saved before this. **✕ Start over** clears every pick; **Pick another room** / **Cancel** leave without changing anything.
+
+What happens:
+
+- The original room keeps its number, name, fixtures, notes and everything else; only its shape and square feet shrink. Square feet always add up to what the room had (typed sizes are taken first; the room keeps the remainder).
+- Each new room copies the building, floor, department, room type, floor type, priority, cleanable flag and tasks — **not** the fixtures (0) or notes. Change a new room's type or name by tapping it afterwards.
+- The new rooms go on **every schedule the room is on**, right after it, with the same tasks picked. Schedules built by Floor Care, Sanitation and Policing are left alone.
+- **↶ Undo the split** shows right after (one step, this device). Later, the Admin can undo it from History (13.6); or **⧉ Merge** the pieces back.
+
+Messages: *"The squares picked for Room 501A aren't all touching — a room has to be one piece."* · *"That square is already part of Room 501A. Tap ✕ beside Room 501A below to free its squares."* · *"Leave at least one square for Room 501 — it keeps whatever isn't picked."* · *"Room 501 has no shape on this map, so there is nothing to split."*
+
+Careful: the Calibration Editor has a different tool called **⬒ Reshape** (drag a room's corners). ▦ Split is on Max Space's Map View only.
 
 ### 6.7 ⎘ Clone — copy details from one room onto others
 
@@ -615,7 +650,8 @@ Menu → **History** (or Admin Settings → **history**). A Scheduler or View-on
   - a detail goes back only if it still holds what that change left it with. If someone changed it again later, it is left alone and named ("Left alone: Room 504 (Department) — it has been changed again since"). If nothing can go back the page says "Nothing was undone" and why;
   - a deleted room comes back whole, on the schedules it was on; an added room is removed; rooms put on a schedule come off it and rooms taken off go back on — without touching rooms put on since.
 - The undo is itself listed ("Undid: …", dashed card) and can be undone. The change that was undone is struck through and says "Already undone".
-- **Cannot be undone from here:** a **merge** ("A merge can't be undone from here — it also redrew the floor map"; use the ↶ Undo that shows right after merging), and a change that touched too much to keep ("Too large to undo from here" — a whole building re-priced by a Scope change, a very large import).
+- **Merges, unmerges and splits are listed** in plain words ("Merged Room 502 into Room 501", "Split Room 600 into 3 rooms", "Unmerged Room 501 — Room 502 is a room again") and can be undone here like anything else: undoing a merge brings the room back and gives the kept room its old size and shape; undoing a split removes the new rooms and makes the room whole. Route and Floor Care stops a merge moved onto the kept room stay there.
+- **Cannot be undone from here:** a change that touched too much to keep ("Too large to undo from here" — a whole building re-priced by a Scope change, a very large import).
 - **Not listed at all:** changes to Scope's rules, floor plans and the Calibration Editor, routes and Floor Care, Max Team, shifts and settings. The list keeps roughly the latest 300 changes; the oldest drop off. Changes made before 2026-12-10 are not in it.
 - Undoing something the app did by itself (for example the Mechanical filing, 5.2) sticks — the app does not do it again to that room.
 
@@ -705,6 +741,8 @@ Before leaving signal: pill says **☁ Saved to your organization** and, opened,
 | 🧽 "Waiting on a Max Floor Care schedule: …" | Floor-care work is not booked. | Build it in Max Floor Care. |
 | "A and B don't share a wall on this map, so they can't be drawn as one shape." (or "Another room sits between A and B…") + **⧉ Merge anyway** | The two rooms cannot be drawn as one outline. | Merge anyway only if they are truly one space. |
 | "This device couldn't save the merge (it's out of storage space), so nothing changed." | The device is full. | Stop. Tell Josh; nothing was half-done. |
+| "This room was merged before merges were remembered — to divide it, use ▦ Split." | The merge is older than 2026-12-10. | Use ▦ Split (6.6a) to cut it where the rooms were. |
+| "What's left stays Room 501 … it is in 2 pieces, so Room 501B … is made too" | The new rooms cut the room in two. | Fine if intended (a corridor through the middle); otherwise ✕ the chip and pick again. |
 | "↩ This login can't delete rooms or change settings — … put back" | A Scheduler login tried something only Admin may do. | Nothing was lost. Ask the Admin to do it. |
 | **📴 Offline — …** | No connection. | Keep working. Do not sign out. |
 | "STOP — … NOT been uploaded" on sign-out | There is unsent work. | Cancel. Get a connection and wait for "Saved to your organization". |
@@ -739,7 +777,7 @@ A change of only the part after `#` does not reload the page; reload if you need
 
 - Rooms on a map: `g.proom path` (in list order). The selected room's group has class `sel`.
 - The room side panel: `aside.pro-side`. Dialogs: `.pro-modal`. The building chooser: `.bcard`.
-- The box being dragged in Departments: `rect.selbox`. Merge bar: `.mergebar`. Rename panel: `.renamepanel`. Rover: `.rover`. Print preview: `.printwrap` with pages `.printpage`.
+- The box being dragged in Departments: `rect.selbox`. Merge bar: `.mergebar`. Split bar: `.splitbar` (it is also a `.mergebar`); while a room is in squares each square is a `g.proom.tile` and the rooms already made carry a label-only `g.proom.ghost`. Rename panel: `.renamepanel`. Rover: `.rover`. Print preview: `.printwrap` with pages `.printpage`.
 - Buttons are best found by their visible words, exactly as written in this guide.
 - The map is an SVG that zooms and pans; to tap a room, use the room path's on-screen box, not plan coordinates.
 
@@ -769,7 +807,8 @@ After any change, re-read the screen: the "N of M rooms" line, the schedule card
 ## 18. Known limits — say these plainly when they matter
 
 - **No real iPad or live sign-in was used to write this guide.** It comes from the code and from running the full product locally on 2026-12-09. Wording on the live sites can differ slightly where the AI is switched off.
-- **The ↶ Undo beside a tool (Merge, Clone, a box of rooms) is one step deep** and only on the device that made the change; for anything older the Admin uses History (13.6), which covers rooms and schedules but not merges. An undone merge brings the rooms back everywhere, but another device that had already redrawn its floor picture may keep showing the merged shape.
+- **The ↶ Undo beside a tool (Merge, Clone, a box of rooms) is one step deep** and only on the device that made the change; for anything older the Admin uses History (13.6), or ⤺ Unmerge for a merge (6.6). An undone merge brings the rooms back everywhere, but another device that had already redrawn its floor picture may keep showing the merged shape.
+- **▦ Split and ⤺ Unmerge do not touch the Calibration Editor's saved drawings.** If an old drawing of that floor is shipped again from the Calibration Editor, it can put the old outlines back. Routes, Floor Care stops, inspections and notes stay with the original room after a split. Neither was tried on a real iPad or the live workspace when this was written (2026-12-10).
 - **Overlapping wall lines on CAD floors** are how the map is drawn today (each room draws its own walls). They do not stop merging.
 - **CAD names and types stay as drawn** until someone renames or types them; CAD has no floor type.
 - **Fixtures do not add time** yet.

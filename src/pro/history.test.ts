@@ -310,10 +310,17 @@ describe("undoing ONE change", () => {
     expect(now.v7.spaces![0]).toMatchObject({ roomType: "Storage", department: "5 North" });
     expect(buildingSystemsPlan(now.v7.spaces!, rules)).toEqual([]);
   });
-  it("will not undo a merge from here", () => {
+  it("undoes a merge: the room merged away comes back and the kept room is its old size", () => {
     const before = store([room("1"), room("2")]);
-    const after = store([room("1", { squareFeet: 240, mergedFrom: ["2"] })]);
-    expect(cantUndo(entryOf(before, after))).toMatch(/merge/i);
+    const after = store([room("1", { squareFeet: 240, mergedFrom: ["2"], mergeParts: [room("1"), room("2")] })]);
+    const mistake = entryOf(before, after);
+    expect(cantUndo(mistake)).toBe("");
+    expect(summary(mistake)).toBe("Room 2 deleted · Room 1 — Square feet: 120 → 240; Merged rooms: (blank) → 1 item");
+    const now = data(after);
+    expect(undoEntry(now, mistake, rules).done).toBe(2);
+    expect(now.v7.spaces!.map((s) => [s.id, s.squareFeet])).toEqual([["1", 120], ["2", 120]]);
+    expect(now.v7.spaces![0].mergedFrom).toBeUndefined();
+    expect(now.v7.spaces![0].mergeParts).toBeUndefined();
   });
   it("marks the entry undone and writes the undo as an entry of its own — which can be undone too", () => {
     const a = store([room("501")]);
