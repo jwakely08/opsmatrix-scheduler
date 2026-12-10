@@ -32,7 +32,8 @@ export const PROTECTED_STORES: readonly string[] = [
 ];
 
 /** settings a scheduler's own work is allowed to change */
-const SCHEDULER_SETTINGS: readonly string[] = ["departmentColors"];
+// …and the history log: a scheduler's changes are written into it like anybody's (history.ts)
+const SCHEDULER_SETTINGS: readonly string[] = ["departmentColors", "changeLog"];
 
 /** the roles whose uploads are held to the rules above */
 export const isGuarded = (role: string): boolean => role === "supervisor";
