@@ -1834,3 +1834,12 @@ input[type="checkbox"], input[type="radio"] {
 .splitbar .splitchip .plink { padding: 2px 7px; font-size: 14px; }
 .splitbar .splitleft { color: #cbd5e1; font-size: 13px; }
 .splitbar .pbtn:disabled { opacity: .45; cursor: default; transform: none; }
+
+/* 📍 Where (whereOnFloor.ts): a room's map square + the rooms next to it, in the Room List; the same squares on the Map View */
+.wi-table.rooms .c-where { min-width: 150px; max-width: 260px; white-space: normal; line-height: 1.25; }
+.wi-table.rooms .c-where .wheresq { display: block; font-variant-numeric: tabular-nums; color: #7dd3fc; }
+.wi-table.rooms .c-where .wherenear { display: block; font-size: 11.5px; color: var(--muted, #9fb0c3); }
+.wi-table.rooms .c-where .wherenear b { color: #e6edf5; }
+.pnote.wherehelp { margin: -2px 0 8px; font-size: 12.5px; }
+.wheregrid line { stroke: rgba(125, 211, 252, .38); stroke-width: 1; stroke-dasharray: 4 4; }
+.wheregrid text { fill: rgba(186, 230, 253, .7); font-size: 10.5px; font-weight: 700; paint-order: stroke; stroke: rgba(6, 12, 20, .85); stroke-width: 3px; }

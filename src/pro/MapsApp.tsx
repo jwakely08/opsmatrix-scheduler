@@ -46,6 +46,7 @@ import { readDragSelect, writeDragSelect } from "./boxSelect";
 import { buildingSystemsPlan, fileBuildingSystems, NOT_CLEANED_GRAY } from "./buildingSystems";
 import { HistoryApp } from "./HistoryApp";
 import { useSplitMode, SplitBar, roomWord } from "./SplitMode";
+import { gridForPlan, readWhereMap, writeWhere, WHERE_MAP_KEY } from "./whereOnFloor";
 import { applySplit, type SplitPiece } from "./splitRoom";
 import { syncPlansToRooms } from "./planFollow";
 import { unmergeRoom, mergeMemory, cantUnmerge } from "./mergeRooms";
@@ -610,6 +611,8 @@ export function MapsApp() {
   const schedSelected = schedules.find((s) => s.id === schedSel) ?? null;
   // a schedule built by hand, open for editing on the map: the one kind a box may add rooms to
   const schedBoxable = tab === "map" && Boolean(schedSelected) && !schedSelected?.floorCareId && !schedSelected?.routeOnly;
+  // 📍 Grid: the floor ruled into lettered squares, the ones the Room List's "Where" column names
+  const [whereGrid, setWhereGrid] = useState(readWhereMap);
   const dragToggle = (
     <button className={"pbtn small" + (dragSelect ? " primary" : "")} aria-pressed={dragSelect}
       onClick={() => setDragSelect(!dragSelect)}>
@@ -793,6 +796,13 @@ export function MapsApp() {
               ✎ Rename
             </button>
           )}
+          {tab === "spaces" && spacesView === "map" && (
+            <button className={"pbtn small" + (whereGrid ? " primary" : "")} aria-pressed={whereGrid}
+              aria-label="Show the map squares — the same ones the Room List's Where column names"
+              onClick={() => { writeWhere(WHERE_MAP_KEY, !whereGrid); setWhereGrid(!whereGrid); }}>
+              📍 Grid
+            </button>
+          )}
           <Sel label="Room type" v={filters.rtype ?? ""} on={(v) => setFilters({ ...filters, rtype: v })}
             opts={orderedRoomTypes(rules.roomTypes).map((rt) => [rt.id, rt.label])} />
           <Sel label="Task" v={filters.task ?? ""} on={(v) => setFilters({ ...filters, task: v })}
@@ -960,6 +970,7 @@ export function MapsApp() {
             spaces={tab === "spaces" && split.room ? split.mapSpaces : spaces}
             shapes={tab === "spaces" && split.room ? split.mapShapes(shapes) : shapes}
             mode={tab === "spaces" ? "spaces" : "map"}
+            grid={tab === "spaces" && whereGrid ? gridForPlan(data.v7.spaces ?? [], plan.id) : null}
             compass={tab === "spaces"}
             // the Schedules map labels EVS cleaning minutes — floor care is Max Floor Care's time, and
             // counting it here made a corridor read 23m when its schedule got 11 (Josh, 2026-11-02)
