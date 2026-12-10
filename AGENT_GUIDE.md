@@ -23,7 +23,7 @@ If you were asked to **change the app's code**, stop: that is a developer's job 
 10. Printing and exporting a schedule
 11. Max Floor Care, Max Sanitation, Max Policing
 12. Scope — the rulebook (Admin)
-13. Workload Intelligence, Exporting, Admin Settings, Max Team
+13. Workload Intelligence, Exporting, History, Admin Settings, Max Team
 14. Pages that exist only in the full product
 15. Step-by-step playbooks
 16. What the messages mean, and what to do
@@ -90,7 +90,7 @@ On the sign-in sites the hub's address is `/maps` (the older `maps.html` address
 ### 3.2 Two editions of the same app
 
 - **Schedules edition** (both sign-in sites): **no AI anywhere**, and only the pages needed for inventory and schedules. It opens on **Max Schedules**.
-  - In the menu: Max Space, Max Schedules, Max Floor Care, Max Sanitation, Max Policing, Max Team, Workload Intelligence, Scope, Exporting, Admin Settings.
+  - In the menu: Max Space, Max Schedules, Max Floor Care, Max Sanitation, Max Policing, Max Team, Workload Intelligence, Scope, Exporting, History, Admin Settings.
   - Not in the menu: Dashboard, Max Calendar, Max Inspections, Max Logs, Max Reports, Max Notes, Ask Max.
   - Anything that used AI is gone or done by hand: there is no "Max reads a picture/PDF", no "✨ Max draws the rooms", no "Ask Max about unclassified names", no reading of a client's schedule template. A picture or PDF plan can still come in, but its rooms are traced by hand in the Calibration Editor.
 - **Full product** (the no-sign-in site and local runs): everything above plus the AI assistant and the management pages. Section 14 lists them briefly.
@@ -102,7 +102,7 @@ On the sign-in sites the hub's address is `/maps` (the older `maps.html` address
 | The app calls it | Can do | Cannot do |
 |---|---|---|
 | **Admin** (Josh) | Everything. | — |
-| **Scheduler** (his partner) | Edit any room's details · **＋ Add Room** · **🚙 Rover Mode** · **⎘ Clone** · **✎ Rename** · **🏷 Departments** · **⧉ Merge** on the map · build and edit schedules · Max Team's roster. | Scope · Admin Settings · Workload Intelligence · Exporting · backup / restore · **⬆ Import** · Calibration Editor · Floor Plans · deleting rooms, floor maps or buildings · a building's picture. |
+| **Scheduler** (his partner) | Edit any room's details · **＋ Add Room** · **🚙 Rover Mode** · **⎘ Clone** · **✎ Rename** · **🏷 Departments** · **⧉ Merge** on the map · build and edit schedules · Max Team's roster. | Scope · Admin Settings · Workload Intelligence · Exporting · **History** · backup / restore · **⬆ Import** · Calibration Editor · Floor Plans · deleting rooms, floor maps or buildings · a building's picture. |
 | **View only** | Look. | Change anything. |
 
 A Scheduler's tablet also refuses these at the sync: if a room is deleted or a setting changed on a Scheduler login, the app puts it back and the status pill says *"↩ This login can't delete rooms or change settings — … put back"*. A merge is not a delete and goes through.
@@ -565,7 +565,7 @@ From top to bottom:
 
 ---
 
-## 13. Workload Intelligence, Exporting, Admin Settings, Max Team
+## 13. Workload Intelligence, Exporting, History, Admin Settings, Max Team
 
 ### 13.1 Workload Intelligence (Admin) — how much work the building is
 
@@ -587,7 +587,7 @@ For a complete copy of the workspace use Scope → **Data backup**, not these.
 
 ### 13.3 Admin Settings (Admin; a Classic page)
 
-Tabs: **Shifts · Scope · Exporting · Workload Intelligence · Training · Account · Data** (and **＋ add a teammate** on the sign-in sites).
+Tabs: **Shifts · Scope · Exporting · Workload Intelligence · Training · Account · Data**, then **history** (opens 13.6) (and **＋ add a teammate** on the sign-in sites).
 
 - **Shifts** — each shift's name, start, end, code, target hours, and whether it is active. These hours drive every schedule's capacity and the printed times.
 - **Account** — Organization Name (written into client exports when set) and Default Campus Name.
@@ -603,6 +603,21 @@ Status pill → **＋ Add a teammate**: their name, email, **Scheduler** or **Vi
 The roster by shift. **Add Employee** and **Import Roster**. Schedules can name a worker from this list; printed sheets never show the name.
 
 ---
+
+### 13.6 History (Admin only) — every change, and undoing ONE of them
+
+Menu → **History** (or Admin Settings → **history**). A Scheduler or View-only login has no History in the menu and cannot open it.
+
+- **What is listed:** every change to **rooms and schedules**, newest first, grouped by day (Today, Yesterday, the date) — from this iPad and the other one. Each card has the time, one line saying what changed ("Room 501 — Room type: Office → Storage", "12 rooms — Department set to ICU", "Schedule 101 East — 4 rooms put on"), and who did it. Changes the app makes by itself start **"Done by the app:"**. Typing in one box counts as one change, not one per letter.
+- **Find** narrows the list by room number, schedule or person; **Who** (when more than one person is in the list) shows one person's changes.
+- **Show details** lists every room and field in the change, with the value before → after.
+- **↶ Undo this change** takes back that ONE change. It asks first and says exactly what will go back ("This will put Room 501 back the way it was."), then **Yes, undo it** / **No, keep it**. Everything done since stays:
+  - a detail goes back only if it still holds what that change left it with. If someone changed it again later, it is left alone and named ("Left alone: Room 504 (Department) — it has been changed again since"). If nothing can go back the page says "Nothing was undone" and why;
+  - a deleted room comes back whole, on the schedules it was on; an added room is removed; rooms put on a schedule come off it and rooms taken off go back on — without touching rooms put on since.
+- The undo is itself listed ("Undid: …", dashed card) and can be undone. The change that was undone is struck through and says "Already undone".
+- **Cannot be undone from here:** a **merge** ("A merge can't be undone from here — it also redrew the floor map"; use the ↶ Undo that shows right after merging), and a change that touched too much to keep ("Too large to undo from here" — a whole building re-priced by a Scope change, a very large import).
+- **Not listed at all:** changes to Scope's rules, floor plans and the Calibration Editor, routes and Floor Care, Max Team, shifts and settings. The list keeps roughly the latest 300 changes; the oldest drop off. Changes made before 2026-12-10 are not in it.
+- Undoing something the app did by itself (for example the Mechanical filing, 5.2) sticks — the app does not do it again to that room.
 
 ## 14. Pages that exist only in the full product
 
@@ -713,7 +728,7 @@ Prefer the screens. This section is for getting to the right place and reading r
 | `maps.html#tab-rooms` · `#tab-schedules` | Max Schedules — Rooms · Schedules |
 | `maps.html#spaces` | Max Space — Explorer |
 | `maps.html#spaces?view=list` · `?view=map` · `?view=studio` | Room List · Map View · Calibration Editor |
-| `maps.html#scope` · `#workload` · `#exporting` | Scope · Workload Intelligence · Exporting |
+| `maps.html#scope` · `#workload` · `#exporting` · `#history` | Scope · Workload Intelligence · Exporting · History |
 | `maps.html#floorcare` · `#sanitation` · `#policing` | The three route engines |
 | `classic.html` | Classic (Max Team, Admin Settings; in the full product also the Dashboard) |
 | `classic.html?demo=1` | Loads the made-up demo hospital — **no-sign-in builds only; never where real work lives** |
@@ -732,7 +747,7 @@ A change of only the part after `#` does not reload the page; reload if you need
 
 | Key | Holds |
 |---|---|
-| `opsmatrix_v7` | Rooms (`spaces`), schedules, employees, shifts, settings |
+| `opsmatrix_v7` | Rooms (`spaces`), schedules, employees, shifts, settings — and the History list (`settings.changeLog`) |
 | `opsmatrix_v7_plans` | Floor maps |
 | `opsmatrix_fusion_rules` | Scope's rulebook |
 | `opsmatrix_fusion_nonspace` | Non-space tasks on schedules |
@@ -754,7 +769,7 @@ After any change, re-read the screen: the "N of M rooms" line, the schedule card
 ## 18. Known limits — say these plainly when they matter
 
 - **No real iPad or live sign-in was used to write this guide.** It comes from the code and from running the full product locally on 2026-12-09. Wording on the live sites can differ slightly where the AI is switched off.
-- **Undo is one step deep** and only on the device that made the change. An undone merge brings the rooms back everywhere, but another device that had already redrawn its floor picture may keep showing the merged shape.
+- **The ↶ Undo beside a tool (Merge, Clone, a box of rooms) is one step deep** and only on the device that made the change; for anything older the Admin uses History (13.6), which covers rooms and schedules but not merges. An undone merge brings the rooms back everywhere, but another device that had already redrawn its floor picture may keep showing the merged shape.
 - **Overlapping wall lines on CAD floors** are how the map is drawn today (each room draws its own walls). They do not stop merging.
 - **CAD names and types stay as drawn** until someone renames or types them; CAD has no floor type.
 - **Fixtures do not add time** yet.

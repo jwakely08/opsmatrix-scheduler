@@ -44,6 +44,7 @@ import { RoleContext } from "./roleContext";
 import { DeptSelect, FixtureSelect, VacuumDaysSelect } from "./fieldSelects";
 import { readDragSelect, writeDragSelect } from "./boxSelect";
 import { buildingSystemsPlan, fileBuildingSystems, NOT_CLEANED_GRAY } from "./buildingSystems";
+import { HistoryApp } from "./HistoryApp";
 import { cloudConfigured } from "./cloudConfig";
 import { PrintSchedule } from "./PrintSchedule";
 import { AiPlanImport } from "./AiPlanImport";
@@ -92,7 +93,7 @@ const RED = "#dc2626";
 
 function uid(p: string) { return p + "-" + Math.random().toString(36).slice(2, 9); }
 
-type Tab = "map" | "rooms" | "schedules" | "spaces" | "scope" | "workload" | "floorcare" | "exporting" | "sanitation" | "policing";
+type Tab = "map" | "rooms" | "schedules" | "spaces" | "scope" | "workload" | "floorcare" | "exporting" | "sanitation" | "policing" | "history";
 
 /**
  * The hash is the hub's single source of truth for WHICH view is on screen:
@@ -108,6 +109,7 @@ function parseHash(h: string): { tab: Tab; spacesView: SpacesView; autoAdd: bool
   if (h === "#scope") return { tab: "scope", spacesView: "explorer", autoAdd: false };
   if (h === "#workload") return { tab: "workload", spacesView: "explorer", autoAdd: false };
   if (h === "#exporting") return { tab: "exporting", spacesView: "explorer", autoAdd: false };
+  if (h === "#history") return { tab: "history", spacesView: "explorer", autoAdd: false };
   if (h.indexOf("#floorcare") === 0) return { tab: "floorcare", spacesView: "explorer", autoAdd: false };
   if (h.indexOf("#sanitation") === 0) return { tab: "sanitation", spacesView: "explorer", autoAdd: false };
   if (h.indexOf("#policing") === 0) return { tab: "policing", spacesView: "explorer", autoAdd: false };
@@ -125,7 +127,13 @@ function parseHash(h: string): { tab: Tab; spacesView: SpacesView; autoAdd: bool
 }
 
 export function MapsApp() {
-  const [data, setData] = useState<ClassicData>(() => loadClassic());
+  // The workspace on screen. `dataNow` is the same thing the moment it is set, so a change can be
+  // worked out and SAVED exactly once — outside React's state updater, which React is free to run
+  // more than once (and does, in the dev build). The history log needs that: a save that ran twice
+  // out of order would be written down as a change and its reversal.
+  const [data, setDataState] = useState<ClassicData>(() => loadClassic());
+  const dataNow = useRef(data);
+  const setData = useCallback((d: ClassicData) => { dataNow.current = d; setDataState(d); }, []);
   const [rules, setRules] = useState<Rules>(() => loadRules());
   /** the Map View's filter, handed to the Room List by "☰ List these rooms" */
   const [listPreset, setListPreset] = useState<Partial<RoomListFilters> | null>(null);
@@ -163,7 +171,7 @@ export function MapsApp() {
   }, []);
   const asked = parseHash(hash);
   // a page this login may not open (typed address, an old bookmark, Back) is Max Schedules instead
-  const tab: Tab = !can(role, "settings") && (asked.tab === "scope" || asked.tab === "workload" || asked.tab === "exporting")
+  const tab: Tab = !can(role, "settings") && (asked.tab === "scope" || asked.tab === "workload" || asked.tab === "exporting" || asked.tab === "history")
     ? "map" : asked.tab;
   const spacesView: SpacesView = !can(role, "floorplans") && asked.spacesView === "studio" ? "explorer" : asked.spacesView;
   const autoAdd = asked.autoAdd;
@@ -289,14 +297,20 @@ export function MapsApp() {
   const schedules = (data.v7.schedules ?? []).filter((s) => !s.projectNoteId);
   const employees = data.v7.employees ?? [];
 
-  const commit = useCallback((mut: (d: ClassicData) => void) => {
-    setData((prev) => {
-      const next: ClassicData = JSON.parse(JSON.stringify(prev));
-      mut(next);
-      saveClassic(next);
-      return next;
-    });
-  }, []);
+  // `note`: the screen's own words for the History page, for a change the log couldn't put well
+  // itself (something the app does unasked, a Scope change) — history.ts writes the rest
+  const commit = useCallback((mut: (d: ClassicData) => void, note?: string) => {
+    const next: ClassicData = JSON.parse(JSON.stringify(dataNow.current));
+    mut(next);
+    saveClassic(next, note ? { note } : {});
+    setData(next);
+  }, [setData]);
+  // the History page's undo: already worked out on a copy — save it whole, then show it
+  const applyUndo = useCallback((next: ClassicData, undoOf: string, note: string): boolean => {
+    try { saveClassic(next, { undoOf, note }); } catch { return false; }
+    setData(next);
+    return true;
+  }, [setData]);
 
   // ⎘ Clone (Josh, 2026-10-28): in Max Space's Map View, tap the room to copy from, tick what to
   // copy, then every room tapped gets it — until Done (CloneMode.tsx)
@@ -333,7 +347,7 @@ export function MapsApp() {
       // schedule's minutes move with Scope the way the room's do
       refreshScheduleCoverage(d, next);
       for (const sp of d.v7.spaces ?? []) syncSpaceMinutes(sp, next);
-    });
+    }, "Scope was changed — rooms and schedules brought up to date");
   }, [commit]);
 
   // ⧉ Merge: `otherId` becomes part of `keepId` everywhere — rooms, schedules, routes, Floor Care,
@@ -406,7 +420,7 @@ export function MapsApp() {
 
   // Scope's flag "rooms still list a task General Clean includes" → take it off
   const cleanIncluded = useCallback(() => {
-    commit((d) => { stripIncludedTasks(d, rules); });
+    commit((d) => { stripIncludedTasks(d, rules); }, "Tasks General Clean already includes taken off rooms");
   }, [commit, rules]);
 
   // the 2026-10-12 General Clean model re-times every room once: rules saved
@@ -435,7 +449,7 @@ export function MapsApp() {
       adoptRenamedTypes(d.v7.spaces ?? [], rules);
       for (const sp of d.v7.spaces ?? []) if (stale(sp)) syncSpaceMinutes(sp, rules);
       preloadShifts(d.v7, firstPreload);
-    });
+    }, "Done by the app: rooms brought up to date with Scope");
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // fresh page load: rooms left unclassified by an earlier import get another
@@ -446,7 +460,7 @@ export function MapsApp() {
     commit((d) => {
       const n = resolvePendingRoomTypes((d.v7.spaces ?? []) as never, rules, loadAliases());
       if (n) for (const sp of d.v7.spaces ?? []) syncSpaceMinutes(sp, rules);
-    });
+    }, "Done by the app: room types found for rooms an import left blank");
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // rooms an earlier import typed Storage because they were named "ELEC CLOSET" / "MECH CLOSET"
@@ -455,7 +469,7 @@ export function MapsApp() {
   useEffect(() => {
     const probe = JSON.parse(JSON.stringify({ v7: { spaces: data.v7.spaces ?? [] } })) as ClassicData;
     if (!retypeUtilityClosets(probe, rules)) return;
-    commit((d) => { retypeUtilityClosets(d, rules); });
+    commit((d) => { retypeUtilityClosets(d, rules); }, "Done by the app: electrical and mechanical closets given their room type");
   }, [arrived]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // every building-systems room (plumbing, fire alarm, electrical, data, shafts…) is typed as a room
@@ -464,7 +478,7 @@ export function MapsApp() {
   const systemsToFile = useMemo(() => buildingSystemsPlan(data.v7.spaces ?? [], rules).length, [data.v7.spaces, rules]);
   useEffect(() => {
     // a view-only login changes nothing; Admin and Scheduler both edit room details
-    if (systemsToFile && can(role, "rooms")) commit((d) => { fileBuildingSystems(d, rules); });
+    if (systemsToFile && can(role, "rooms")) commit((d) => { fileBuildingSystems(d, rules); }, "Done by the app: building-systems rooms filed under Mechanical");
   }, [systemsToFile, role]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // first-run: guarantee spaceTasks + minutes; ensure existing assignments read as primary coverage
@@ -564,6 +578,8 @@ export function MapsApp() {
           <h1>Admin Settings — <span>Scope</span></h1>
         ) : tab === "exporting" ? (
           <h1>Admin Settings — <span>Exporting</span></h1>
+        ) : tab === "history" ? (
+          <h1>Admin Settings — <span>History</span></h1>
         ) : tab === "workload" ? (
           <h1>Workload <span>Intelligence</span></h1>
         ) : tab === "floorcare" ? (
@@ -1067,6 +1083,10 @@ export function MapsApp() {
 
         {tab === "exporting" && (
           <ExportApp data={data} rules={rules} commit={commit} />
+        )}
+
+        {tab === "history" && (
+          <HistoryApp data={data} rules={rules} apply={applyUndo} />
         )}
 
         {tab === "floorcare" && (
@@ -3422,6 +3442,7 @@ const NAV_PATHS: Record<string, string> = {
   chart: "M4 20V4M4 20h16M8 16v-5M12 16V7M16 16v-8M20 16V11",
   compass: "M12 21a9 9 0 1 0-.01 0ZM15.5 8.5l-2 5-5 2 2-5 5-2Z",
   exporting: "M12 15V4M8 8l4-4 4 4M5 15v5h14v-5",
+  history: "M4 12a8 8 0 1 0 2.6-5.9M4 4v4h4M12 8v4.5l3 1.8",
   inspect: "M12 21a9 9 0 1 0-.01 0ZM8.5 12l2.5 2.5 4.5-5",
   clipboard: "M9 4h6v3H9zM9 4H6.5v17h11V4H15M9 11h6M9 15h6",
   report: "M5 3h10l4 4v14H5zM15 3v4h4M9 17v-4M12 17v-7M15 17v-2",
@@ -3454,11 +3475,12 @@ function SideNav({ tab, go, role }: { tab: Tab; go: (token: string) => void; rol
     { ico: "chart", label: "Workload Intelligence", token: "hub:workload", on: tab === "workload" },
     { ico: "compass", label: "Scope", token: "hub:scope", on: tab === "scope" },
     { ico: "exporting", label: "Exporting", token: "hub:exporting", on: tab === "exporting" },
+    { ico: "history", label: "History", token: "hub:history", on: tab === "history" },
     { ico: "gear", label: "Admin Settings", token: "classic:Admin Settings" }
   ];
   // a schedules-only build leaves the management pages out (edition.ts)
   // …and a login that may not change settings doesn't get the settings pages (accountRole.ts)
-  const SETTINGS_PAGES = ["Workload Intelligence", "Scope", "Exporting", "Admin Settings"];
+  const SETTINGS_PAGES = ["Workload Intelligence", "Scope", "Exporting", "History", "Admin Settings"];
   const items = all.filter((it) => !menuHidden(it.label) && (can(role, "settings") || !SETTINGS_PAGES.includes(it.label)));
   return (
     <aside className="pro-sidenav">
