@@ -173,6 +173,10 @@ A room **"Needs attention"** (red in Max Space's Map View) when a required detai
 
 **A room EVS does not clean is never "Needs attention".** Shell Space, Mechanical, Electrical Room, Data / Telecom Room, Shaft and Roof — and any room with **Cleanable** unticked — count as complete as they stand, on every floor: no floor type is asked for, they are not red, and their panel says **"✓ Not cleaned by EVS — nothing more is needed for this room."** Do not fill in details on them to "finish" them. Tick Cleanable on one and it is checked like any other room again.
 
+**Building-systems rooms are filed for you.** A room whose NAME says it holds the building's equipment — plumbing, fire alarm / fire pump / sprinkler riser, boiler, chiller, air handler, HVAC, fan room, pump room, medical gas, water heater, meter room, backflow, elevator machine room, pneumatic tube, penthouse (→ type **Mechanical**); electrical, switchgear, transformer, generator, UPS (→ **Electrical Room**); IDF / MDF / telecom / data / server (→ **Data / Telecom Room**); shaft, chase, duct, plenum (→ **Shaft**) — is given that type and put in the department **Mechanical** by the app itself, on every floor, when it opens or when such a room arrives (import, the other iPad). Rooms already typed Mechanical, Electrical Room, Data / Telecom Room or Shaft are put in the department Mechanical too. Names with a people word in them (office, shop, lounge, storage, supply, toilet, corridor, lobby, stair, exam…) are left alone — "MECH OFFICE" stays an office. Shell Space and Roof keep whatever department they have. It is done ONCE per room: change the type or department by hand afterwards and your change stays. A view-only login files nothing.
+
+**Every room EVS does not clean is a solid dark-grey block on every map** (Max Space Map View, Rover Mode, Max Schedules — unless a schedule's own color is on it), with the legend line **"Not cleaned by EVS"**. In 🏷 Departments the department **Mechanical** is the same dark grey unless a color was picked for it.
+
 ### 5.3 Tasks and minutes
 
 - **General Clean** is the standard clean. Every room type has a formula for it — usually *square feet ÷ a rate* (for example a Patient Room at 2,150 sq ft per hour). Floor type does **not** change General Clean, and there is no minimum.
@@ -231,7 +235,7 @@ Menu → **Max Space**. Tabs: **Explorer · Room List · Map View · Calibration
 
 ### 6.3 Map View
 
-The floor map, colored by how complete each room is: **Room data complete** or **Needs attention** (red). Rooms EVS does not clean are always "Room data complete" (5.2).
+The floor map, colored by how complete each room is: **Room data complete**, **Needs attention** (red) or **Not cleaned by EVS** (a solid dark-grey block — mechanical, electrical, data, shafts, shell space, roof; they need nothing more, 5.2).
 
 Above the map: **🏷 Departments · ⧉ Merge · ⎘ Clone · ✎ Rename**, and two pickers — **Room type** and **Task** — that fade every room that does not match, so you can see, say, all the Exam Rooms on a floor. With either picker set, **☰ List these N rooms** opens the Room List on exactly those rooms (same building, floor, room type and task), ready to edit.
 
@@ -443,7 +447,7 @@ Build a route a person can walk: start at one end of a wing and tap neighbours i
 ### 9.3 The Map tab
 
 - Filters: **Schedule**, **Coverage** (*Unscheduled rooms · Has unscheduled tasks · Fully scheduled*), **Shift**, **Room type**, **Task**, and **🏛 Dept outlines**.
-- Room colors: the schedule's color; grey = **Unscheduled**; stripes = on two schedules; **⚠** = something this room needs is not scheduled.
+- Room colors: the schedule's color; grey-blue = **Unscheduled**; a solid dark-grey block = **Not cleaned by EVS** (5.2); stripes = on two schedules; **⚠** = something this room needs is not scheduled.
 - **Tap a room** (when not editing a schedule) for its panel:
   - The header line (type · size · floor · how often) and **edit room details →** (jumps to Max Space with the room open).
   - Notes on the room.

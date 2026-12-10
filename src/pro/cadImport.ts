@@ -17,6 +17,8 @@
 // GPL-licensed and the format is undocumented. DWG files get converted to
 // DXF on the way in (one Save-As in any CAD tool).
 
+import { buildingSystemsTypeId, type SystemsTypeId } from "./systemsNames";
+
 export interface XY { x: number; y: number }
 
 // ── the DXF entity reader (string-aware — dxfRaster's is numbers-only) ─────
@@ -210,6 +212,10 @@ export function isNameTag(tag: string): boolean {
     (n.includes("room") && (n.includes("name") || n.includes("desc")));
 }
 
+const SYSTEMS_LABEL: Record<SystemsTypeId, string> = {
+  "electrical-room": "Electrical Room", "mechanical-room": "Mechanical Room", "data-telecom": "Data / Telecom Room", "shaft": "Shaft"
+};
+
 /** CAD usage abbreviations → the packaged Scope room-type label ("" = let
  *  the manager decide). Conservative on purpose: a wrong type silently
  *  mis-prices a room; "Needs review" never does. */
@@ -228,7 +234,10 @@ export function cadUsageToScopeLabel(usage: string): string {
   if (has(/ LOBBY /)) return "Lobby";
   if (has(/ (WAIT|WAITING) /)) return "Waiting Room";
   if (has(/ (LOUNGE|BREAK (RM|ROOM)) /)) return "Lounge";
-  // before storage: an electrical or mechanical closet is that room, not a store room
+  // the building's equipment rooms, by any of their names (plumbing, fire alarm, boiler, IDF…) —
+  // before storage and elevator: "ELEC CLOSET" and "ELEV MACH RM" are equipment, not a store room or a lift
+  const systems = buildingSystemsTypeId(usage);
+  if (systems) return SYSTEMS_LABEL[systems];
   if (has(/ ELEC(T(RICAL)?)? /)) return "Electrical Room";
   if (has(/ MECH(ANICAL)? /)) return "Mechanical Room";
   if (has(/ SHELL(ED)? /)) return "Shell Space";
