@@ -31,9 +31,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  applyRoomType, applyFloorType, spaceIncomplete, syncSpaceMinutes, refreshScheduleCoverage, FLOOR_TYPES,
+  applyRoomType, applyFloorType, spaceIncomplete, notCleaned, syncSpaceMinutes, refreshScheduleCoverage, FLOOR_TYPES,
   type ClassicData, type ClassicPlan, type ClassicSpace
 } from "./classicStore";
+import { NOT_CLEANED_GRAY } from "./buildingSystems";
 import { typeIdFromLabelStrict, type Rules } from "./rules";
 import { MapCanvas, BuildingBadge } from "./MapCanvas";
 import { pickAlternative, mergeDraft, type RoverDraft, type RoverTrigger } from "./roverParse";
@@ -536,8 +537,9 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
           onCanvas={placingMe ? (pt) => { setMePin(pt); setPlacingMe(false); } : undefined}
           fillFor={(sp) =>
             confirmedIds.has(sp.id) ? "#16a34a"
-              : spaceIncomplete(sp, rules).length ? "#b45309"
-                : "#0d9488"}
+              : notCleaned(rules, sp) ? NOT_CLEANED_GRAY
+                : spaceIncomplete(sp, rules).length ? "#b45309"
+                  : "#0d9488"}
           flagFor={(sp) => (!confirmedIds.has(sp.id) && spaceIncomplete(sp, rules).length ? "⚠" : null)}
           overlayFor={clone.on ? (sp) => (sp.id === clone.source?.id ? "#ffffff" : clone.pasted.has(sp.id) ? "#22c55e" : null) : undefined}
           selectedId={selId}
@@ -556,6 +558,7 @@ export function RoverMode({ plan, plans, onPlan, spaces, shapes, rules, commit, 
               <span><i style={{ background: "#16a34a" }} />Validated this walk</span>
               <span><i style={{ background: "#0d9488" }} />Data complete</span>
               <span><i style={{ background: "#b45309" }} />Still needs details</span>
+              <span><i style={{ background: NOT_CLEANED_GRAY }} />Not cleaned by EVS</span>
             </div>
           }
         />

@@ -43,6 +43,7 @@ import { fetchAccountRole, currentRole, can, canEditFormula, ROLE_EVENT, type Ac
 import { RoleContext } from "./roleContext";
 import { DeptSelect, FixtureSelect, VacuumDaysSelect } from "./fieldSelects";
 import { readDragSelect, writeDragSelect } from "./boxSelect";
+import { buildingSystemsPlan, fileBuildingSystems, NOT_CLEANED_GRAY } from "./buildingSystems";
 import { cloudConfigured } from "./cloudConfig";
 import { PrintSchedule } from "./PrintSchedule";
 import { AiPlanImport } from "./AiPlanImport";
@@ -457,6 +458,15 @@ export function MapsApp() {
     commit((d) => { retypeUtilityClosets(d, rules); });
   }, [arrived]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // every building-systems room (plumbing, fire alarm, electrical, data, shafts…) is typed as a room
+  // EVS does not clean and filed under the department "Mechanical" — once per room, on every floor,
+  // whenever one turns up: on opening, from the other device, from an import (Josh, 2026-12-10)
+  const systemsToFile = useMemo(() => buildingSystemsPlan(data.v7.spaces ?? [], rules).length, [data.v7.spaces, rules]);
+  useEffect(() => {
+    // a view-only login changes nothing; Admin and Scheduler both edit room details
+    if (systemsToFile && can(role, "rooms")) commit((d) => { fileBuildingSystems(d, rules); });
+  }, [systemsToFile, role]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // first-run: guarantee spaceTasks + minutes; ensure existing assignments read as primary coverage
   useEffect(() => {
     const spacesAll = data.v7.spaces ?? [];
@@ -822,6 +832,8 @@ export function MapsApp() {
                   // unassigned rooms recede
                   return colorForDept(sp.department, deptColorMap(data)) ?? "#33404d";
                 }
+                // a room EVS does not clean (mechanical, electrical, shell…) is dark grey on every map
+                if (notCleaned(rules, sp)) return NOT_CLEANED_GRAY;
                 return spaceIncomplete(sp, rules).length ? RED : "#475569";
               }
               const active = !anyFilter || matches(sp);
@@ -835,6 +847,7 @@ export function MapsApp() {
                 return other ? dimColor(scheduleColor(schedules, other.scheduleId)) : "#33404d";
               }
               const primary = coverageForSpace(data, sp.id).find((c) => c.primary);
+              if (!primary && notCleaned(rules, sp)) return NOT_CLEANED_GRAY; // nobody's to schedule
               return scheduleColor(schedules, primary?.scheduleId);
             }}
             overlayFor={tab === "map" ? (sp) => {
@@ -954,6 +967,7 @@ export function MapsApp() {
                   </span>
                 ))}
                 <span className="lgrow"><i style={{ background: GRAY }} />Unscheduled</span>
+                <span className="lgrow"><i style={{ background: NOT_CLEANED_GRAY }} />Not cleaned by EVS</span>
                 {deptOutline && departmentsOf(spaces).map((dp) => (
                   <span key={"dept-" + dp}>
                     <i style={{ background: "transparent", border: `2.5px solid ${colorForDept(dp, deptColorMap(data))}` }} />
@@ -972,6 +986,7 @@ export function MapsApp() {
               <div className="pro-legend">
                 <span><i style={{ background: "#475569" }} />Room data complete</span>
                 <span><i style={{ background: RED }} />Needs attention</span>
+                <span><i style={{ background: NOT_CLEANED_GRAY }} />Not cleaned by EVS</span>
               </div>
             )}
           />

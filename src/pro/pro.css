@@ -1197,6 +1197,9 @@ body {
   filter: brightness(1.4) drop-shadow(0 0 18px rgba(45, 212, 191, 0.85));
 }
 .proom.dim path { opacity: 0.16; }
+/* a room EVS does not clean (mechanical, electrical, shell…): a solid dark-grey block among the see-through rooms */
+.proom.offevs path { fill-opacity: 0.92; stroke-opacity: 0.9; }
+.proom.offevs:hover path { fill-opacity: 1; filter: brightness(1.2); }
 
 /* floor selection: the vertical pill stack from the mockups */
 .floorstack { top: 58px; gap: 8px; flex-direction: column; }

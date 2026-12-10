@@ -8,6 +8,7 @@ import { roomsInBox } from "./boxSelect";
 import { buildingArtUrl } from "./buildingArt";
 import { sortFloorsTopDown } from "./floorOrder";
 import { neonPlanUrl } from "./neonMap";
+import { NOT_CLEANED_GRAY } from "./systemsNames";
 import { Map3D, type Map3DApi } from "./Map3D";
 import {
   FACING_WORDS, askCompass, compassWord, delta, loadFacing, loadPlanUp, mapTurn, northOnScreen, saveFacing,
@@ -533,7 +534,7 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
             const color = fillFor(sp);
             const overlay = overlayFor?.(sp) ?? null;
             return (
-              <g key={sp.id} className={"proom" + (sp.id === selectedId ? " sel" : "") + (color === "#33404d" ? " dim" : "")}>
+              <g key={sp.id} className={"proom" + (sp.id === selectedId ? " sel" : "") + (color === "#33404d" ? " dim" : "") + (color === NOT_CLEANED_GRAY ? " offevs" : "")}>
                 <path d={sh.path} fill={color} stroke={color}
                   strokeWidth={WALL_STROKE} strokeLinejoin="round"
                   vectorEffect="non-scaling-stroke" />
