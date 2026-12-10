@@ -24,6 +24,7 @@ import { hasGeneralClean } from "./rules";
 import { useCan } from "./roleContext";
 import { RoomTypeOptions } from "./RoomTypeOptions";
 import { DeptSelect, FixtureSelect, LazySelect, VacuumDaysSelect } from "./fieldSelects";
+import { whereOf, shapesKey, readWhereList, writeWhere, WHERE_LIST_KEY, type RoomWhere } from "./whereOnFloor";
 
 const fmt = (n: number) => Math.round(n).toLocaleString();
 
@@ -268,7 +269,44 @@ export function RoomEditor({ data, rules, space, onClose, commit }: {
 // be picked is a drop-down; only the number, the name and the measured square feet are typed, and
 // they save on Enter or on leaving the box. ✏ still opens the full editor (tasks, notes).
 
-type SortField = "roomNumber" | "roomName" | "department" | "roomType" | "floorType" | "fixtureCount" | "squareFeet" | "priority";
+type SortField = "roomNumber" | "roomName" | "department" | "roomType" | "floorType" | "fixtureCount" | "squareFeet" | "priority" | "where";
+
+/** how many neighbours a row names before "+N more" */
+const NEXT_TO_SHOWN = 8;
+
+/**
+ * 📍 Where a room is, in a cell (whereOnFloor.ts): its map square, then the rooms it shares a wall
+ * with — the ones of its OWN room type first and in bold (the next piece of a corridor is the
+ * thing being looked for). The whole list is in the cell's label for anything that reads the page.
+ */
+function WhereCell({ sp, where, byId, open, onOpen }: {
+  sp: ClassicSpace; where: RoomWhere | undefined; byId: Map<string, ClassicSpace>; open: boolean; onOpen: () => void;
+}) {
+  if (!where) return <td className="c-where"><em className="dim">not on a map</em></td>;
+  const word = (r: ClassicSpace) => String(r.roomNumber ?? "").trim() || String(r.roomName ?? "").trim() || "(no number)";
+  const mine = String(sp.roomType ?? "").trim().toLowerCase();
+  const near = where.nextTo.map((id) => byId.get(id)).filter((r): r is ClassicSpace => Boolean(r));
+  const same = near.filter((r) => mine && String(r.roomType ?? "").trim().toLowerCase() === mine);
+  const rest = near.filter((r) => !same.includes(r));
+  const all = [...same, ...rest];
+  const shown = open ? all : all.slice(0, NEXT_TO_SHOWN);
+  const said = `Map square ${where.square}. ` + (all.length
+    ? `Next to: ${all.map((r) => word(r) + (same.includes(r) ? ` (${String(r.roomType)})` : "")).join(", ")}.` : "Next to no other room.");
+  return (
+    <td className="c-where" aria-label={said}>
+      <b className="wheresq">{where.square}</b>
+      <span className="wherenear">
+        {all.length ? "next to " : "next to no other room"}
+        {shown.map((r, i) => (
+          <React.Fragment key={r.id}>{i > 0 && ", "}{same.includes(r) ? <b>{word(r)}</b> : word(r)}</React.Fragment>
+        ))}
+        {all.length > shown.length && (
+          <> <button className="plink" onClick={onOpen} aria-label={`Show all ${all.length} rooms next to it`}>+{all.length - shown.length} more</button></>
+        )}
+      </span>
+    </td>
+  );
+}
 
 /** rows drawn at a time — a hospital has thousands of rooms, and an iPad should not carry them all at once */
 const ROWS_AT_A_TIME = 200;
@@ -302,11 +340,13 @@ function CellText({ value, onCommit, label, placeholder, numeric }: {
   );
 }
 
-function RoomTable({ data, rules, rows, showDept, commit, onEdit }: {
+function RoomTable({ data, rules, rows, showDept, commit, onEdit, where }: {
   data: ClassicData;
   rules: Rules;
   rows: ClassicSpace[];
   showDept: boolean;
+  /** 📍 each room's map square and neighbours — given, the table shows a "Where" column */
+  where?: Map<string, RoomWhere> | null;
   commit: (mut: (d: ClassicData) => void) => void;
   onEdit: (sp: ClassicSpace) => void;
 }) {
@@ -315,6 +355,8 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit }: {
   const [showing, setShowing] = useState(ROWS_AT_A_TIME);
   const mayDelete = useCan("delete-spaces"); // deleting rooms is the admin's (accountRole.ts)
   const mayEdit = useCan("rooms");           // a view-only login reads the list, changes nothing
+  const [nearOpen, setNearOpen] = useState<Set<string>>(new Set());
+  const allById = useMemo(() => new Map((data.v7.spaces ?? []).map((s) => [s.id, s] as const)), [data.v7.spaces]);
 
   // The ORDER is worked out when the list or the sort changes — not on every edit — so a row does
   // not jump away from under the finger the moment its name or type is changed.
@@ -322,6 +364,7 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit }: {
   const order = useMemo(() => {
     const val = (sp: ClassicSpace): string | number => {
       if (sortF === "priority") return PRIORITIES.indexOf(spacePriority(sp));
+      if (sortF === "where") return where?.get(sp.id)?.order ?? Number.MAX_SAFE_INTEGER;
       if (sortF === "fixtureCount" || sortF === "squareFeet") return Number(sp[sortF]) || 0;
       return String(sp[sortF] ?? "");
     };
@@ -360,6 +403,7 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit }: {
             <tr>
               {th("roomNumber", "Room")}
               {th("roomName", "Name")}
+              {where && th("where", "Where")}
               {showDept && th("department", "Department")}
               {th("roomType", "Room type")}
               {th("floorType", "Floor type")}
@@ -390,6 +434,8 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit }: {
                       </span></td>
                       <td className="c-name"><CellText label="Room name" placeholder="name" value={String(sp.roomName ?? "")}
                         onCommit={(v) => patch(sp, { roomName: v })} /></td>
+                      {where && <WhereCell sp={sp} where={where.get(sp.id)} byId={allById} open={nearOpen.has(sp.id)}
+                        onOpen={() => setNearOpen((s) => new Set(s).add(sp.id))} />}
                       {showDept && (
                         <td className="c-dept"><DeptSelect lazy value={sp.department} options={deptOptions}
                           onChange={(v) => patch(sp, { department: v })} /></td>
@@ -438,6 +484,8 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit }: {
                     <>
                       <td><b>{String(sp.roomNumber ?? "") || "—"}</b>{note}</td>
                       <td>{String(sp.roomName ?? "") || <em className="dim">—</em>}</td>
+                      {where && <WhereCell sp={sp} where={where.get(sp.id)} byId={allById} open={nearOpen.has(sp.id)}
+                        onOpen={() => setNearOpen((s) => new Set(s).add(sp.id))} />}
                       {showDept && <td>{String(sp.department ?? "") || <em className="dim">—</em>}</td>}
                       <td>{String(sp.roomType ?? "") || <em className="dim">—</em>}</td>
                       <td className={floorMissing ? "misscell" : ""}>{shortFloor(sp.floorType)}</td>
@@ -465,7 +513,7 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit }: {
                 </tr>
               );
             })}
-            {!sorted.length && <tr><td colSpan={showDept ? 10 : 9}><p className="pnote">No rooms match.</p></td></tr>}
+            {!sorted.length && <tr><td colSpan={(showDept ? 10 : 9) + (where ? 1 : 0)}><p className="pnote">No rooms match.</p></td></tr>}
           </tbody>
         </table>
       </div>
@@ -522,6 +570,12 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
   const [q, setQ] = useState("");
   const mayEdit = useCan("rooms");
   useEffect(() => { if (preset) onPresetTaken?.(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // 📍 Where (whereOnFloor.ts): each room's map square and the rooms next to it — worked out from
+  // the shapes, and again only when a shape changes
+  const [showWhere, setShowWhere] = useState(readWhereList);
+  const whereKey = showWhere ? shapesKey(spaces, data.plans) : "";
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const where = useMemo(() => (showWhere ? whereOf(spaces, data.plans).rooms : null), [whereKey]);
 
   const opts = (get: (sp: ClassicSpace) => unknown, pred?: (sp: ClassicSpace) => boolean) =>
     [...new Set(spaces.filter(pred ?? (() => true)).map((sp) => String(get(sp) ?? "").trim()).filter(Boolean))]
@@ -598,8 +652,20 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
       <p className="pnote counts">
         {fmt(rows.length)} of {fmt(spaces.length)} rooms · {fmt(sqft)} ft²
         {mayEdit ? " — change anything right in its row; it saves as you go." : ""}
+        {" "}
+        <button className={"pbtn small" + (showWhere ? " primary" : "")} aria-pressed={showWhere}
+          aria-label="Show where each room is: its map square and the rooms next to it"
+          onClick={() => { writeWhere(WHERE_LIST_KEY, !showWhere); setShowWhere(!showWhere); }}>
+          📍 Where — {showWhere ? "on" : "off"}
+        </button>
       </p>
-      <RoomTable data={data} rules={rules} rows={rows} showDept commit={commit} onEdit={onEdit} />
+      {showWhere && (
+        <p className="pnote wherehelp">
+          📍 <b>Where</b> is the room's square on the floor map — letters across, numbers down, the same squares the Map View
+          shows with <b>📍 Grid</b> — and the rooms it shares a wall with. Rooms of its own type come first, in bold.
+        </p>
+      )}
+      <RoomTable data={data} rules={rules} rows={rows} showDept commit={commit} onEdit={onEdit} where={where} />
     </div>
   );
 }

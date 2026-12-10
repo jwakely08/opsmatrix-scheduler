@@ -2,6 +2,7 @@
 // Map View, and the Floor Care / Sanitation / Policing map pickers. Pinch,
 // wheel and drag to move; tap slop is bigger for touch so real thumbs can
 // select rooms.
+import { squareName } from "./whereOnFloor";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { boundsOf, pointIn, type ClassicData, type ClassicPlan, type ClassicSpace } from "./classicStore";
 import { roomsInBox } from "./boxSelect";
@@ -100,7 +101,9 @@ export function BuildingBadge({ building, onChange }: {
 
 // ── the map canvas (shared by Map + Spaces tabs, and Floor Care's builder) ──
 
-export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlines, overlayFor, flagFor, selectedId, onRoom, legend, mode, badge, onCanvas, marker, keepView, follow, compass, minutesFor, onBox }: {
+export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlines, overlayFor, flagFor, selectedId, onRoom, legend, mode, badge, onCanvas, marker, keepView, follow, compass, minutesFor, onBox, grid }: {
+  /** 📍 the floor ruled into lettered squares (whereOnFloor.ts) — the Room List's "Where" names the same ones */
+  grid?: { x0: number; y0: number; cell: number; cols: number; rows: number } | null;
   /** DRAG TO SELECT: when given, one finger dragged across the flat map draws a box and hands back
    *  the rooms inside it (boxSelect.ts) instead of moving the map — two fingers move and zoom it */
   onBox?: (ids: string[]) => void;
@@ -569,6 +572,24 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
                 strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
             );
           })}
+          {grid && (
+            <g className="wheregrid" style={{ pointerEvents: "none" }}>
+              {Array.from({ length: grid.cols + 1 }, (_, c) => (
+                <line key={"gc" + c} x1={grid.x0 + c * grid.cell} y1={grid.y0} x2={grid.x0 + c * grid.cell} y2={grid.y0 + grid.rows * grid.cell} vectorEffect="non-scaling-stroke" />
+              ))}
+              {Array.from({ length: grid.rows + 1 }, (_, r) => (
+                <line key={"gr" + r} x1={grid.x0} y1={grid.y0 + r * grid.cell} x2={grid.x0 + grid.cols * grid.cell} y2={grid.y0 + r * grid.cell} vectorEffect="non-scaling-stroke" />
+              ))}
+              {Array.from({ length: grid.cols * grid.rows }, (_, i) => {
+                const c = i % grid.cols, r = Math.floor(i / grid.cols);
+                return (
+                  <g key={"gl" + i} transform={`translate(${grid.x0 + c * grid.cell} ${grid.y0 + r * grid.cell})${turn ? ` rotate(${-turn})` : ""} scale(${1 / Math.max(0.34, view.k)})`}>
+                    <text x={4} y={13}>{squareName(c, r)}</text>
+                  </g>
+                );
+              })}
+            </g>
+          )}
           {marker && (
             <g className="mapmarker" transform={`translate(${marker.x} ${marker.y})${turn ? ` rotate(${-turn})` : ""} scale(${1 / Math.max(0.4, view.k)})`}>
               <circle r={13} />
