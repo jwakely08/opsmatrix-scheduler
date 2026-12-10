@@ -17,6 +17,9 @@ import {
   isFloorCareTask, ISSA_HELPER_TASK, renamedTypeLabel, spaceCleanability, autoTasksForSpace, type Rules
 } from "./rules";
 import { resolvePendingRoomTypes, loadAliases } from "./roomListImport";
+import { keepHistory, shortenLog, type HistoryOpts } from "./history";
+import { cloudConfigured } from "./cloudConfig";
+import { keptProfile } from "./deviceSession";
 
 /** room urgency, decided by the manager during Max Space validation */
 export type Priority = "High" | "Medium" | "Low";
@@ -140,18 +143,23 @@ export function loadClassic(): ClassicData {
   try { v7 = JSON.parse(localStorage.getItem(V7) ?? "{}") ?? {}; } catch { v7 = {}; }
   try { plans = JSON.parse(localStorage.getItem(PLANS) ?? "[]") ?? []; } catch { plans = []; }
   try { nonSpace = JSON.parse(localStorage.getItem(NONSPACE) ?? "[]") ?? []; } catch { nonSpace = []; }
+  const data = { v7, plans, nonSpace };
+  tidyOnRead(data);
+  return data;
+}
+
+/** what every read of the stores puts right — so the history log compares like with like */
+function tidyOnRead(data: ClassicData) {
   // migrate legacy fusionTasks → spaceTasks
-  for (const sp of v7.spaces ?? []) {
+  for (const sp of data.v7.spaces ?? []) {
     if (!Array.isArray(sp.spaceTasks) && Array.isArray(sp.fusionTasks)) {
       sp.spaceTasks = sp.fusionTasks;
     }
     sp.floorType = fusionFloorLabel(sp.floorType);
   }
-  const data = { v7, plans, nonSpace };
   // the 2026-10-12 operator workaround's helper tasks are gone from the
   // rulebook (migrateRules) — their ids go from rooms and schedules too
   stripIssaHelperTasks(data);
-  return data;
 }
 
 /**
@@ -217,9 +225,35 @@ export function healApiKey() {
   } catch { /* unreadable storage — nothing to heal */ }
 }
 
-export function saveClassic(data: ClassicData) {
-  localStorage.setItem(V7, JSON.stringify(data.v7));
+export function saveClassic(data: ClassicData, history: HistoryOpts = {}) {
+  // THE HISTORY LOG (history.ts): what this save changes in the rooms and schedules, against what
+  // the device holds, is kept as one entry in settings.changeLog. The save matters more than its
+  // history — nothing in here may stop it.
+  try {
+    const raw = localStorage.getItem(V7);
+    if (raw !== null) {
+      const before: ClassicData = { v7: JSON.parse(raw) ?? {}, plans: [], nonSpace: [] };
+      tidyOnRead(before);
+      keepHistory(before.v7, data.v7, { author: historyAuthor(), ...history });
+    }
+  } catch { /* saved without an entry */ }
+  try {
+    localStorage.setItem(V7, JSON.stringify(data.v7));
+  } catch (e) {
+    // out of room: the log gives way before the work does
+    if (!shortenLog(data.v7)) throw e;
+    localStorage.setItem(V7, JSON.stringify(data.v7));
+  }
   localStorage.setItem(NONSPACE, JSON.stringify(data.nonSpace));
+}
+
+/** who is making the change, for the history log: the login's name and role (a device with no sign-in is the owner's) */
+export function historyAuthor(): { who: string; role: string } {
+  if (!cloudConfigured) return { who: "", role: "owner" };
+  try {
+    const p = keptProfile();
+    return p ? { who: p.display_name, role: p.role } : { who: "", role: "" };
+  } catch { return { who: "", role: "" }; }
 }
 
 /**

@@ -217,6 +217,17 @@
           exBtn.addEventListener("click", function () { window.location.href = "./maps.html#exporting"; });
           b.parentNode.insertBefore(exBtn, b.nextSibling);
         }
+        // …and History (Josh, 2026-12-10): every change to rooms and schedules, each one
+        // undoable on its own — the Admin's page only (maps.html#history, HistoryApp.tsx)
+        if (!document.getElementById("fusion-admin-history") && b.parentNode && roleCan("settings")) {
+          var hiBtn = document.createElement("button");
+          hiBtn.id = "fusion-admin-history";
+          hiBtn.type = "button";
+          hiBtn.className = b.className;
+          hiBtn.textContent = "history";
+          hiBtn.addEventListener("click", function () { window.location.href = "./maps.html#history"; });
+          b.parentNode.appendChild(hiBtn);
+        }
       }
     }
     // Max Space gains a Map View tab, but Floor Plans STAYS: it owns uploading

@@ -1781,3 +1781,38 @@ input[type="checkbox"], input[type="radio"] {
 }
 /* what the last dragged box did to the schedule being edited, with its ↶ Undo */
 .linkhint .boxnote { font-style: normal; color: #a7f3d0; display: inline-flex; align-items: center; gap: 8px; }
+
+/* ── Admin Settings — History (HistoryApp.tsx): one card per change, newest first ── */
+.histpage .psel.grow { flex: 1; min-width: 220px; }
+.histpage .psel input {
+  flex: 1; background: #1e293b; color: #e2e8f0; border: 1px solid rgba(148,163,184,.25);
+  border-radius: 7px; padding: 8px 10px; font-size: 14px; font-family: inherit;
+}
+.histempty { color: #94a3b8; font-size: 14px; padding: 26px 0; text-align: center; }
+.histnote { border-radius: 10px; padding: 11px 14px; font-size: 14px; line-height: 1.5; margin: 4px 0 12px; }
+.histnote.ok { background: rgba(34,197,94,.12); border: 1px solid rgba(34,197,94,.35); color: #bbf7d0; }
+.histnote.bad { background: rgba(249,115,22,.12); border: 1px solid rgba(249,115,22,.4); color: #fed7aa; }
+.histcard {
+  display: flex; gap: 14px; align-items: flex-start; padding: 13px 15px; margin: 0 0 9px;
+  background: var(--card, #0f1a2e); border: 1px solid var(--edge, rgba(148,163,184,.16)); border-radius: 13px;
+}
+.histcard.undone { opacity: .62; }
+.histcard.undone .histmain > b { text-decoration: line-through; text-decoration-color: rgba(226,232,240,.5); }
+.histcard.isundo { border-style: dashed; }
+.histwhen { flex: none; width: 74px; color: #94a3b8; font-size: 13px; padding-top: 2px; font-variant-numeric: tabular-nums; }
+.histmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.histmain > b { color: #e8f0fb; font-size: 15px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.histmain > span { color: #a9b8cd; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.histmain > small { color: #7d90ab; font-size: 12.5px; }
+.histlines { margin: 6px 0 2px; padding: 9px 12px 9px 28px; background: rgba(2,6,16,.5); border-radius: 9px; color: #cbd5e1; font-size: 13px; line-height: 1.6; max-height: 320px; overflow-y: auto; }
+.histask { margin-top: 8px; padding: 12px 14px; border-radius: 11px; background: rgba(234,179,8,.1); border: 1px solid rgba(234,179,8,.4); display: flex; flex-wrap: wrap; gap: 9px; align-items: center; }
+.histask p { flex: 1 1 100%; margin: 0; color: #fde68a; font-size: 14px; line-height: 1.5; }
+.histbtns { flex: none; display: flex; flex-direction: column; gap: 7px; align-items: stretch; width: 172px; }
+.histbtns .pbtn { justify-content: center; padding: 8px 10px; font-size: 13px; }
+.histbtns .pbtn.undo { color: #fde68a; border-color: rgba(234,179,8,.45); }
+.histbtns em { font-style: normal; color: #7d90ab; font-size: 12px; line-height: 1.4; text-align: center; }
+@media (max-width: 760px) {
+  .histcard { flex-wrap: wrap; }
+  .histbtns { width: 100%; flex-direction: row; }
+  .histbtns .pbtn { flex: 1; }
+}
