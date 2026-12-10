@@ -186,7 +186,7 @@ describe("tag recognition + the Scope dictionary", () => {
     expect(cadUsageToScopeLabel("SOILED UTIL. #1")).toBe("Utility Room");
     expect(cadUsageToScopeLabel("TRAUMA #1")).toBe("Emergency Room");
     // the unknowns stay unknown — Needs review beats a silent wrong price
-    expect(cadUsageToScopeLabel("BACKFLOW")).toBe("");
+    expect(cadUsageToScopeLabel("BACKFLOW")).toBe("Mechanical Room"); // plumbing — a building-systems room since 2026-12-10
     expect(cadUsageToScopeLabel("GIFT SHOP")).toBe("");
   });
 });

@@ -4,6 +4,7 @@
 // showing who cleans them. Colors live in opsmatrix_v7 → settings.
 // departmentColors so they sync and back up with everything else.
 import type { ClassicData, ClassicSpace } from "./classicStore";
+import { NOT_CLEANED_GRAY } from "./systemsNames";
 
 export type DeptColorMap = Record<string, string>;
 
@@ -37,6 +38,8 @@ export function colorForDept(dept: string | undefined, map: DeptColorMap): strin
   const d = String(dept ?? "").trim();
   if (!d) return null;
   if (map[d]) return map[d];
+  // the building's equipment rooms read dark grey unless the account picked another color (buildingSystems.ts)
+  if (d.toLowerCase() === "mechanical") return NOT_CLEANED_GRAY;
   let h = 0;
   for (let i = 0; i < d.length; i++) h = (h * 31 + d.charCodeAt(i)) >>> 0;
   return DEPT_PALETTE[h % DEPT_PALETTE.length];
