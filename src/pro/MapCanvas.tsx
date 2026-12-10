@@ -534,7 +534,7 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
             const color = fillFor(sp);
             const overlay = overlayFor?.(sp) ?? null;
             return (
-              <g key={sp.id} className={"proom" + (sp.id === selectedId ? " sel" : "") + (color === "#33404d" ? " dim" : "") + (color === NOT_CLEANED_GRAY ? " offevs" : "")}>
+              <g key={sp.id} className={"proom" + (sp.id === selectedId ? " sel" : "") + (color === "#33404d" ? " dim" : "") + (color === NOT_CLEANED_GRAY ? " offevs" : "") + (sp.splitTile ? " tile" : "") + (sp.splitLabel ? " ghost" : "")}>
                 <path d={sh.path} fill={color} stroke={color}
                   strokeWidth={WALL_STROKE} strokeLinejoin="round"
                   vectorEffect="non-scaling-stroke" />
@@ -578,7 +578,7 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
           )}
           {spaces.map((sp) => {
             const sh = shapes.get(sp.id);
-            if (!sh) return null;
+            if (!sh || sp.noLabel) return null; // ▦ Split's squares carry no label
             const b = boundsOf(sh.pts);
             // a phone fitting the whole floor renders every room small — on a
             // narrow canvas, labels appear sooner so the map reads like desktop
@@ -588,7 +588,7 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
               <g key={"l" + sp.id} className="prolabel" transform={`translate(${sh.c.x} ${sh.c.y})${turn ? ` rotate(${-turn})` : ""} scale(${1 / Math.max(0.34, view.k)})`}>
                 {flagFor?.(sp) && <text className="proflag" y={-22}>{flagFor(sp)}</text>}
                 <text y={-4}>{sp.roomNumber || sp.roomName}</text>
-                <text className="sub" y={12}>{Math.round(Number(sp.squareFeet) || 0)} ft² · {mins}m</text>
+                <text className="sub" y={12}>{typeof sp.mapSub === "string" ? sp.mapSub : `${Math.round(Number(sp.squareFeet) || 0)} ft² · ${mins}m`}</text>
               </g>
             );
           })}

@@ -20,7 +20,7 @@
 //     merged room from a deleted one.)
 import { joinOutlines, stitchOutlines } from "./outlineJoin";
 import type { XY } from "./planSnap";
-import { syncSpaceMinutes, type ClassicData, type ClassicPlan, type ClassicSpace } from "./classicStore";
+import { refreshScheduleCoverage, syncSpaceMinutes, type ClassicData, type ClassicPlan, type ClassicSpace } from "./classicStore";
 import { fromClassicRoomTasks, includedTasksFor, toClassicRoomTasks, typeIdFromLabel, type Rules } from "./rules";
 import { DOCK, type RouteStore } from "./routes";
 import type { FcStore } from "./floorcare";
@@ -186,6 +186,11 @@ export function mergeRooms(
   }
   const keptPrimary = String(keep.assignedScheduleId ?? "");
   const merged = gone.map((o) => JSON.parse(JSON.stringify(o)) as ClassicSpace);
+  // THE MEMORY (Josh, 2026-12-10: "undo feature for merging or unmerge and have it remember"):
+  // every room as it was before it was merged — the kept room first, and the rooms a member had
+  // itself been merged from rather than the member — so ⤺ Unmerge can put them all back, any time
+  // later, on any device (unmergeRoom)
+  const parts = members.flatMap(partsOf);
 
   // ── the room that stays ───────────────────────────────────────────────────
   keep.squareFeet = Math.round(members.reduce((a, m) => a + (Number(m.squareFeet) || 0), 0) * 100) / 100;
@@ -221,6 +226,9 @@ export function mergeRooms(
   for (const o of gone) { took.add(o.id); for (const id of idList(o.mergedFrom)) took.add(id); }
   took.delete(keep.id);
   keep.mergedFrom = [...took];
+  if (new Set(parts.map((p) => p.id)).size === parts.length && parts[0]?.id === keep.id &&
+    JSON.stringify(parts).length <= MERGE_MEMORY_MAX) keep.mergeParts = parts;
+  else delete keep.mergeParts; // too much to carry (or not trustworthy): this merge can't be unmerged later
   syncSpaceMinutes(keep, rules);
   keep.updatedAt = now;
   data.v7.spaces = spaces.filter((s) => !into.has(s.id));
@@ -366,6 +374,82 @@ export function mergeRooms(
 }
 
 const idList = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(Boolean) : []);
+
+// ───────────────────────────── ⤺ Unmerge ─────────────────────────────
+
+/** the most a merged room's memory may weigh, as text (a corridor of ~100 pieces) */
+export const MERGE_MEMORY_MAX = 150_000;
+
+/** the rooms a room remembers being merged from — each as it was before its merge, itself first */
+export function mergeMemory(sp: ClassicSpace | null | undefined): ClassicSpace[] {
+  const parts = sp?.mergeParts;
+  if (!Array.isArray(parts)) return [];
+  const ok = (parts as ClassicSpace[]).filter((p) => p && typeof p === "object" && typeof p.id === "string" && p.id);
+  return ok.length >= 2 && ok.length === parts.length && ok[0].id === sp!.id ? ok : [];
+}
+
+function partsOf(m: ClassicSpace): ClassicSpace[] {
+  const own = mergeMemory(m);
+  if (own.length) return JSON.parse(JSON.stringify(own));
+  const copy = JSON.parse(JSON.stringify(m)) as ClassicSpace;
+  delete copy.mergeParts;
+  return [copy];
+}
+
+export type UnmergeResult =
+  | { ok: true; rooms: ClassicSpace[] }
+  | { ok: false; reason: string };
+
+/** why this room can't be unmerged — "" when it can */
+export function cantUnmerge(spaces: ClassicSpace[], keep: ClassicSpace | null | undefined): string {
+  if (!keep) return "That room isn't in Max Space anymore.";
+  const parts = mergeMemory(keep);
+  if (!parts.length) {
+    return idList(keep.mergedFrom).length
+      ? `${roomLabel(keep)} was merged before the app kept a memory of merges, so it can't be unmerged. Use ▦ Split to divide it.`
+      : `${roomLabel(keep)} wasn't made by merging rooms.`;
+  }
+  const back = parts.find((p) => p.id !== keep.id && spaces.some((s) => s.id === p.id));
+  if (back) return `${roomLabel(back)} is already a room of its own again.`;
+  return "";
+}
+
+/**
+ * ⤺ Unmerge: every room that went into `keepId` comes back exactly as it was before the merge —
+ * shape, number, name, type, square feet, tasks — the kept room included (what was changed on the
+ * merged room since is not carried over). They go on the schedules the merged room is on NOW,
+ * right after it, doing the tasks that apply to each. Routes, Floor Care stops, inspections and
+ * notes stay with the kept room. Deletes nothing, so a Scheduler's login may do it. The caller
+ * brings the floor map along (planFollow.syncPlansToRooms).
+ */
+export function unmergeRoom(data: ClassicData, keepId: string, rules: Rules, now = new Date().toISOString()): UnmergeResult {
+  const spaces = data.v7.spaces ?? [];
+  const at = spaces.findIndex((s) => s.id === keepId);
+  const keep = at >= 0 ? spaces[at] : null;
+  const why = cantUnmerge(spaces, keep);
+  if (why || !keep) return { ok: false, reason: why };
+  const primary = String(keep.assignedScheduleId ?? "");
+  const rooms = mergeMemory(keep).map((p) => ({
+    ...(JSON.parse(JSON.stringify(p)) as ClassicSpace),
+    assignedScheduleId: primary, reshapedAt: now, visualUpdatedAt: now, updatedAt: now
+  }));
+  const others = rooms.slice(1);
+  spaces.splice(at, 1, ...rooms);
+  data.v7.spaces = spaces;
+  for (const sched of data.v7.schedules ?? []) {
+    if (sched.projectNoteId || sched.routeOnly || sched.floorCareId) continue;
+    const order = sched.spaceOrder ?? [];
+    const k = order.indexOf(keepId);
+    const picks = sched.roomTasks?.[keepId];
+    if (k < 0 && !picks) continue;
+    if (k >= 0) sched.spaceOrder = [...order.slice(0, k + 1), ...others.map((o) => o.id).filter((id) => !order.includes(id)), ...order.slice(k + 1)];
+    if (picks) for (const o of others) (sched.roomTasks ?? (sched.roomTasks = {}))[o.id] = [...picks];
+    sched.updatedAt = now;
+  }
+  for (const sp of rooms) { syncSpaceMinutes(sp, rules); sp.updatedAt = now; }
+  refreshScheduleCoverage(data, rules, rooms.map((r) => r.id));
+  return { ok: true, rooms };
+}
 
 /**
  * The floor maps after a merge: one outline where the merged rooms were, and — on a map whose
