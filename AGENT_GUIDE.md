@@ -229,6 +229,11 @@ Menu → **Max Space**. Tabs: **Explorer · Room List · Map View · Calibration
   - A row you are working on **stays where it is** — it does not jump to a new place in the sort, and it stays listed even once it no longer matches the filter. Change a filter (or the sort) to refresh the list.
   - A long list shows the first 200 rooms, then **Show 200 more** / **Show all** at the bottom.
   - On a narrow screen the table slides sideways; the row's buttons stay pinned at the right.
+- **📍 Where** (a switch on the line under the filters; it starts on) adds a **Where** column that says where each room is on its floor map, in words:
+  - **Its map square** — the floor is ruled like a street map, **letters across (A, B, C…) and numbers down (1, 2, 3…)**, ten squares along the floor's longer side. A room reads `C3`; a block of squares `A1–B3`; a corridor `A3–F3`; an L-shaped one `A3–F3, F4–F6`. A1 is the top-left corner of the floor **as drawn** (before any compass turn).
+  - **next to …** — every room it shares a wall with (facing each other across no more than about a 2-foot wall, for at least a foot and a half). Rooms of the **same room type come first, in bold** — for a corridor piece, those are the next corridor pieces. More than eight are cut to "+N more"; tap it for the rest. The cell's label (`aria-label`) always carries the whole list.
+  - Tap the **Where** heading to sort the list in reading order: across the top row of squares, then the next row down.
+  - The squares are worked out from the room shapes, per floor map. A room with no shape says "not on a map". Merging, splitting or re-importing rooms can move the squares slightly if the floor's outer edge changes — read them fresh each session, do not keep them.
 - **📝** beside a number means the room has a note.
 - At the end of each row: **✏** opens the full editor (tasks and notes live there) · **⧉** *duplicate this room* · **✕** delete (Admin).
   - Careful: **⧉ in the Room List duplicates a room. ⧉ Merge on the map joins rooms.** Same symbol, different jobs.
@@ -237,7 +242,9 @@ Menu → **Max Space**. Tabs: **Explorer · Room List · Map View · Calibration
 
 The floor map, colored by how complete each room is: **Room data complete**, **Needs attention** (red) or **Not cleaned by EVS** (a solid dark-grey block — mechanical, electrical, data, shafts, shell space, roof; they need nothing more, 5.2).
 
-Above the map: **🏷 Departments · ⧉ Merge · ▦ Split · ⎘ Clone · ✎ Rename**, and two pickers — **Room type** and **Task** — that fade every room that does not match, so you can see, say, all the Exam Rooms on a floor. With either picker set, **☰ List these N rooms** opens the Room List on exactly those rooms (same building, floor, room type and task), ready to edit.
+Above the map: **🏷 Departments · ⧉ Merge · ▦ Split · ⎘ Clone · ✎ Rename · 📍 Grid**, and two pickers — **Room type** and **Task** — that fade every room that does not match, so you can see, say, all the Exam Rooms on a floor. With either picker set, **☰ List these N rooms** opens the Room List on exactly those rooms (same building, floor, room type and task), ready to edit.
+
+**📍 Grid** (starts off; the device remembers) draws the floor's lettered squares over the map — dashed lines, each square named in its top-left corner (A1, B1…). They are the same squares the Room List's **Where** column names (6.2), so "the corridor in A3–D4" can be found on the map. The grid never blocks a tap.
 
 **Tap a room** to open its panel:
 
@@ -689,11 +696,12 @@ Not on the live sign-in sites. You may meet them on the no-sign-in site or a loc
 
 ### C. Merge a floor's corridors into one
 
-1. Back up. Agree with Josh which pieces are one corridor.
-2. Map View → **⧉ Merge** → tap the piece that should keep its number → tap each other piece, working outward so each one touches what is already merged.
-3. If a piece is refused for not touching, look at the map: if it really is the same corridor, **⧉ Merge anyway**.
-4. After each tap read the green line (the new square footage). **↶ Undo** immediately if a wrong room went in.
-5. **Done**. Tap a room inside the loop to confirm it is still its own room.
+1. Back up. Agree with Josh which pieces are one corridor — and **where it stops** (for example "the west corridor, up to the lobby, not the lobby").
+2. **Work out the pieces from the Room List first** (6.2, **📍 Where** on): filter Building + Floor, set Room type to Corridor (or whatever the pieces are typed), sort by **Where**. Start from the piece Josh named; its "next to" list shows the neighbouring pieces in bold. Follow the chain piece by piece and **stop at the room Josh named as the end** (the lobby, an elevator lobby, a differently-named corridor). Write down the room numbers and squares of the pieces to merge, and the piece that keeps its number. A piece on the other side of the lobby has squares on the other side of the floor (west ≈ low letters, east ≈ high letters when the floor is wider than tall) — leave it out.
+3. Map View → **📍 Grid** on → **⧉ Merge** → tap the piece that should keep its number (find it by its square). **Read the bar: it must say "⧉ <that room> stays"** — if it names another room, **✕ Start over**. Then tap each other piece from your list, working outward so each one touches what is already merged.
+4. If a piece is refused for not touching, look at the map: if it really is the same corridor, **⧉ Merge anyway**.
+5. After each tap read the green line — it names the room that was merged in and the new square footage. If the name is not on your list, **↶ Undo** immediately.
+6. **Done**. Tap a room inside the loop to confirm it is still its own room. Back in the Room List, the merged corridor's **Where** should now cover the squares of all its pieces, and the room it stopped at should still be listed on its own.
 
 ### D. Assign departments
 
@@ -777,7 +785,7 @@ A change of only the part after `#` does not reload the page; reload if you need
 
 - Rooms on a map: `g.proom path` (in list order). The selected room's group has class `sel`.
 - The room side panel: `aside.pro-side`. Dialogs: `.pro-modal`. The building chooser: `.bcard`.
-- The box being dragged in Departments: `rect.selbox`. Merge bar: `.mergebar`. Split bar: `.splitbar` (it is also a `.mergebar`); while a room is in squares each square is a `g.proom.tile` and the rooms already made carry a label-only `g.proom.ghost`. Rename panel: `.renamepanel`. Rover: `.rover`. Print preview: `.printwrap` with pages `.printpage`.
+- The box being dragged in Departments: `rect.selbox`. Merge bar: `.mergebar`. The Room List's Where cell: `td.c-where` (square in `.wheresq`, neighbours in `.wherenear`, everything in its `aria-label`); the map's squares: `g.wheregrid` (one `text` per square). Split bar: `.splitbar` (it is also a `.mergebar`); while a room is in squares each square is a `g.proom.tile` and the rooms already made carry a label-only `g.proom.ghost`. Rename panel: `.renamepanel`. Rover: `.rover`. Print preview: `.printwrap` with pages `.printpage`.
 - Buttons are best found by their visible words, exactly as written in this guide.
 - The map is an SVG that zooms and pans; to tap a room, use the room path's on-screen box, not plan coordinates.
 
