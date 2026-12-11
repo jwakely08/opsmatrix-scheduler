@@ -242,9 +242,11 @@ Menu → **Max Space**. Tabs: **Explorer · Room List · Map View · Calibration
 
 The floor map, colored by how complete each room is: **Room data complete**, **Needs attention** (red) or **Not cleaned by EVS** (a solid dark-grey block — mechanical, electrical, data, shafts, shell space, roof; they need nothing more, 5.2).
 
-Above the map: **🏷 Departments · ⧉ Merge · ▦ Split · ⎘ Clone · ✎ Rename · 📍 Grid**, and two pickers — **Room type** and **Task** — that fade every room that does not match, so you can see, say, all the Exam Rooms on a floor. With either picker set, **☰ List these N rooms** opens the Room List on exactly those rooms (same building, floor, room type and task), ready to edit.
+Above the map: **🏷 Departments · ⧉ Merge · ▦ Split · ⎘ Clone · ✎ Rename · 📍 Grid · ▤ Room details**, and two pickers — **Room type** and **Task** — that fade every room that does not match, so you can see, say, all the Exam Rooms on a floor. With either picker set, **☰ List these N rooms** opens the Room List on exactly those rooms (same building, floor, room type and task), ready to edit.
 
 **📍 Grid** (starts off; the device remembers) draws the floor's lettered squares over the map — dashed lines, each square named in its top-left corner (A1, B1…). They are the same squares the Room List's **Where** column names (6.2), so "the corridor in A3–D4" can be found on the map. The grid never blocks a tap.
+
+**▤ Room details — on / off** decides whether a tapped room's panel opens beside the map. It starts on; the device remembers the choice. Off, a tap still picks the room (it is outlined) but nothing opens — switch it back on and the picked room's panel opens at once. Max Schedules' map has its own switch (9.3); the two are remembered separately. **If you tap a room and no panel appears, look at this switch first.**
 
 **Tap a room** to open its panel:
 
@@ -490,6 +492,7 @@ Build a route a person can walk: start at one end of a wing and tap neighbours i
 
 - Filters: **Schedule**, **Coverage** (*Unscheduled rooms · Has unscheduled tasks · Fully scheduled*), **Shift**, **Room type**, **Task**, and **🏛 Dept outlines**.
 - Room colors: the schedule's color; grey-blue = **Unscheduled**; a solid dark-grey block = **Not cleaned by EVS** (5.2); stripes = on two schedules; **⚠** = something this room needs is not scheduled.
+- **▤ Room details — on / off**: the same switch as Max Space's map (6.3), kept separately for this map. Off, tapping a room opens no panel — while a schedule is being edited the tap still puts the room on or takes it off, which is the quick way to assign a whole wing without the panel covering the map.
 - **Tap a room** (when not editing a schedule) for its panel:
   - The header line (type · size · floor · how often) and **edit room details →** (jumps to Max Space with the room open).
   - Notes on the room.
