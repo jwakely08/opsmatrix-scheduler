@@ -47,6 +47,7 @@ import { buildingSystemsPlan, fileBuildingSystems, NOT_CLEANED_GRAY } from "./bu
 import { HistoryApp } from "./HistoryApp";
 import { useSplitMode, SplitBar, roomWord } from "./SplitMode";
 import { gridForPlan, readWhereMap, writeWhere, WHERE_MAP_KEY } from "./whereOnFloor";
+import { readRoomPanel, writeRoomPanel } from "./roomPanelSwitch";
 import { applySplit, type SplitPiece } from "./splitRoom";
 import { syncPlansToRooms } from "./planFollow";
 import { unmergeRoom, mergeMemory, cantUnmerge } from "./mergeRooms";
@@ -613,6 +614,11 @@ export function MapsApp() {
   const schedBoxable = tab === "map" && Boolean(schedSelected) && !schedSelected?.floorCareId && !schedSelected?.routeOnly;
   // 📍 Grid: the floor ruled into lettered squares, the ones the Room List's "Where" column names
   const [whereGrid, setWhereGrid] = useState(readWhereMap);
+  // ▤ Room details: does a tapped room's panel open beside the map? One switch for Max Space's
+  // map, one for Max Schedules' (roomPanelSwitch.ts). Off, the room is still picked and outlined.
+  const [roomPanel, setRoomPanel] = useState(() => ({ spaces: readRoomPanel("spaces"), map: readRoomPanel("map") }));
+  const panelMap = tab === "map" ? "map" : "spaces";
+  const panelOn = roomPanel[panelMap];
   const dragToggle = (
     <button className={"pbtn small" + (dragSelect ? " primary" : "")} aria-pressed={dragSelect}
       onClick={() => setDragSelect(!dragSelect)}>
@@ -803,6 +809,11 @@ export function MapsApp() {
               📍 Grid
             </button>
           )}
+          <button className={"pbtn small" + (panelOn ? " primary" : "")} aria-pressed={panelOn}
+            aria-label="Open a room's details beside the map when the room is tapped"
+            onClick={() => { writeRoomPanel(panelMap, !panelOn); setRoomPanel({ ...roomPanel, [panelMap]: !panelOn }); }}>
+            ▤ Room details — {panelOn ? "on" : "off"}
+          </button>
           <Sel label="Room type" v={filters.rtype ?? ""} on={(v) => setFilters({ ...filters, rtype: v })}
             opts={orderedRoomTypes(rules.roomTypes).map((rt) => [rt.id, rt.label])} />
           <Sel label="Task" v={filters.task ?? ""} on={(v) => setFilters({ ...filters, task: v })}
@@ -1185,7 +1196,7 @@ export function MapsApp() {
           <CalibrationEditorHome rules={rules} />
         )}
 
-        {tab === "map" && roomSelected && (
+        {tab === "map" && roomSelected && panelOn && (
           <ScheduleRoomSidebar
             key={roomSelected.id}
             space={roomSelected} data={data} rules={rules} schedules={schedules}
@@ -1199,7 +1210,7 @@ export function MapsApp() {
         {tab === "spaces" && spacesView === "map" && rename.on && (
           <RenamePanel rename={rename} rules={rules} floorName={String(plan?.floor ?? "")} />
         )}
-        {tab === "spaces" && spacesView === "map" && roomSelected && !rename.on && (
+        {tab === "spaces" && spacesView === "map" && roomSelected && !rename.on && panelOn && (
           <SpaceSidebar
             key={roomSelected.id}
             space={roomSelected} rules={rules}
