@@ -48,6 +48,7 @@ import { HistoryApp } from "./HistoryApp";
 import { useSplitMode, SplitBar, roomWord } from "./SplitMode";
 import { gridForPlan, readWhereMap, writeWhere, WHERE_MAP_KEY } from "./whereOnFloor";
 import { readRoomPanel, writeRoomPanel } from "./roomPanelSwitch";
+import { ROOM_LABEL_MODES, readRoomLabel, roomLabelText, writeRoomLabel, type RoomLabelMode } from "./mapLabel";
 import { applySplit, type SplitPiece } from "./splitRoom";
 import { syncPlansToRooms } from "./planFollow";
 import { unmergeRoom, mergeMemory, cantUnmerge } from "./mergeRooms";
@@ -617,6 +618,8 @@ export function MapsApp() {
   // ▤ Room details: does a tapped room's panel open beside the map? One switch for Max Space's
   // map, one for Max Schedules' (roomPanelSwitch.ts). Off, the room is still picked and outlined.
   const [roomPanel, setRoomPanel] = useState(() => ({ spaces: readRoomPanel("spaces"), map: readRoomPanel("map") }));
+  // what each room says on Max Schedules' map: its number, its room type or its name (mapLabel.ts)
+  const [roomLabel, setRoomLabel] = useState<RoomLabelMode>(readRoomLabel);
   const panelMap = tab === "map" ? "map" : "spaces";
   const panelOn = roomPanel[panelMap];
   const dragToggle = (
@@ -809,6 +812,14 @@ export function MapsApp() {
               📍 Grid
             </button>
           )}
+          {tab === "map" && (
+            <label className="psel"><span>Rooms show</span>
+              <select value={roomLabel} aria-label="What each room shows on the map"
+                onChange={(e) => { const m = e.target.value as RoomLabelMode; writeRoomLabel(m); setRoomLabel(m); }}>
+                {ROOM_LABEL_MODES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+              </select>
+            </label>
+          )}
           <button className={"pbtn small" + (panelOn ? " primary" : "")} aria-pressed={panelOn}
             aria-label="Open a room's details beside the map when the room is tapped"
             onClick={() => { writeRoomPanel(panelMap, !panelOn); setRoomPanel({ ...roomPanel, [panelMap]: !panelOn }); }}>
@@ -986,6 +997,7 @@ export function MapsApp() {
             // the Schedules map labels EVS cleaning minutes — floor care is Max Floor Care's time, and
             // counting it here made a corridor read 23m when its schedule got 11 (Josh, 2026-11-02)
             minutesFor={tab === "map" ? (sp) => roomMinutes(rules, sp).cleaning : undefined}
+            labelFor={tab === "map" && roomLabel !== "number" ? (sp) => roomLabelText(sp, roomLabel) : undefined}
             fillFor={(sp) => {
               if (tab === "spaces") {
                 // ▦ Split: the room being split is squares (each its own color); the rest step back
