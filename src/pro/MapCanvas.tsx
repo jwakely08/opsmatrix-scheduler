@@ -3,6 +3,7 @@
 // wheel and drag to move; tap slop is bigger for touch so real thumbs can
 // select rooms.
 import { squareName } from "./whereOnFloor";
+import { fitLabel } from "./mapLabel";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { boundsOf, pointIn, type ClassicData, type ClassicPlan, type ClassicSpace } from "./classicStore";
 import { roomsInBox } from "./boxSelect";
@@ -101,7 +102,9 @@ export function BuildingBadge({ building, onChange }: {
 
 // ── the map canvas (shared by Map + Spaces tabs, and Floor Care's builder) ──
 
-export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlines, overlayFor, flagFor, selectedId, onRoom, legend, mode, badge, onCanvas, marker, keepView, follow, compass, minutesFor, onBox, grid }: {
+export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlines, overlayFor, flagFor, selectedId, onRoom, legend, mode, badge, onCanvas, marker, keepView, follow, compass, minutesFor, onBox, grid, labelFor }: {
+  /** the words a room's label shows instead of its number (Max Schedules: room type or name) — fitted to the room */
+  labelFor?: (sp: ClassicSpace) => string;
   /** 📍 the floor ruled into lettered squares (whereOnFloor.ts) — the Room List's "Where" names the same ones */
   grid?: { x0: number; y0: number; cell: number; cols: number; rows: number } | null;
   /** DRAG TO SELECT: when given, one finger dragged across the flat map draws a box and hands back
@@ -605,10 +608,17 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
             // narrow canvas, labels appear sooner so the map reads like desktop
             if ((b.maxX - b.minX) * view.k < (mapW < 700 ? 24 : 44)) return null;
             const mins = minutesFor ? minutesFor(sp) : (Number(sp.estimatedCleaningMinutes) || 0);
+            const own = labelFor?.(sp);
+            const fit = own ? fitLabel(own, (b.maxX - b.minX) * Math.max(0.34, view.k)) : null;
+            const up = fit && fit.lines.length > 1 ? fit.size + 1 : 0; // a second line lifts what is above it
             return (
               <g key={"l" + sp.id} className="prolabel" transform={`translate(${sh.c.x} ${sh.c.y})${turn ? ` rotate(${-turn})` : ""} scale(${1 / Math.max(0.34, view.k)})`}>
-                {flagFor?.(sp) && <text className="proflag" y={-22}>{flagFor(sp)}</text>}
-                <text y={-4}>{sp.roomNumber || sp.roomName}</text>
+                {flagFor?.(sp) && <text className="proflag" y={-22 - up}>{flagFor(sp)}</text>}
+                {fit
+                  ? fit.lines.map((ln, i) => (
+                    <text key={i} y={-4 - (fit.lines.length - 1 - i) * (fit.size + 1)} style={{ fontSize: fit.size }}>{ln}</text>
+                  ))
+                  : <text y={-4}>{sp.roomNumber || sp.roomName}</text>}
                 <text className="sub" y={12}>{typeof sp.mapSub === "string" ? sp.mapSub : `${Math.round(Number(sp.squareFeet) || 0)} ft² · ${mins}m`}</text>
               </g>
             );

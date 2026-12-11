@@ -492,6 +492,7 @@ Build a route a person can walk: start at one end of a wing and tap neighbours i
 
 - Filters: **Schedule**, **Coverage** (*Unscheduled rooms · Has unscheduled tasks · Fully scheduled*), **Shift**, **Room type**, **Task**, and **🏛 Dept outlines**.
 - Room colors: the schedule's color; grey-blue = **Unscheduled**; a solid dark-grey block = **Not cleaned by EVS** (5.2); stripes = on two schedules; **⚠** = something this room needs is not scheduled.
+- **Rooms show** (a picker): what each room says on this map — **Room number** (as always), **Room type**, or **Room name**. The device remembers it. Words are fitted to the room: smaller letters, then two lines, then cut short with "…". A room with no type (or no name) shows its number. Max Space's map always shows room numbers. If the map shows words where you expect numbers, look at this picker.
 - **▤ Room details — on / off**: the same switch as Max Space's map (6.3), kept separately for this map. Off, tapping a room opens no panel — while a schedule is being edited the tap still puts the room on or takes it off, which is the quick way to assign a whole wing without the panel covering the map.
 - **Tap a room** (when not editing a schedule) for its panel:
   - The header line (type · size · floor · how often) and **edit room details →** (jumps to Max Space with the room open).
