@@ -167,7 +167,7 @@ There is no store download. In Safari: Share → **Add to Home Screen**, then al
 | Priority | 1 — top priority · 2 — standard · 3 — low. Kept on the room and in Excel exports. |
 | Cleanable | Ticked = counts toward the EVS workload. Shell space, mechanical, electrical, data/telecom, shafts and roofs come in **unticked** on their own (their room type says so). |
 | Tasks this room needs | See 5.3. |
-| Notes | Show wherever the room appears, including while scheduling. |
+| Note | One note per room. A room with a note wears a **red !** on the floor map, in the Room List and in its panel, and the note shows while scheduling. **✕ Clear note** removes it. |
 
 A room **"Needs attention"** (red in Max Space's Map View) when a required detail is missing — most often the floor type, sometimes the number or name.
 
@@ -176,6 +176,8 @@ A room **"Needs attention"** (red in Max Space's Map View) when a required detai
 **Building-systems rooms are filed for you.** A room whose NAME says it holds the building's equipment — plumbing, fire alarm / fire pump / sprinkler riser, boiler, chiller, air handler, HVAC, fan room, pump room, medical gas, water heater, meter room, backflow, elevator machine room, pneumatic tube, penthouse (→ type **Mechanical**); electrical, switchgear, transformer, generator, UPS (→ **Electrical Room**); IDF / MDF / telecom / data / server (→ **Data / Telecom Room**); shaft, chase, duct, plenum (→ **Shaft**) — is given that type and put in the department **Mechanical** by the app itself, on every floor, when it opens or when such a room arrives (import, the other iPad). Rooms already typed Mechanical, Electrical Room, Data / Telecom Room or Shaft are put in the department Mechanical too. Names with a people word in them (office, shop, lounge, storage, supply, toilet, corridor, lobby, stair, exam…) are left alone — "MECH OFFICE" stays an office. Shell Space and Roof keep whatever department they have. It is done ONCE per room: change the type or department by hand afterwards and your change stays. A view-only login files nothing.
 
 **Every room EVS does not clean is a solid dark-grey block on every map** (Max Space Map View, Rover Mode, Max Schedules — unless a schedule's own color is on it), with the legend line **"Not cleaned by EVS"**. In 🏷 Departments the department **Mechanical** is the same dark grey unless a color was picked for it.
+
+**Drop-downs put what you use most first.** Room type, Fixtures and Department pickers open with a **★ Recently used** group — up to five choices, the ones picked most on that device lately — and then the full list exactly as before (room types by category, fixtures 0–40, every department). The same choice appears in both places; picking either is the same. This is remembered per device, not shared between iPads.
 
 ### 5.3 Tasks and minutes
 
@@ -253,8 +255,8 @@ Menu → **Max Space**. Tabs: **Explorer · Room List · Map View · Calibration
   - **↶ Undo** shows right after a merge (until anything else changes). Later: **⤺ Unmerge** on the Map View (6.6), or History (13.6).
   - **✕ Start over** clears the ticks (so does unticking the room that stays). **Done** leaves.
   - Everything else is exactly as a map merge (6.6): square feet add up, the outline becomes one shape, schedules follow.
-- **📝** beside a number means the room has a note.
-- At the end of each row: **✏** opens the full editor (tasks and notes live there) · **⧉** *duplicate this room* · **✕** delete (Admin).
+- A **red !** beside a room number means the room has a note. **Tap the !** (or the **📝** at the end of the row) and the note opens under the row: read it, change it and tap **Save note**, or tap **✕ Clear note** to remove it. **📝** on a row with no note adds one the same way. **Show → ! Has a note** lists only the rooms with a note.
+- At the end of each row: **📝** the room's note · **✏** opens the full editor (tasks, note and everything in one form) · **⧉** *duplicate this room* · **✕** delete (Admin).
   - Careful: **the ⧉ at the end of a row duplicates that room.** Merging is **⧉ Merge rooms** above the table, or ⧉ Merge on the map. Same symbol, different jobs.
 
 ### 6.3 Map View
@@ -269,11 +271,12 @@ Above the map: **🏷 Departments · ⧉ Merge · ▦ Split · ⎘ Clone · ✎ 
 
 **Tap a room** to open its panel:
 
-- **Room number, Room name, Room type, Floor type, Square feet, Priority, Cleanable, Department, Fixtures, Vacuum days/week.** Only the number, the name and the square feet are typed; everything else is picked (Fixtures 0–40; Department ends in **＋ New department…**).
+- **Everything about the room is together at the top**, two to a row: Room number · Room name, Room type, Floor type · Fixtures, Square feet · Department, (Vacuum days/week on carpet), Priority, Cleanable. Only the number, the name and the square feet are typed; everything else is picked (Fixtures 0–40; Department ends in **＋ New department…**).
+- **Note** — write the room's note here; it saves with the room. While there is a note a **red !** shows beside the room's number in the panel, on the room on the map (at every zoom, even when the room is too small for its label) and in the Room List. **✕ Clear note** removes it at once.
 - **Tasks this room needs** — tap a task to add or remove it. General Clean is always there where the type has one.
 - **Why N min** — the full sum for this room.
-- **open the full editor →** for notes and everything in one form.
-- **Save** / **✓ Saved**.
+- **open the full editor →** for everything in one form.
+- **💾 Save room** / **✓ Saved** stays at the bottom of the panel, always on screen — no scrolling down to save. Closing the panel or tapping another room also saves.
 
 Changing the room type brings that type's automatic tasks. Changing the floor type swaps the floor's automatic tasks (mopping ↔ vacuuming) and leaves hand-made changes alone. Schedules the room is on follow along by themselves.
 
@@ -536,6 +539,7 @@ Lists every room with work nobody is scheduled to do (rooms EVS does not clean a
 - **🖨 Print schedule · ⬇ Client schedule export · ⬇ Fill sample template** (or one button per saved client template) **· 🗺 Edit on map · ✕** (delete the schedule — ask first).
 - **▸ Breaks — …** opens this schedule's own breaks: switch one off, move its start, change its length. Changes here touch only this schedule; standard times are set in Scope. A break outside the shift's hours is skipped.
 - **S M T W T F S** day buttons, **hours**, and a **break schedule** picker — used by the client export.
+- **📝 Add a note to this schedule** — a note on the whole schedule (things that need to change). Type it and tap **Save note**; the card then shows a **red !** beside the schedule's name. **✕ Clear note** removes it. It is for Josh and his partner only: it is **not** printed on the schedule sheet and **not** in the client export.
 - **Cleaned in this order** — the numbered rooms with their tasks and minutes; **↑ ↓** fix a mis-tap.
 - **＋ Add non-space task (discharges…)** — pick the task, then how many. Time multiplies out, qualifiers included (5 discharges × (40 + 5 travel) = 225 minutes).
 - Each **↻ round** the schedule makes appears as its own block under the rooms — "↻ Start-of-shift round · 7:00 AM – 7:04 AM · 4 min", "↻ 1:00 PM round …", "↻ End-of-day round …" — listing each room it visits, the task and its minutes. A round at a set time never cuts a room short: if the room before it runs past the time, the block says "set for 1:00 PM. The stop before it runs 3 min past that, so the round starts at 1:03 PM", and the rooms after it move later by the same amount. A room row that says **"rounds only — see below"** is visited only on rounds. If a block says the time is **outside the schedule's shift hours**, the round is done straight after the rooms: change the time in Scope, or the shift on the schedule.

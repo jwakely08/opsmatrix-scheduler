@@ -7,7 +7,7 @@ import {
   coverageMinutes, scheduleMinutes, createSchedule, deleteSchedule, scheduleColor, SCHED_COLORS,
   spaceIncomplete, notCleaned, applyRoomPatch, retypeUtilityClosets, FLOOR_TYPES, rectifyForDisplay, pathFrom, centroidOf, boundsOf, pointIn,
   moveInSchedule, spacePriority, PRIORITIES, PRIORITY_WORD, nonSpaceTaskMinutes, stripIncludedTasks, renameRoomTypes,
-  refreshScheduleCoverage, adoptRenamedTypes, preloadShifts,
+  refreshScheduleCoverage, adoptRenamedTypes, preloadShifts, setScheduleNote,
   type ClassicData, type ClassicSpace, type ClassicSchedule, type NonSpaceTask
 } from "./classicStore";
 import {
@@ -20,7 +20,7 @@ import {
 } from "./MapCanvas";
 import { buildingArtMap } from "./buildingArt";
 import {
-  SpaceExplorerView, RoomListView, RoomEditor, notesForSpace, type SpacesView, type RoomListFilters
+  SpaceExplorerView, RoomListView, RoomEditor, notesForSpace, hasNote, NoteBox, NoteBang, type SpacesView, type RoomListFilters
 } from "./SpacesApp";
 import { mergeRooms, type MergeStores } from "./mergeRooms";
 import { mergeFromList, listWords } from "./listMerge";
@@ -1122,6 +1122,7 @@ export function MapsApp() {
                   : rename.on ? (sp) => (rename.picked.has(sp.id) ? "#ffffff" : null)
                     : undefined}
             outlines={deptBorders}
+            noteFor={(sp) => hasNote(data, sp)}
             flagFor={tab === "map" ? (sp) => {
               // ⚠ = this room isn't fully scheduled yet: its base clean or
               // one of its tasks (floor care counts — shipped Floor Care
@@ -1316,6 +1317,7 @@ export function MapsApp() {
           <SpaceSidebar
             key={roomSelected.id}
             space={roomSelected} rules={rules}
+            linked={notesForSpace(data, roomSelected).linked}
             deptOptions={[...new Set(spaces.map((s) => String(s.department ?? "").trim()).filter(Boolean))].sort()}
             onClose={() => setRoomSel(null)}
             onOpenEditor={() => openEditor(roomSelected)}
@@ -1686,9 +1688,9 @@ function ScheduleRoomSidebar({ space, data, rules, schedules, onClose, onEditSpa
       {/* the room's notes ride along into scheduling, so they get acknowledged */}
       {(notes.own || notes.linked.length > 0) && (
         <div className="roomnote">
-          {notes.own && <p>📝 {notes.own}</p>}
+          {notes.own && <p><NoteBang /> {notes.own}</p>}
           {notes.linked.map((n) => (
-            <p key={n.id}>📝 {n.title || ""}{n.title && n.body ? " — " : ""}{n.body ?? ""}</p>
+            <p key={n.id}><NoteBang /> {n.title || ""}{n.title && n.body ? " — " : ""}{n.body ?? ""}</p>
           ))}
         </div>
       )}
@@ -1922,9 +1924,11 @@ function AddToScheduleBlock({ space, rules, schedules, cov, req, commit, addOpen
 
 // ── Spaces tab sidebar: the room's OWN details + required tasks ─────────────
 
-function SpaceSidebar({ space, rules, deptOptions, onClose, onChange, onOpenEditor }: {
+function SpaceSidebar({ space, rules, linked, deptOptions, onClose, onChange, onOpenEditor }: {
   space: ClassicSpace;
   rules: Rules;
+  /** Max Notes entries linked to this room — shown with the room's own note, cleared in Max Notes */
+  linked: { id: string; title?: string; body?: string }[];
   /** every department the account already uses — typing a new one creates it */
   deptOptions: string[];
   onClose: () => void;
@@ -1961,21 +1965,30 @@ function SpaceSidebar({ space, rules, deptOptions, onClose, onChange, onOpenEdit
   const autoTasks = autoTasksFor(rules, typeId, cur.floorType);
   const issues = spaceIncomplete(cur, rules);
   const offEvs = notCleaned(rules, cur);
+  const noted = Boolean(String(cur.notes ?? "").trim()) || linked.length > 0;
+  // ✕ Clear note takes it off the room at once (the red ! goes from the map and the list straight away)
+  const clearNote = () => {
+    setDraft((prev) => { const { notes: _gone, ...rest } = prev; return rest; });
+    if (String(space.notes ?? "").trim()) onChange({ notes: "" });
+  };
 
   return (
-    <aside className="pro-side">
+    <aside className="pro-side spaceside">
       <div className="pshead">
-        <h2>{cur.roomNumber || cur.roomName || "Room"}</h2>
+        <h2>{noted && <NoteBang />}{noted ? " " : ""}{cur.roomNumber || cur.roomName || "Room"}</h2>
         <button className="pbtn ghost" onClick={onClose}>✕</button>
       </div>
       {issues.length > 0 && <p className="warntext">⚠ Missing: {issues.join(", ")}</p>}
       {offEvs && <p className="pnote offevs">✓ Not cleaned by EVS — nothing more is needed for this room. Tick “Cleanable” below if it should be.</p>}
       <p className="pnote">
-        {[cur.building, cur.floor, cur.department].map((v) => String(v ?? "").trim()).filter(Boolean).join(" · ") || " "}
+        {[cur.building, cur.floor].map((v) => String(v ?? "").trim()).filter(Boolean).join(" · ") || " "}
         {" "}<button className="plink" onClick={onOpenEditor}>open the full editor →</button>
       </p>
 
-      <div className="prow">
+      {/* EVERYTHING THAT IS PICKED OR TYPED FOR A ROOM, TOGETHER AT THE TOP (Josh, 2026-12-15: "can we
+          have the fixtures and all the information be together at the top instead of scrolling all the
+          way down… I just want it to be easy for the iPad user"): two to a row, no helper text between */}
+      <div className="roomfields">
         <label className="pfield">Room number
           <input value={String(cur.roomNumber ?? "")} placeholder="e.g. 4E-102"
             onChange={(e) => set({ roomNumber: e.target.value })} />
@@ -1984,18 +1997,16 @@ function SpaceSidebar({ space, rules, deptOptions, onClose, onChange, onOpenEdit
           <input value={String(cur.roomName ?? "")} placeholder="e.g. Patient Room"
             onChange={(e) => set({ roomName: e.target.value })} />
         </label>
-      </div>
-      <label className="pfield">Room type
-        <select value={typeId} onChange={(e) => {
-          const rt = rules.roomTypes.find((x) => x.id === e.target.value);
-          // changing the type refreshes its automatic tasks in the draft, so
-          // the chips below update live before anything is saved
-          set({ roomType: rt?.label ?? e.target.value, spaceTasks: autoTasksFor(rules, e.target.value, cur.floorType) });
-        }}>
-          <RoomTypeOptions rules={rules} withFrequency />
-        </select>
-      </label>
-      <div className="prow">
+        <label className="pfield wide">Room type
+          <select value={typeId} onChange={(e) => {
+            const rt = rules.roomTypes.find((x) => x.id === e.target.value);
+            // changing the type refreshes its automatic tasks in the draft, so
+            // the chips below update live before anything is saved
+            set({ roomType: rt?.label ?? e.target.value, spaceTasks: autoTasksFor(rules, e.target.value, cur.floorType) });
+          }}>
+            <RoomTypeOptions rules={rules} withFrequency />
+          </select>
+        </label>
         <label className="pfield">Floor type
           <select value={cur.floorType || ""}
             onChange={(e) => {
@@ -2010,43 +2021,42 @@ function SpaceSidebar({ space, rules, deptOptions, onClose, onChange, onOpenEdit
             {FLOOR_TYPES.map((f) => <option key={f}>{f}</option>)}
           </select>
         </label>
+        <label className="pfield">Fixtures
+          <FixtureSelect value={cur.fixtureCount} onChange={(n) => set({ fixtureCount: n ?? 0 })} />
+        </label>
         <label className="pfield">Square feet
           <input type="number" min={0} value={Number(cur.squareFeet) || 0}
             onChange={(e) => set({ squareFeet: Number(e.target.value) || 0 })} />
         </label>
-      </div>
-      <div className="pfield"><span>Priority</span>
-        <div className="prio">
-          {PRIORITIES.map((p) => (
-            <button key={p} className={"priobtn " + p.toLowerCase() + (spacePriority(cur) === p ? " on" : "")}
-              onClick={() => set({ priority: p })}>{PRIORITY_WORD[p]}</button>
-          ))}
-        </div>
-        <small>Prints on every schedule this room appears on, so the worker knows what cannot wait.</small>
-      </div>
-
-      <label className="pfield checkline">
-        <input type="checkbox" checked={spaceCleanability(rules, cur) !== "Non-cleanable"}
-          onChange={(e) => set({ cleanability: e.target.checked ? "Cleanable" : "Non-cleanable" })} />
-        <span>Cleanable — counts toward EVS workload</span>
-      </label>
-
-      <div className="prow">
         <label className="pfield">Department
           <DeptSelect value={cur.department} options={deptOptions} onChange={(v) => set({ department: v })} />
-        </label>
-      </div>
-
-      <div className="prow">
-        <label className="pfield">Fixtures
-          <FixtureSelect value={cur.fixtureCount} onChange={(n) => set({ fixtureCount: n ?? 0 })} />
         </label>
         {carpet && (
           <label className="pfield accent">Vacuum days/week
             <VacuumDaysSelect value={cur.vacuumDaysPerWeek} onChange={(n) => set({ vacuumDaysPerWeek: n })} />
           </label>
         )}
+        <div className="pfield wide"><span>Priority</span>
+          <div className="prio">
+            {PRIORITIES.map((p) => (
+              <button key={p} className={"priobtn " + p.toLowerCase() + (spacePriority(cur) === p ? " on" : "")}
+                onClick={() => set({ priority: p })}>{PRIORITY_WORD[p]}</button>
+            ))}
+          </div>
+        </div>
+        <label className="pfield checkline wide">
+          <input type="checkbox" checked={spaceCleanability(rules, cur) !== "Non-cleanable"}
+            onChange={(e) => set({ cleanability: e.target.checked ? "Cleanable" : "Non-cleanable" })} />
+          <span>Cleanable — counts toward EVS workload</span>
+        </label>
       </div>
+
+      {/* ! the room's note: a red ! on the map and in the Room List while there is one */}
+      <NoteBox label="Note" value={String(cur.notes ?? "")} placeholder="keys, access, isolation, something to fix…"
+        onChange={(v) => set({ notes: v })} onClear={clearNote} />
+      {linked.map((n) => (
+        <p key={n.id} className="noteread linked"><NoteBang /> {n.title || ""}{n.title && n.body ? " — " : ""}{n.body ?? ""} <em className="dim">(from Max Notes — cleared there)</em></p>
+      ))}
 
       <div className="pfield"><span>Tasks this room needs {hasGeneralClean(rules, cur) ? "(General Clean is always included)" : "(this type has no General Clean — its tasks make up its time)"}</span>
         <div className="ptasks">
@@ -2103,10 +2113,13 @@ function SpaceSidebar({ space, rules, deptOptions, onClose, onChange, onOpenEdit
         );
       })()}
 
-      <button className="pbtn primary wide" disabled={!dirty} onClick={save}>
-        {dirty ? "💾 Save room" : "✓ Saved"}
-      </button>
-      <small className="pnote">Changes also save automatically when you close this panel or switch rooms — nothing is lost either way.</small>
+      {/* always in reach at the bottom of the panel — no scrolling down to save */}
+      <div className="sidesave">
+        <button className="pbtn primary wide" disabled={!dirty} onClick={save}>
+          {dirty ? "💾 Save room" : "✓ Saved"}
+        </button>
+        <small className="pnote">Changes also save by themselves when you close this panel or switch rooms.</small>
+      </div>
 
     </aside>
   );
@@ -2233,6 +2246,7 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
           <div key={s.id} className="schedcard" style={{ borderLeftColor: String(s.color) }}>
             <div className="schedhead">
               <SchedColorDot sched={s} commit={commit} />
+              {String(s.notes ?? "").trim() && <NoteBang label="This schedule has a note" />}
               <b>{s.num} · {s.name}</b>
               <span>{s.shift} · {s.employee || "unassigned"}</span>
               <em className={mins > target ? "over" : ""}
@@ -2271,6 +2285,7 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
             </div>
             <BreakRow sched={s} rules={rules} commit={commit} />
             <ClientRow sched={s} rules={rules} commit={commit} />
+            <SchedNote sched={s} commit={commit} />
             <div className="schedrooms">
               {members.length > 1 && (
                 <p className="pnote" style={{ margin: "0 0 4px" }}>
@@ -2612,6 +2627,47 @@ function RoundsPicker({ name, rounds, onChange, stepOf }: {
         </span>
       )}
     </span>
+  );
+}
+
+/**
+ * ! A note on the whole schedule (Josh, 2026-12-15: "on the entire schedule, write a note on maybe
+ * things that need to change, and then the ability to clear that"). Ours to read — it is not printed
+ * on the worker's sheet and not in the client export. Saved with Save note; ✕ Clear note takes it off.
+ */
+function SchedNote({ sched, commit }: {
+  sched: ClassicSchedule;
+  commit: (mut: (d: ClassicData) => void, note?: string) => void;
+}) {
+  const saved = String(sched.notes ?? "").trim();
+  const [text, setText] = useState(saved);
+  const [open, setOpen] = useState(false);
+  // another tablet changed it, or it was cleared: show what is saved now
+  useEffect(() => { setText(saved); }, [saved]);
+  const name = `${sched.num ?? ""} · ${sched.name ?? ""}`.trim();
+  const write = (v: string) => commit((d) => setScheduleNote(d, String(sched.id), v),
+    v.trim() ? `Wrote a note on schedule ${name}` : `Cleared the note on schedule ${name}`);
+  if (!saved && !open) {
+    return (
+      <div className="schednote">
+        <button className="pbtn small" onClick={() => setOpen(true)}>📝 Add a note to this schedule</button>
+      </div>
+    );
+  }
+  return (
+    <div className="schednote">
+      <NoteBox label="Schedule note" value={text} rows={2}
+        placeholder="things that need to change on this schedule…"
+        hint="For us only — it is not printed on the schedule sheet or put in the client export."
+        onChange={setText}
+        onClear={() => { setText(""); setOpen(false); if (saved) write(""); }} />
+      <span className="noteacts">
+        <button className="pbtn small primary" disabled={text.trim() === saved} onClick={() => write(text)}>
+          {text.trim() === saved && saved ? "✓ Saved" : "Save note"}
+        </button>
+        {!saved && <button className="pbtn small" onClick={() => { setText(""); setOpen(false); }}>Cancel</button>}
+      </span>
+    </div>
   );
 }
 

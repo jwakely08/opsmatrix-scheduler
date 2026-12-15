@@ -102,7 +102,7 @@ export function BuildingBadge({ building, onChange }: {
 
 // ── the map canvas (shared by Map + Spaces tabs, and Floor Care's builder) ──
 
-export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlines, overlayFor, flagFor, selectedId, onRoom, legend, mode, badge, onCanvas, marker, keepView, follow, compass, minutesFor, onBox, grid, labelFor }: {
+export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlines, overlayFor, flagFor, noteFor, selectedId, onRoom, legend, mode, badge, onCanvas, marker, keepView, follow, compass, minutesFor, onBox, grid, labelFor }: {
   /** the words a room's label shows instead of its number (Max Schedules: room type or name) — fitted to the room */
   labelFor?: (sp: ClassicSpace) => string;
   /** 📍 the floor ruled into lettered squares (whereOnFloor.ts) — the Room List's "Where" names the same ones */
@@ -140,6 +140,8 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
   overlayFor?: (sp: ClassicSpace) => string | null;
   /** a small marker on the room (e.g. ⚠ when its tasks aren't all scheduled) */
   flagFor?: (sp: ClassicSpace) => string | null;
+  /** a red "!" on the room: it has a note (drawn at every zoom, even where the room's label is hidden) */
+  noteFor?: (sp: ClassicSpace) => boolean;
   selectedId: string | null;
   onRoom: (sp: ClassicSpace | null) => void;
   legend: React.ReactNode;
@@ -606,7 +608,22 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
             const b = boundsOf(sh.pts);
             // a phone fitting the whole floor renders every room small — on a
             // narrow canvas, labels appear sooner so the map reads like desktop
-            if ((b.maxX - b.minX) * view.k < (mapW < 700 ? 24 : 44)) return null;
+            const noted = noteFor?.(sp) ?? false;
+            // ! the note mark: a fixed size on screen whatever the zoom
+            const bang = (dy: number) => (
+              <g className="pronote" transform={`translate(0 ${dy})`} role="img" aria-label={`${sp.roomNumber || sp.roomName || "Room"} has a note`}>
+                <circle r={9} />
+                <text y={4.5}>!</text>
+              </g>
+            );
+            if ((b.maxX - b.minX) * view.k < (mapW < 700 ? 24 : 44)) {
+              // too small for its label at this zoom — the note mark still shows, on the room
+              return noted ? (
+                <g key={"l" + sp.id} className="prolabel" transform={`translate(${sh.c.x} ${sh.c.y})${turn ? ` rotate(${-turn})` : ""} scale(${1 / Math.max(0.34, view.k)})`}>
+                  {bang(0)}
+                </g>
+              ) : null;
+            }
             const mins = minutesFor ? minutesFor(sp) : (Number(sp.estimatedCleaningMinutes) || 0);
             const own = labelFor?.(sp);
             const fit = own ? fitLabel(own, (b.maxX - b.minX) * Math.max(0.34, view.k)) : null;
@@ -614,6 +631,7 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
             return (
               <g key={"l" + sp.id} className="prolabel" transform={`translate(${sh.c.x} ${sh.c.y})${turn ? ` rotate(${-turn})` : ""} scale(${1 / Math.max(0.34, view.k)})`}>
                 {flagFor?.(sp) && <text className="proflag" y={-22 - up}>{flagFor(sp)}</text>}
+                {noted && bang(-(flagFor?.(sp) ? 46 : 28) - up)}
                 {fit
                   ? fit.lines.map((ln, i) => (
                     <text key={i} y={-4 - (fit.lines.length - 1 - i) * (fit.size + 1)} style={{ fontSize: fit.size }}>{ln}</text>

@@ -6,6 +6,27 @@
 import React, { useState } from "react";
 import { flushSync } from "react-dom";
 import { fixtureChoices } from "./classicStore";
+import { notePick, topPicks } from "./recentPicks";
+
+/**
+ * The fixture counts for a picker: the counts picked most on this device first ("★ Recently used"),
+ * then 0 … 40 as always (Josh, 2026-12-15: "the most used options be the first ones that pop up").
+ */
+export function FixtureOptions({ value }: { value: unknown }) {
+  const all = fixtureChoices(value);
+  const recent = topPicks("fixtures", (v) => all.includes(Number(v)));
+  if (!recent.length) return <>{all.map((n) => <option key={n} value={n}>{n}</option>)}</>;
+  return (
+    <>
+      <optgroup label="★ Recently used">
+        {recent.map((n) => <option key={"recent-" + n} value={n}>{n}</option>)}
+      </optgroup>
+      <optgroup label="All — 0 and up">
+        {all.map((n) => <option key={n} value={n}>{n}</option>)}
+      </optgroup>
+    </>
+  );
+}
 
 /** Fixtures: 0 … 40 (a room that already holds more keeps its own number in the list). */
 export function FixtureSelect({ value, onChange, blank, className, disabled }: {
@@ -21,9 +42,12 @@ export function FixtureSelect({ value, onChange, blank, className, disabled }: {
   return (
     <select className={className} disabled={disabled} aria-label="Fixtures"
       value={none ? "" : String(Math.round(Number(value) || 0))}
-      onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))}>
+      onChange={(e) => {
+        notePick("fixtures", e.target.value);
+        onChange(e.target.value === "" ? undefined : Number(e.target.value));
+      }}>
       {blank !== undefined && <option value="">{blank}</option>}
-      {fixtureChoices(value).map((n) => <option key={n} value={n}>{n}</option>)}
+      <FixtureOptions value={value} />
     </select>
   );
 }
@@ -64,8 +88,10 @@ export function DeptSelect({ value, options, onChange, blank = "— none —", c
   const done = () => {
     const v = text.trim();
     setAdding(false);
-    if (v && v !== cur) onChange(v);
+    if (v && v !== cur) { notePick("department", v); onChange(v); }
   };
+  // the departments picked most on this device lead the list; the full list follows as before
+  const recent = live ? topPicks("department", (d) => list.includes(d)) : [];
   if (adding) {
     return (
       <input className={className} autoFocus value={text} placeholder="name the new department"
@@ -83,11 +109,18 @@ export function DeptSelect({ value, options, onChange, blank = "— none —", c
       onPointerDown={wake} onTouchStart={wake} onMouseDown={wake} onKeyDown={wake}
       onFocus={() => setLive(true)}
       onChange={(e) => {
-        if (e.target.value === NEW_DEPT) { setText(""); setAdding(true); } else onChange(e.target.value);
+        if (e.target.value === NEW_DEPT) { setText(""); setAdding(true); } else { notePick("department", e.target.value); onChange(e.target.value); }
       }}>
       {live ? (<>
         <option value="">{blank}</option>
-        {list.map((d) => <option key={d} value={d}>{d}</option>)}
+        {recent.length > 0 ? (<>
+          <optgroup label="★ Recently used">
+            {recent.map((d) => <option key={"recent-" + d} value={d}>{d}</option>)}
+          </optgroup>
+          <optgroup label="All departments">
+            {list.map((d) => <option key={d} value={d}>{d}</option>)}
+          </optgroup>
+        </>) : list.map((d) => <option key={d} value={d}>{d}</option>)}
         <option value={NEW_DEPT}>＋ New department…</option>
       </>) : <option value={cur}>{cur || blank}</option>}
     </select>
