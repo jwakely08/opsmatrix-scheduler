@@ -24,6 +24,7 @@ import {
 } from "./SpacesApp";
 import { mergeRooms, type MergeStores } from "./mergeRooms";
 import { mergeFromList, listWords } from "./listMerge";
+import { changeRoomTypes } from "./bulkRoomType";
 import { useCloneMode, CloneBar } from "./CloneMode";
 import { useRenameMode, RenamePanel } from "./RenameMode";
 import { EMPTY_CHECK, checkAllTypes, roomMinutes, type TypeCheck } from "./roomTypeCheck";
@@ -541,6 +542,34 @@ export function MapsApp() {
         `${Math.round(Number(res.keep.squareFeet) || 0).toLocaleString()} sq ft` +
         (res.wraps ? ". It goes all the way around other rooms — those stay their own rooms." : ".")
     };
+  };
+  // ⇄ Change room type from the Room List (Josh, 2026-12-15; bulkRoomType.ts): every listed room takes
+  // one type — saved once (one History entry), and put back whole by ↶ Undo while nothing else has changed
+  const [typeUndo, setTypeUndo] = useState<{ after: ClassicData; data: ClassicData } | null>(null);
+  const retypeListNow = (ids: string[], typeId: string): { ok: boolean; text: string } => {
+    const res = changeRoomTypes(data, rules, ids, typeId);
+    if (!res.ok) return { ok: false, text: res.reason };
+    try {
+      saveClassic(res.data, { note: res.note });
+    } catch {
+      try { saveClassic(data); } catch { /* nothing more to do */ }
+      return { ok: false, text: "This device couldn't save the change (it's out of storage space), so nothing changed." };
+    }
+    setData(res.data);
+    setTypeUndo({ after: res.data, data });
+    return { ok: true, text: res.text };
+  };
+  const undoListRetype = (): { ok: boolean; text: string } => {
+    const u = typeUndo;
+    if (!u || u.after !== data) return { ok: false, text: "Something else has changed since then, so it can't be undone here. An Admin can undo it on the History page." };
+    try {
+      saveClassic(u.data, { note: "Undid the room type change" });
+    } catch {
+      return { ok: false, text: "This device couldn't save the undo (it's out of storage space)." };
+    }
+    setData(u.data);
+    setTypeUndo(null);
+    return { ok: true, text: "Undone — the rooms have the room types, tasks and minutes they had before." };
   };
   const undoListMerge = (): { ok: boolean; text: string } => {
     const u = mergeUndo;
@@ -1259,6 +1288,10 @@ export function MapsApp() {
             merge={can(role, "merge-spaces") ? {
               run: mergeListNow,
               undo: mergeUndo && mergeUndo.after === data ? undoListMerge : null
+            } : null}
+            retype={can(role, "rooms") ? {
+              run: retypeListNow,
+              undo: typeUndo && typeUndo.after === data ? undoListRetype : null
             } : null} />
         )}
         {tab === "spaces" && spacesView === "studio" && (

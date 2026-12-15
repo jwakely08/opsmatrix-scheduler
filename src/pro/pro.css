@@ -1859,6 +1859,10 @@ input[type="checkbox"], input[type="radio"] {
   font-size: 13.5px; line-height: 1.35;
 }
 .listmerge em { font-style: normal; font-weight: 600; flex-basis: 100%; }
+/* ⇄ Change room type: the same bar, with the new type's picker in it */
+.listretype .psel { margin: 0; }
+.listretype .psel select { min-width: 230px; max-width: 100%; }
+.listretype b.mergewarn { font-weight: 600; }
 .listmerge .mergeok { color: #22c55e; }
 .listmerge .mergewarn { color: #f97316; }
 .wi-table.rooms .c-pick { width: 1%; white-space: nowrap; text-align: left; }

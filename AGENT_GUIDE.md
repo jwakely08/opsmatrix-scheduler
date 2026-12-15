@@ -102,7 +102,7 @@ On the sign-in sites the hub's address is `/maps` (the older `maps.html` address
 | The app calls it | Can do | Cannot do |
 |---|---|---|
 | **Admin** (Josh) | Everything. | — |
-| **Scheduler** (his partner) | Edit any room's details · **＋ Add Room** · **🚙 Rover Mode** · **⎘ Clone** · **✎ Rename** · **🏷 Departments** · **⧉ Merge** (on the map, and **⧉ Merge rooms** in the Room List) and **▦ Split** on the map · build and edit schedules · Max Team's roster. | Scope · Admin Settings · Workload Intelligence · Exporting · **History** · backup / restore · **⬆ Import** · Calibration Editor · Floor Plans · deleting rooms, floor maps or buildings · a building's picture. |
+| **Scheduler** (his partner) | Edit any room's details · **⇄ Change room type** (many rooms at once, Room List) · **＋ Add Room** · **🚙 Rover Mode** · **⎘ Clone** · **✎ Rename** · **🏷 Departments** · **⧉ Merge** (on the map, and **⧉ Merge rooms** in the Room List) and **▦ Split** on the map · build and edit schedules · Max Team's roster. | Scope · Admin Settings · Workload Intelligence · Exporting · **History** · backup / restore · **⬆ Import** · Calibration Editor · Floor Plans · deleting rooms, floor maps or buildings · a building's picture. |
 | **View only** | Look. | Change anything. |
 
 A Scheduler's tablet also refuses these at the sync: if a room is deleted or a setting changed on a Scheduler login, the app puts it back and the status pill says *"↩ This login can't delete rooms or change settings — … put back"*. A merge is not a delete and goes through.
@@ -234,6 +234,14 @@ Menu → **Max Space**. Tabs: **Explorer · Room List · Map View · Calibration
   - **next to …** — every room it shares a wall with (facing each other across no more than about a 2-foot wall, for at least a foot and a half). Rooms of the **same room type come first, in bold** — for a corridor piece, those are the next corridor pieces. More than eight are cut to "+N more"; tap it for the rest. The cell's label (`aria-label`) always carries the whole list.
   - Tap the **Where** heading to sort the list in reading order: across the top row of squares, then the next row down.
   - The squares are worked out from the room shapes, per floor map. A room with no shape says "not on a map". Merging, splitting or re-importing rooms can move the squares slightly if the floor's outer edge changes — read them fresh each session, do not keep them.
+- **⇄ Change room type** (beside ⧉ Merge rooms; Admin and Scheduler) gives **every room in the list** one room type in a single step — for example every Exam Room on floor 1 → Exam Room 5X.
+  1. **Filter the list to exactly the rooms you want**: Building, **Floor**, and **Room type** (and anything else). With no filter the tool refuses — "Every room is listed right now".
+  2. Tap **⇄ Change room type**. The bar says how many rooms are listed and what they are now: "all 23 rooms in this list — now: 23 Exam Room." If it warns **"⚠ More than one room type is listed"**, add the Room type filter unless you really mean all of them.
+  3. Pick the new type under **Change them to** (each type shows its days a week), then tap **✓ Change N rooms to <type>**.
+  4. The bar says what happened. **↶ Undo the last change** puts every room back, as long as nothing else has been changed since; an Admin can also undo it on the History page (it is one entry).
+  5. For the next room type, pick it in the **Room type** filter — the list changes — and do it again.
+  - What changes on each room: its room type, the tasks that type (and the room's floor) gets automatically, and its minutes. **Kept:** tasks somebody added to the room by hand, and everything else (number, name, department, floor type, fixtures, square feet, priority, Cleanable). The rooms **stay on their schedules**. Rooms that already have the type are left alone and counted.
+  - It works on the whole list, not just the rows on screen ("Show more" rows included). Report the count the bar gave before and after.
 - **⧉ Merge rooms** (beside 📍 Where; Admin and Scheduler) merges rooms **from the list, without touching the map** — but only rooms that **touch on the floor map**:
   1. Tap **⧉ Merge rooms**. A **Merge** column of tick boxes appears at the start of every row.
   2. Tick the room that **stays** first (it shows **stays** — it keeps its number, name and type). Then tick each room to add to it (**add**). Use the search box or the filters to find the pieces; ticks are kept while you search.
@@ -708,7 +716,7 @@ Not on the live sign-in sites. You may meet them on the no-sign-in site or a loc
 
 1. Max Space → Map View, pick the building and floor. Count the red rooms (Explorer shows "⚠ N rooms missing details"). Shell space, mechanical and electrical rooms are not red and need nothing from you. (Rooms an older import typed Storage because they were named "ELEC CLOSET" / "MECH CLOSET" are switched to Electrical Room / Mechanical by the app itself the next time it opens — once per room; one put back to Storage by hand stays Storage.) The fastest way to work through what is left: Room List → Show › **Needs attention**, and fix each row in place.
 2. **Names:** ✎ Rename with "Only rooms whose name looks unfinished" → check the preview → ✓ Rename.
-3. **Room types:** use the Room type picker to find rooms with no type; set each in the room panel, or set one and ⎘ Clone it onto the identical rooms.
+3. **Room types:** use the Room type picker to find rooms with no type; set each in the room panel, or set one and ⎘ Clone it onto the identical rooms. To move a whole group to another type — all of floor 1's Exam Rooms to Exam Room 5X — use the Room List's **⇄ Change room type** (6.2).
 4. **Floor types:** set one room of each kind, then ⎘ Clone (Floor type ticked) onto the rest. Only use values Josh gave you or that were recorded on the walk.
 5. **Corridors and split rooms:** ⧉ Merge (playbook C).
 6. **Departments:** 🏷 Departments (playbook D).
