@@ -6,6 +6,10 @@
 //   page 2 — the same schedule drawn on the real floor plan, zoomed to the
 //            worker's section, with the running order numbered on the rooms
 //
+// A schedule planned by day (Josh, 2026-12-15: "generate a list of either five or seven sheets")
+// prints as a STACK: page 1 once for each day it runs — that day's rooms and tasks only, the day's
+// name in the title — then the floor-plan page once, since a room keeps its number on every day.
+//
 // No employee name appears anywhere: any worker can be handed any schedule.
 // Paper says task NAMES only ("General Clean", "Mop") — the General Clean
 // formula stays on screen, in exports and in Scope (Josh, 2026-10-12).
@@ -19,8 +23,11 @@ import { shiftDutyPhrase, type ScheduleDoc, type DocDuty, type DocRow } from "./
 // No priority on the printed sheet at all (Josh, 2026-11-02: "that's not a data point I'm collecting
 // for this project") — it stays in the system and in the Excel exports.
 
-export function PrintSchedule({ doc, plan, spaces, showMinutes = true, showTimes = true }: {
+export function PrintSchedule({ doc, days, plan, spaces, showMinutes = true, showTimes = true }: {
+  /** the sheet — or, with `days`, the whole schedule, for the floor-plan page of the stack */
   doc: ScheduleDoc;
+  /** a stack: one running-order page for each of these days' documents, in this order */
+  days?: ScheduleDoc[];
   plan: ClassicPlan | null;
   spaces: ClassicSpace[];
   /** Josh, 2026-11-02: "I don't want to post how long it takes… toggle that on and off when I print" */
@@ -31,8 +38,11 @@ export function PrintSchedule({ doc, plan, spaces, showMinutes = true, showTimes
 }) {
   return (
     <div className={"printdoc" + (showMinutes ? "" : " nominutes") + (showTimes ? "" : " notimes")}>
-      <PageOne doc={doc} />
-      {plan && <PageTwo doc={doc} plan={plan} spaces={spaces} />}
+      {(days ?? [doc]).map((d, i) => (
+        <PageOne key={d.day ?? "all"} doc={d} page={i + 1} pages={(days?.length ?? 1) + (plan ? 1 : 0)} />
+      ))}
+      {plan && <PageTwo doc={doc} plan={plan} spaces={spaces} page={(days?.length ?? 1) + 1} pages={(days?.length ?? 1) + 1}
+        stack={days ? days.map((d) => d.dayName ?? "") : undefined} />}
     </div>
   );
 }
@@ -47,7 +57,7 @@ function hours(mins: number): string {
 
 // ── page 1: the running order ───────────────────────────────────────────────
 
-function PageOne({ doc }: { doc: ScheduleDoc }) {
+function PageOne({ doc, page, pages }: { doc: ScheduleDoc; page: number; pages: number }) {
   const hasDuties = doc.startDuties.length + doc.endDuties.length > 0;
   // the run ends when its last stop does: the rooms, or a round / the end duties after them
   const lastStop = [...doc.timeline].reverse().find((i) => i.kind === "room");
@@ -57,8 +67,8 @@ function PageOne({ doc }: { doc: ScheduleDoc }) {
     <section className="printpage">
       <header className="pbar">
         <div>
-          <h1>DAILY HOUSEKEEPING SCHEDULE</h1>
-          <p>Environmental Services · {doc.name}</p>
+          <h1>DAILY HOUSEKEEPING SCHEDULE{doc.dayName ? ` — ${doc.dayName.toUpperCase()}` : ""}</h1>
+          <p>Environmental Services · {doc.name}{doc.dayName ? ` · ${doc.dayName}'s sheet` : ""}</p>
         </div>
         {/* no product branding on the printed sheet (Josh, 2026-11-02) — the schedule number stands here */}
         <div className="pbrand">
@@ -69,13 +79,13 @@ function PageOne({ doc }: { doc: ScheduleDoc }) {
 
       <table className="pinfo">
         <thead>
-          <tr><th>SHIFT</th><th>HOURS</th><th>DATE</th><th>UNIT</th><th>BUILDING</th></tr>
+          <tr><th>SHIFT</th><th>HOURS</th><th>{doc.dayName ? "DAY" : "DATE"}</th><th>UNIT</th><th>BUILDING</th></tr>
         </thead>
         <tbody>
           <tr>
             <td>{doc.shift}</td>
             <td>{doc.shiftStart} – {doc.shiftEnd}</td>
-            <td>{doc.date}</td>
+            <td>{doc.dayName ?? doc.date}</td>
             <td>{doc.name}</td>
             <td>{doc.building || "—"}{doc.floor ? ` · ${doc.floor}` : ""}</td>
           </tr>
@@ -139,7 +149,7 @@ function PageOne({ doc }: { doc: ScheduleDoc }) {
               ))}
           {!doc.rows.length && (
             <tr><td colSpan={8} className="pempty">
-              No rooms on this schedule yet — add them on the map in OpsMatrix.
+              {doc.dayName ? `No rooms on ${doc.dayName}.` : "No rooms on this schedule yet — add them on the map in OpsMatrix."}
             </td></tr>
           )}
         </tbody>
@@ -176,8 +186,8 @@ function PageOne({ doc }: { doc: ScheduleDoc }) {
 
       <footer className="pfoot">
         <span>For Internal Use Only</span>
-        <span>See reverse for your area on the floor plan</span>
-        <span>Page 1 of 2 · Schedule #{doc.num} · {doc.shift}</span>
+        <span>{pages > 2 ? "Your area on the floor plan is the last page" : pages === 2 ? "See reverse for your area on the floor plan" : ""}</span>
+        <span>Page {page} of {pages} · Schedule #{doc.num} · {doc.shift}{doc.dayName ? ` · ${doc.dayName}` : ""}</span>
       </footer>
     </section>
   );
@@ -278,10 +288,14 @@ function unpaidPhrase(labels: string[]): string {
 /** margin around the worker's section, as a share of the section's size */
 const ZOOM_PAD = 0.12;
 
-function PageTwo({ doc, plan, spaces }: {
+function PageTwo({ doc, plan, spaces, page, pages, stack }: {
   doc: ScheduleDoc;
   plan: ClassicPlan;
   spaces: ClassicSpace[];
+  page: number;
+  pages: number;
+  /** the days of the stack this page closes: the numbers are the same on every one of them */
+  stack?: string[];
 }) {
   // the running order, looked up by room, so the map and the list agree
   const orderOf = useMemo(() => {
@@ -327,7 +341,7 @@ function PageTwo({ doc, plan, spaces }: {
       <header className="pbar">
         <div>
           <h1>YOUR AREA — {doc.name.toUpperCase()}</h1>
-          <p>Clean the rooms in the numbered order · Schedule #{doc.num} · {doc.shift}</p>
+          <p>Clean the rooms in the numbered order · Schedule #{doc.num} · {doc.shift}{doc.dayName ? ` · ${doc.dayName}` : ""}</p>
         </div>
         <div className="pbrand"><b>Schedule #{doc.num}</b><span>{doc.date}</span></div>
       </header>
@@ -360,16 +374,18 @@ function PageTwo({ doc, plan, spaces }: {
       </div>
 
       <div className="pmaplegend">
-        <span><i style={{ background: doc.color }} />Your rooms — {mine.length} on this schedule</span>
+        <span><i style={{ background: doc.color }} />Your rooms — {mine.length} {doc.dayName ? `on ${doc.dayName}` : "on this schedule"}</span>
         <span><i style={{ background: "#e9eef3", border: "1px solid #c2ced9" }} />Not on your schedule</span>
         <span><i className="num" style={{ background: doc.color }}>1</i>Clean in this order</span>
+        {stack && <span>A room keeps its number every day — a number missing from a day's sheet is a room not done that day</span>}
       </div>
 
-      <SummaryStrip doc={doc} />
+      {/* a stack's floor plan is every day's: the totals belong to each day's own sheet */}
+      {!stack && <SummaryStrip doc={doc} />}
 
       <footer className="pfoot">
         <span>For Internal Use Only</span>
-        <span>Page 2 of 2 · Schedule #{doc.num}</span>
+        <span>Page {page} of {pages} · Schedule #{doc.num}</span>
       </footer>
     </section>
   );

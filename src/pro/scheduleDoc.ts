@@ -23,6 +23,11 @@
 //     the room-by-room run stops for it at the first stop boundary at or after that time, then
 //     carries on (like a break, never in the middle of a room); the END-OF-DAY round is as before.
 //     Each round is its own visit and its minutes count again.
+//   • ONE DAY'S SHEET (Josh, 2026-12-15: "generate a list of either five or seven sheets… tasks
+//     that are maybe only done on Mondays"): with `opts.day`, on a schedule that has its days picked,
+//     the document is THAT day's — only the rooms and tasks dayPlan.ts puts on it. A room keeps its
+//     stop number on every day's sheet (a day it is skipped, its number is simply not there), so one
+//     floor-plan page serves the whole stack.
 //
 // This module is pure (no DOM, no storage) so the numbers can be tested.
 import {
@@ -34,6 +39,7 @@ import {
   taskRounds, taskVisitMinutes, roundKey, roundLabel,
   typeIdFromLabel, type Rules, type BreakRule, type DutyPosition, type ProcedureStep, type TaskRound
 } from "./rules";
+import { planDays, DAY_NAME } from "./dayPlan";
 
 export interface DocRow {
   spaceId: string;
@@ -131,6 +137,9 @@ export interface ScheduleDoc {
   building: string;
   floor: string;
   date: string;
+  /** one day's sheet of a schedule planned by day: 0 = Sunday … 6 = Saturday, and its name */
+  day?: number;
+  dayName?: string;
   color: string;
   /** the room-by-room run — one stop per room, numbered on the map */
   rows: DocRow[];
@@ -349,6 +358,11 @@ export function shiftDutyPhrase(names: string[]): string {
 export interface DocOptions {
   /** printed date; defaults to today */
   date?: Date;
+  /**
+   * ONE day's sheet (0 = Sunday … 6 = Saturday) of a schedule that has its days picked: only what
+   * is done that day. Left out — or on a schedule with no days picked — everything is on the sheet.
+   */
+  day?: number;
 }
 
 /**
@@ -441,16 +455,30 @@ export function buildScheduleDoc(
     ? (sched.routeStopMinutes as Record<string, number> | undefined)
     : undefined) ?? null;
 
+  // one day's sheet: what dayPlan puts on that day (a floor-care or route schedule is the same every day)
+  const week = opts.day === undefined ? null : planDays(data, rules, sched);
+  const day = week && !week.fixed ? opts.day! : null;
+
   // ── first, the plan: each room's own stop, and the visits each ROUND makes to it ──
   interface Visit { sp: ClassicSpace; tasks: string[]; raw: number; minutes: number; order: number }
   interface Slot { spec: TaskRound; key: string; visits: Visit[] }
   interface Stop { sp: ClassicSpace; cov: ReturnType<typeof coverageForSpace>[number] | undefined; now: string[]; minutes: number; order: number }
   const slots = new Map<string, Slot>();
   const stops: Stop[] = [];
-  const roundOnly: { sp: ClassicSpace; visits: Visit[] }[] = [];
+  const roundOnly: { visits: Visit[]; at: number }[] = [];
+  // the numbering is the WHOLE schedule's, so a room wears the same number on every day's sheet
+  let stopNo = 0, roundOnlyNo = 0;
   for (const sp of ordered) {
-    const cov = coverageForSpace(data, sp.id).find((c) => c.scheduleId === sched.id);
-    if (!cov && !routeMinutes) continue;
+    const covAll = coverageForSpace(data, sp.id).find((c) => c.scheduleId === sched.id);
+    if (!covAll && !routeMinutes) continue;
+    const all = covAll && !routeMinutes ? splitRounds(rules, covAll.tasks) : { now: covAll?.tasks ?? [], later: [] };
+    const ownStop = !(covAll && !covAll.primary && !all.now.length && all.later.length);
+    const order = ownStop ? ++stopNo : 0;
+    const roundAt = ownStop ? -1 : roundOnlyNo++;
+    // this day's part of it — nothing at all on a day the room is not done
+    const today = day !== null && covAll ? week!.on(sp.id, day) : undefined;
+    if (today === null) continue;
+    const cov = today && covAll ? { ...covAll, tasks: today } : covAll;
 
     // what this schedule does here on the room's own stop, and what it comes (back) for on a round
     const { now, later } = cov && !routeMinutes ? splitRounds(rules, cov.tasks) : { now: cov?.tasks ?? [], later: [] };
@@ -461,7 +489,6 @@ export function buildScheduleDoc(
     const hasStop = !(cov && !cov.primary && !now.length && later.length);
     const minutes = !hasStop ? 0
       : later.length ? computeMinutes(rules, sp, { tasks: now, includeBase: cov!.primary }).total : whole;
-    const order = hasStop ? stops.length + 1 : 0;
     if (hasStop) stops.push({ sp, cov, now, minutes, order });
 
     // one visit per round the room's round tasks are on; a task on two rounds is in both
@@ -490,10 +517,10 @@ export function buildScheduleDoc(
     visits.forEach((v, i) => { v.minutes = Math.floor(ideal[i]); left -= v.minutes; });
     visits.map((v, i) => ({ v, frac: ideal[i] - Math.floor(ideal[i]) })).sort((a, b) => b.frac - a.frac)
       .slice(0, Math.max(0, left)).forEach(({ v }) => { v.minutes += 1; });
-    if (!hasStop) roundOnly.push({ sp, visits });
+    if (!ownStop) roundOnly.push({ visits, at: roundAt });
   }
   // a room with no stop of its own is numbered after the rooms that have one — the same number on every round
-  roundOnly.forEach(({ visits }, i) => { for (const v of visits) v.order = stops.length + i + 1; });
+  for (const { visits, at } of roundOnly) for (const v of visits) v.order = stopNo + at + 1;
 
   // the rounds in the order a day runs: start, the set times by this shift's clock, end
   const startSlot = slots.get("start") ?? null;
@@ -504,6 +531,9 @@ export function buildScheduleDoc(
     const offset = ((at - shift.start) % 1440 + 1440) % 1440;
     return { slot: sl, due: offset < span ? shift.start + offset : null };
   }).sort((a, b) => (a.due ?? Infinity) - (b.due ?? Infinity) || a.slot.key.localeCompare(b.slot.key));
+
+  /** "every other week" / "monthly" beside a task that is on this day's sheet but not every week */
+  const tagFor = (sp: ClassicSpace) => (day === null ? undefined : (taskId: string) => week!.cadence(sp.id, taskId));
 
   const rounds: DocRound[] = [];
   /** run one round, starting no earlier than `at`: its heading, then a stop in each room, breaks between */
@@ -533,7 +563,7 @@ export function buildScheduleDoc(
         roomNumber: String(v.sp.roomNumber ?? ""),
         roomName: String(v.sp.roomName ?? v.sp.roomNumber ?? ""),
         roomType: String(v.sp.roomType ?? ""),
-        tasks: coverageTaskLabels(rules, { primary: false, tasks: v.tasks }),
+        tasks: coverageTaskLabels(rules, { primary: false, tasks: v.tasks }, undefined, tagFor(v.sp)),
         priority: spacePriority(v.sp),
         minutes: v.minutes,
         round: true, roundKey: sl.key, roundLabel: label, taskIds: v.tasks
@@ -573,7 +603,7 @@ export function buildScheduleDoc(
       tasks: cov ? coverageTaskLabels(rules, {
         primary: cov.primary && hasGeneralClean(rules, sp),
         tasks: now.filter((t) => !includedTasksFor(rules, typeIdFromLabel(rules, String(sp.roomType ?? ""))).includes(t))
-      }, sp) : ["Route stop"],
+      }, sp, tagFor(sp)) : ["Route stop"],
       ...(cov?.primary && hasGeneralClean(rules, sp) ? { generalClean: generalCleanLine(rules, sp).text } : {}),
       priority: spacePriority(sp),
       minutes: st.minutes
@@ -630,8 +660,8 @@ export function buildScheduleDoc(
   const shiftDutyMinutes = [...startDuties, ...endDuties].reduce((s, t) => s + t.minutes, 0);
 
   // every room this schedule visits, counted once — a round-only room counts too (once, however many rounds)
-  const seenOnly = new Set<string>();
-  const visited = [...rows, ...roundRows.filter((r) => r.order > rows.length && !seenOnly.has(r.spaceId) && Boolean(seenOnly.add(r.spaceId)))];
+  const seenOnly = new Set<string>(rows.map((r) => r.spaceId));
+  const visited = [...rows, ...roundRows.filter((r) => !seenOnly.has(r.spaceId) && Boolean(seenOnly.add(r.spaceId)))];
   const priority: Record<Priority, number> = { High: 0, Medium: 0, Low: 0 };
   for (const r of visited) priority[r.priority]++;
 
@@ -658,6 +688,7 @@ export function buildScheduleDoc(
     floor: String(plan?.floor ?? ""),
     date: (opts.date ?? new Date()).toLocaleDateString(undefined,
       { month: "long", day: "numeric", year: "numeric" }),
+    ...(day !== null ? { day, dayName: DAY_NAME[day] } : {}),
     color: String(sched.color ?? "#0d9488"),
     rows,
     rounds,
@@ -707,7 +738,9 @@ export function buildScheduleDoc(
 export function coverageTaskLabels(
   rules: Rules,
   cov: { primary: boolean; tasks: string[] },
-  space?: ClassicSpace
+  space?: ClassicSpace,
+  /** a few words to print after a task's name: "every other week" on a day's sheet */
+  tag?: (taskId: string) => string | undefined
 ): string[] {
   const out: string[] = [];
   if (cov.primary) {
@@ -715,7 +748,7 @@ export function coverageTaskLabels(
     if (steps.length) out.push(...steps); else out.push("General Clean");
   }
   for (const t of rules.tasks) {
-    if (cov.tasks.includes(t.id)) out.push(t.label);
+    if (cov.tasks.includes(t.id)) out.push(t.label + (tag?.(t.id) ? ` (${tag(t.id)})` : ""));
   }
   // anything the rules engine no longer knows about still prints, never drops
   for (const id of cov.tasks) {

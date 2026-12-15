@@ -1614,7 +1614,52 @@ body {
   background: #0d9488; border-color: #14b8a6; color: #ffffff;
   box-shadow: 0 0 8px rgba(20, 184, 166, 0.45);
 }
+/* three-letter day buttons (2026-12-15): the days a schedule runs, a task's days, the days to print */
+.daypill.word { width: auto; min-width: 44px; height: 34px; border-radius: 17px; padding: 0 10px; font-size: 12.5px; }
 .clienthours input, .clientbreaks select { margin-left: 6px; }
+
+/* ── a schedule's week on its card (ScheduleDays.tsx, 2026-12-15) ───────── */
+.scheddays { padding: 8px 16px 6px; border-top: 1px solid rgba(148, 163, 184, .1); display: grid; gap: 8px; }
+.sdrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+.sdlabel { color: #e2e8f0; margin-right: 2px; }
+.sdhint { color: var(--muted, #94a3b8); flex: 1 1 260px; }
+.sdweekend { align-items: baseline; flex-wrap: wrap; }
+.sdweekend small { flex: 1 1 100%; color: var(--muted, #94a3b8); padding-left: 26px; }
+.sdgap { margin: 0; color: #fbbf24; }
+.daybars { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 6px; }
+.daybar {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; align-items: center;
+  padding: 6px 9px; border-radius: 10px; background: rgba(15, 23, 42, .45); border: 1px solid rgba(120, 160, 210, .22);
+  font-size: 12px; color: #cbd5e1;
+}
+.daybar b { color: #e2e8f0; }
+.daybar em { font-style: normal; font-family: Consolas, monospace; white-space: nowrap; }
+.daybar small { flex: 1 1 100%; color: var(--muted, #94a3b8); }
+.daytrack { flex: 1 1 100%; height: 7px; border-radius: 4px; background: rgba(148, 163, 184, .2); overflow: hidden; }
+.daytrack i { display: block; height: 100%; background: #eab308; border-radius: 4px; }
+.daybar.full .daytrack i { background: #22c55e; }
+.daybar.over { border-color: #ef4444; }
+.daybar.over .daytrack i { background: #ef4444; }
+.daybar.over em, .daybar.over small { color: #f87171; }
+.daybars.compact { display: inline-flex; gap: 4px; vertical-align: middle; }
+.daybars.compact .daybar { padding: 3px 6px; border-radius: 8px; font-size: 11.5px; min-width: 62px; }
+.sdchips .daypill:disabled { opacity: .3; cursor: default; }
+.daybars.compact .daytrack { height: 4px; }
+.sdlist { display: grid; gap: 10px; padding: 8px 0 4px; }
+.sdtools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sdtools small { color: var(--muted, #94a3b8); flex: 1 1 260px; }
+.sdgroup { border: 1px solid rgba(120, 160, 210, .2); border-radius: 10px; padding: 6px 10px 8px; }
+.sdgrouphead { margin: 0 0 4px; display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; font-size: 12.5px; }
+.sdgrouphead span { color: var(--muted, #94a3b8); }
+.sditem { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 0; border-top: 1px solid rgba(148, 163, 184, .08); font-size: 12.5px; }
+.sdroom { flex: 0 1 220px; min-width: 130px; color: #e2e8f0; }
+.sdchips { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.sdmeta { color: var(--muted, #94a3b8); display: inline-flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.sdhand { font-style: normal; color: #5eead4; }
+.sdwarn { font-style: normal; color: #fbbf24; }
+.roomdays { font-style: normal; color: #5eead4; }
+.printdays { display: inline-flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+.printbar .printdays .daypill { color: #e2e8f0; }
 .clienthours input + input { margin-left: 4px; }
 .bsched { flex-wrap: wrap; }
 .bsched .bsname { font-weight: 700; min-width: 170px; }

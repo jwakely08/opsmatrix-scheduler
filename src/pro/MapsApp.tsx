@@ -56,6 +56,8 @@ import { syncPlansToRooms } from "./planFollow";
 import { unmergeRoom, mergeMemory, cantUnmerge } from "./mergeRooms";
 import { cloudConfigured } from "./cloudConfig";
 import { PrintSchedule } from "./PrintSchedule";
+import { ScheduleDays, DayBars } from "./ScheduleDays";
+import { planDays, busiestDay, settleAllDayPlans, daysWords, DAY_NAME, DAY_SHORT } from "./dayPlan";
 import { AiPlanImport } from "./AiPlanImport";
 import { RoverMode } from "./RoverMode";
 import { aiEnabled, menuHidden } from "./edition";
@@ -144,6 +146,8 @@ export function MapsApp() {
   const dataNow = useRef(data);
   const setData = useCallback((d: ClassicData) => { dataNow.current = d; setDataState(d); }, []);
   const [rules, setRules] = useState<Rules>(() => loadRules());
+  const rulesNow = useRef(rules);
+  rulesNow.current = rules;
   /** the Map View's filter, handed to the Room List by "☰ List these rooms" */
   const [listPreset, setListPreset] = useState<Partial<RoomListFilters> | null>(null);
   /** counts the times another device's rooms were read in — fix-ups that must hold for them run again */
@@ -311,6 +315,9 @@ export function MapsApp() {
   const commit = useCallback((mut: (d: ClassicData) => void, note?: string) => {
     const next: ClassicData = JSON.parse(JSON.stringify(dataNow.current));
     mut(next);
+    // a schedule planned by day: the days the app picks for a new room or task are remembered with
+    // the save, so a printed week does not reshuffle later (dayPlan.ts)
+    settleAllDayPlans(next, rulesNow.current);
     saveClassic(next, note ? { note } : {});
     setData(next);
   }, [setData]);
@@ -937,7 +944,10 @@ export function MapsApp() {
             // live while tapping (Josh, 2026-09-25). Minutes can also DROP:
             // tapping a room already on this schedule removes it, and taking
             // a room's base clean makes the schedule that had it shrink.
-            const liveMins = Math.round(scheduleMinutes(data, rules, schedSelected));
+            // planned by day: the fullest day is the one to watch, with a bar for each day beside it
+            const liveWeek = planDays(data, rules, schedSelected);
+            const liveBusy = liveWeek ? busiestDay(liveWeek) : null;
+            const liveMins = liveBusy ? liveBusy.minutes : Math.round(scheduleMinutes(data, rules, schedSelected));
             // room work fits in the paid shift less its paid breaks
             const liveCap = scheduleCapacity(data, rules, schedSelected);
             const liveTarget = liveCap.workMinutes;
@@ -947,8 +957,10 @@ export function MapsApp() {
                 {schedBoxable && dragSelect
                   ? " tap a room to add/remove it, or drag across several to add them · two fingers move the map"
                   : " click rooms to add/remove"} · other schedules show lighter in their colors
-                <em className={"schedlivemins" + (liveMins > liveTarget ? " over" : "")}>{liveMins}m of {liveTarget}m</em>
-                <HoursBar minutes={liveMins + liveCap.paidBreakMinutes + liveCap.unpaidBreakMinutes} />
+                <em className={"schedlivemins" + (liveMins > liveTarget ? " over" : "")}>{liveBusy ? `fullest day ${DAY_SHORT[liveBusy.day]} · ` : ""}{liveMins}m of {liveTarget}m</em>
+                {liveWeek
+                  ? <DayBars plan={liveWeek} target={liveTarget} compact />
+                  : <HoursBar minutes={liveMins + liveCap.paidBreakMinutes + liveCap.unpaidBreakMinutes} />}
                 {schedBoxable && dragToggle}
                 {schedBox && schedBox.scheduleId === schedSelected.id && (
                   <em className="boxnote">{schedBox.text}
@@ -1233,7 +1245,8 @@ export function MapsApp() {
                     onClick={() => setSchedSel(schedSel === s.id ? null : s.id)}>
                     <i style={{ background: String(s.color) || GRAY }} />
                     {s.num} {s.name}
-                    <em>{Math.round(scheduleMinutes(data, rules, s))}m</em>
+                    {/* planned by day: its fullest day — the same number as its card and the strip above */}
+                    <em>{(() => { const w = planDays(data, rules, s); return w ? busiestDay(w).minutes : Math.round(scheduleMinutes(data, rules, s)); })()}m</em>
                   </span>
                 ))}
                 <span className="lgrow"><i style={{ background: GRAY }} />Unscheduled</span>
@@ -1406,10 +1419,22 @@ function PrintPreview({ data, rules, scheduleId, onClose, proprietary, onProprie
   onProprietary: (on: boolean) => void;
 }) {
   const sched = (data.v7.schedules ?? []).find((s) => s.id === scheduleId);
-  const doc = useMemo(
+  // a schedule planned by day prints as a STACK — a sheet for each day it runs — or one day alone
+  const week = useMemo(() => (sched ? planDays(data, rules, sched) : null), [data, rules, sched]);
+  const stack = week && !week.fixed ? week.days : null;
+  const [onlyDay, setOnlyDay] = useState<number | null>(null);
+  const shown = stack ? (onlyDay !== null && stack.includes(onlyDay) ? [onlyDay] : stack) : null;
+  const shownKey = shown ? shown.join("") : "";
+  const dayDocs = useMemo(
+    () => (sched && shown ? shown.map((day) => buildScheduleDoc(data, rules, sched, { day })) : null),
+    [data, rules, sched, shownKey] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  // the whole schedule: the floor-plan page of a stack; the only sheet when it is not planned by day
+  const whole = useMemo(
     () => (sched ? buildScheduleDoc(data, rules, sched) : null),
     [data, rules, sched]
   );
+  const doc = dayDocs?.length === 1 ? dayDocs[0] : whole;
   // "Save as PDF" builds the file itself — the home-screen app on the iPad has no print dialog (Josh,
   // 2026-11-02: "the button doesn't do anything"). Two taps on purpose: build, then hand over — the share
   // sheet only opens straight from a tap, and the build takes a moment.
@@ -1418,7 +1443,7 @@ function PrintPreview({ data, rules, scheduleId, onClose, proprietary, onProprie
   const [pdfMsg, setPdfMsg] = useState("");
   const standalone = inStandaloneApp();
   const sharing = preferShareSheet();
-  useEffect(() => { setPdf(null); setPdfMsg(""); }, [proprietary, scheduleId]); // a changed sheet needs a fresh PDF
+  useEffect(() => { setPdf(null); setPdfMsg(""); }, [proprietary, scheduleId, shownKey]); // a changed sheet needs a fresh PDF
   const makePdf = async () => {
     if (!doc) return;
     const pages = [...document.querySelectorAll<HTMLElement>(".printwrap .printpage")];
@@ -1426,7 +1451,7 @@ function PrintPreview({ data, rules, scheduleId, onClose, proprietary, onProprie
     setPdfBusy(true); setPdfMsg("Making the PDF…"); setPdf(null);
     try {
       const blob = await pagesToPdf(pages);
-      setPdf({ blob, name: `Schedule ${doc.num} ${doc.name}.pdf`.replace(/[\\/?*[\]:]/g, " ") });
+      setPdf({ blob, name: `Schedule ${doc.num} ${doc.name}${shown ? ` — ${shown.length === 1 ? DAY_NAME[shown[0]] : daysWords(shown)}` : ""}.pdf`.replace(/[\\/?*[\]:]/g, " ") });
       setPdfMsg(sharing ? "PDF ready — tap again to print it or save it" : "PDF ready");
     } catch (e) {
       setPdfMsg("The PDF hit a snag: " + (e as Error).message);
@@ -1469,8 +1494,20 @@ function PrintPreview({ data, rules, scheduleId, onClose, proprietary, onProprie
         <button className="pbtn ghost" onClick={onClose}>← Back</button>
         <h2>Schedule #{doc.num} · {doc.name}</h2>
         <span className="hint">
-          This is exactly what prints. Two pages: the room list, and your area on the floor plan.
+          {stack && shown && shown.length > 1
+            ? `This is exactly what prints: a sheet for each of the ${shown.length} days, then your area on the floor plan.`
+            : "This is exactly what prints. Two pages: the room list, and your area on the floor plan."}
         </span>
+        {stack && (
+          <span className="printdays" role="group" aria-label="Which days to print">
+            <button className={"daypill word" + (onlyDay === null ? " on" : "")} aria-pressed={onlyDay === null}
+              onClick={() => setOnlyDay(null)}>All {stack.length} days</button>
+            {stack.map((d) => (
+              <button key={d} className={"daypill word" + (onlyDay === d ? " on" : "")} aria-pressed={onlyDay === d}
+                aria-label={DAY_NAME[d] + " only"} onClick={() => setOnlyDay(d)}>{DAY_SHORT[d]}</button>
+            ))}
+          </span>
+        )}
         <span className="grow" />
         {/* Josh, 2026-11-02: the one proprietary switch, right here where the sheet is printed (the same
             checkbox sits on the Schedules tab) */}
@@ -1488,7 +1525,7 @@ function PrintPreview({ data, rules, scheduleId, onClose, proprietary, onProprie
             </button>}
         {pdfMsg && <span className="hint pdfmsg">{pdfMsg}</span>}
       </div>
-      <PrintSchedule doc={doc} plan={plan} spaces={data.v7.spaces ?? []}
+      <PrintSchedule doc={doc} days={dayDocs && dayDocs.length > 1 ? dayDocs : undefined} plan={plan} spaces={data.v7.spaces ?? []}
         showMinutes={proprietary} showTimes={proprietary} />
     </div>,
     document.body
@@ -2234,7 +2271,10 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
       </label>
 
       {schedules.map((s) => {
-        const mins = Math.round(scheduleMinutes(data, rules, s));
+        // planned by day: the fullest day is the one that has to fit the shift
+        const week = planDays(data, rules, s);
+        const busy = week ? busiestDay(week) : null;
+        const mins = busy ? busy.minutes : Math.round(scheduleMinutes(data, rules, s));
         // paid shift less paid breaks; the bar shows paid hours (work + paid breaks)
         const cap = scheduleCapacity(data, rules, s);
         const target = cap.workMinutes;
@@ -2251,7 +2291,7 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
               <span>{s.shift} · {s.employee || "unassigned"}</span>
               <em className={mins > target ? "over" : ""}
                 title={`${cap.shiftMinutes} min shift − ${cap.paidBreakMinutes + cap.unpaidBreakMinutes} min breaks${cap.unpaidBreakMinutes ? ` (${cap.unpaidBreakMinutes} unpaid — still inside the shift)` : ""} = ${target} min for rooms`}>
-                {mins}m of {target}m
+                {busy ? `fullest day ${DAY_SHORT[busy.day]} · ` : ""}{mins}m of {target}m
               </em>
               <HoursBar minutes={mins + cap.paidBreakMinutes + cap.unpaidBreakMinutes} />
               <span className="schedacts">
@@ -2283,6 +2323,7 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
                 }}>✕</button>
               </span>
             </div>
+            {!s.projectNoteId && <ScheduleDays sched={s} data={data} rules={rules} commit={commit} />}
             <BreakRow sched={s} rules={rules} commit={commit} />
             <ClientRow sched={s} rules={rules} commit={commit} />
             <SchedNote sched={s} commit={commit} />
@@ -2303,14 +2344,23 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
                 if (!c && !routeStops) return null;
                 // a task on a round is done on the round's own visit (listed below), not here
                 const split = c ? splitRounds(rules, c.tasks) : { now: [], later: [] };
+                // planned by day: say which days, where that is not every day the schedule runs
+                const dayPlan = week && !week.fixed ? week : null;
+                const roomDays = dayPlan ? dayPlan.daysOf(sp.id) : [];
+                const taskWords = (t: string) => {
+                  const label = rules.tasks.find((x) => x.id === t)?.label ?? t;
+                  const on = dayPlan ? dayPlan.daysOf(sp.id, t) : roomDays;
+                  return dayPlan && on.length !== roomDays.length ? `${label} (${daysWords(on)})` : label;
+                };
                 return (
                   <div key={sp.id} className="schedroom">
                     <span className="ordnum">{i + 1}</span>
                     <b>{sp.roomNumber}</b>
                     <span>{routeStops
                       ? (s.sanitationId ? "Collection stop" : "Porter pass")
-                      : [c!.primary && hasGeneralClean(rules, sp) ? "General Clean" : "", ...split.now.map((t) => rules.tasks.find((x) => x.id === t)?.label ?? t)].filter(Boolean).join(" + ")
-                        || (split.later.length ? "rounds only — see below" : "no tasks picked yet")}</span>
+                      : [c!.primary && hasGeneralClean(rules, sp) ? "General Clean" : "", ...split.now.map(taskWords)].filter(Boolean).join(" + ")
+                        || (split.later.length ? "rounds only — see below" : "no tasks picked yet")}
+                      {dayPlan && roomDays.length !== dayPlan.days.length && <i className="roomdays"> · {daysWords(roomDays)}</i>}</span>
                     <em>{routeStops ? Math.round(Number(routeStops[sp.id]) || 0) : coverageMinutes(rules, sp, { ...c!, tasks: split.now })}m</em>
                     {!routeStops && (
                       <span className="ordmove">
@@ -2330,6 +2380,9 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
                 return rounds.map((rd) => (
                   <div className="schedround" key={"round-" + rd.key}>
                     <p className="pnote">
+                      {week && !week.fixed && rd.rows.some((r) => (r.taskIds ?? []).some((t) => week.daysOf(r.spaceId, t).length !== week.days.length)) && (
+                        <i className="roomdays">Not every stop is on every day — each day's sheet has its own. </i>
+                      )}
                       ↻ <b>{rd.label}</b> · {rd.startTime} – {rd.endTime} · {rd.minutes} min —{" "}
                       {rd.offHours
                         ? "this time is outside the schedule's shift hours, so the round is done straight after the rooms. Change the time in Scope → Space tasks, or the shift on this schedule."
@@ -2743,15 +2796,11 @@ function BreakRow({ sched, rules, commit }: {
   );
 }
 
-const DAYS_UI = [
-  ["S", "Sunday"], ["M", "Monday"], ["T", "Tuesday"], ["W", "Wednesday"],
-  ["T", "Thursday"], ["F", "Friday"], ["S", "Saturday"]
-] as const;
-
 /**
- * Day bubbles + shift hours + the Scope break schedule this crew follows —
- * the three things the Client Schedule Export prints in the template's
- * header (Days: / Hours: / Break: / Lunch:). Josh, 2026-09-03.
+ * Shift hours + the Scope break schedule this crew follows — two of the three things the Client
+ * Schedule Export prints in the template's header (Days: / Hours: / Break: / Lunch:). Josh,
+ * 2026-09-03. The days are picked in ScheduleDays, just above, since 2026-12-15: they now decide
+ * each day's sheet too.
  */
 function ClientRow({ sched, rules, commit }: {
   sched: ClassicSchedule;
@@ -2762,20 +2811,8 @@ function ClientRow({ sched, rules, commit }: {
     const t = (d.v7.schedules ?? []).find((x) => x.id === sched.id);
     if (t) mut(t);
   });
-  const days = sched.days ?? [];
   return (
     <div className="clientrow">
-      <span className="daypills">
-        {DAYS_UI.map(([letter, full], i) => (
-          <button key={full} className={"daypill" + (days.includes(i) ? " on" : "")}
-            aria-label={full} title={full}
-            onClick={() => patch((t) => {
-              const cur = new Set(t.days ?? []);
-              if (cur.has(i)) cur.delete(i); else cur.add(i);
-              t.days = [...cur].sort((a, b) => a - b);
-            })}>{letter}</button>
-        ))}
-      </span>
       <label className="clienthours">hours
         <input type="time" value={String(sched.hoursStart ?? "")}
           onChange={(e) => patch((t) => { t.hoursStart = e.target.value || undefined; })} />
