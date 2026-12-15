@@ -102,7 +102,7 @@ On the sign-in sites the hub's address is `/maps` (the older `maps.html` address
 | The app calls it | Can do | Cannot do |
 |---|---|---|
 | **Admin** (Josh) | Everything. | — |
-| **Scheduler** (his partner) | Edit any room's details · **＋ Add Room** · **🚙 Rover Mode** · **⎘ Clone** · **✎ Rename** · **🏷 Departments** · **⧉ Merge** and **▦ Split** on the map · build and edit schedules · Max Team's roster. | Scope · Admin Settings · Workload Intelligence · Exporting · **History** · backup / restore · **⬆ Import** · Calibration Editor · Floor Plans · deleting rooms, floor maps or buildings · a building's picture. |
+| **Scheduler** (his partner) | Edit any room's details · **＋ Add Room** · **🚙 Rover Mode** · **⎘ Clone** · **✎ Rename** · **🏷 Departments** · **⧉ Merge** (on the map, and **⧉ Merge rooms** in the Room List) and **▦ Split** on the map · build and edit schedules · Max Team's roster. | Scope · Admin Settings · Workload Intelligence · Exporting · **History** · backup / restore · **⬆ Import** · Calibration Editor · Floor Plans · deleting rooms, floor maps or buildings · a building's picture. |
 | **View only** | Look. | Change anything. |
 
 A Scheduler's tablet also refuses these at the sync: if a room is deleted or a setting changed on a Scheduler login, the app puts it back and the status pill says *"↩ This login can't delete rooms or change settings — … put back"*. A merge is not a delete and goes through.
@@ -234,9 +234,20 @@ Menu → **Max Space**. Tabs: **Explorer · Room List · Map View · Calibration
   - **next to …** — every room it shares a wall with (facing each other across no more than about a 2-foot wall, for at least a foot and a half). Rooms of the **same room type come first, in bold** — for a corridor piece, those are the next corridor pieces. More than eight are cut to "+N more"; tap it for the rest. The cell's label (`aria-label`) always carries the whole list.
   - Tap the **Where** heading to sort the list in reading order: across the top row of squares, then the next row down.
   - The squares are worked out from the room shapes, per floor map. A room with no shape says "not on a map". Merging, splitting or re-importing rooms can move the squares slightly if the floor's outer edge changes — read them fresh each session, do not keep them.
+- **⧉ Merge rooms** (beside 📍 Where; Admin and Scheduler) merges rooms **from the list, without touching the map** — but only rooms that **touch on the floor map**:
+  1. Tap **⧉ Merge rooms**. A **Merge** column of tick boxes appears at the start of every row.
+  2. Tick the room that **stays** first (it shows **stays** — it keeps its number, name and type). Then tick each room to add to it (**add**). Use the search box or the filters to find the pieces; ticks are kept while you search.
+  3. Read the bar: *"Room C401 stays · adding C402, C403 — 900 sq ft together"*.
+  4. Tap **✓ Merge 2 rooms into Room C401**.
+  - Every ticked room must touch the room that stays — directly, or through the other ticked rooms (a corridor's pieces, end to end). It is the same test the map uses.
+  - If one does not: *"⚠ Room 490 doesn't touch Room C401 or any of the other ticked rooms on the floor map, so nothing was merged."* **Nothing at all is merged** — not even the pieces that do touch — and the rows that don't touch are shaded. Untick them and tap ✓ Merge again. There is no "merge anyway" in the list; if they truly are one space, merge them on the Map View (6.6), where you can see them.
+  - A room that says **no map** in the Merge column has no shape on a floor map and cannot be merged from the list. Rooms on different floors cannot be merged.
+  - **↶ Undo** shows right after a merge (until anything else changes). Later: **⤺ Unmerge** on the Map View (6.6), or History (13.6).
+  - **✕ Start over** clears the ticks (so does unticking the room that stays). **Done** leaves.
+  - Everything else is exactly as a map merge (6.6): square feet add up, the outline becomes one shape, schedules follow.
 - **📝** beside a number means the room has a note.
 - At the end of each row: **✏** opens the full editor (tasks and notes live there) · **⧉** *duplicate this room* · **✕** delete (Admin).
-  - Careful: **⧉ in the Room List duplicates a room. ⧉ Merge on the map joins rooms.** Same symbol, different jobs.
+  - Careful: **the ⧉ at the end of a row duplicates that room.** Merging is **⧉ Merge rooms** above the table, or ⧉ Merge on the map. Same symbol, different jobs.
 
 ### 6.3 Map View
 
@@ -278,6 +289,8 @@ On the Max Schedules map, **🏛 Dept outlines** draws one border around each de
 ### 6.6 ⧉ Merge — several rooms become one
 
 Use it when the drawing split one real space into pieces (corridor segments, a suite drawn as two rooms).
+
+(Rooms that touch can also be merged from the **Room List** — **⧉ Merge rooms**, 6.2 — which is the easier way for an agent. The map is the only place for "merge anyway".)
 
 1. Tap **⧉ Merge**. The bar says *"Tap the room that stays, then each room to add to it"*.
 2. Tap the room that **stays**. It keeps its number, name, type and schedule places.
@@ -702,7 +715,8 @@ Not on the live sign-in sites. You may meet them on the no-sign-in site or a loc
 
 1. Back up. Agree with Josh which pieces are one corridor — and **where it stops** (for example "the west corridor, up to the lobby, not the lobby").
 2. **Work out the pieces from the Room List first** (6.2, **📍 Where** on): filter Building + Floor, set Room type to Corridor (or whatever the pieces are typed), sort by **Where**. Start from the piece Josh named; its "next to" list shows the neighbouring pieces in bold. Follow the chain piece by piece and **stop at the room Josh named as the end** (the lobby, an elevator lobby, a differently-named corridor). Write down the room numbers and squares of the pieces to merge, and the piece that keeps its number. A piece on the other side of the lobby has squares on the other side of the floor (west ≈ low letters, east ≈ high letters when the floor is wider than tall) — leave it out.
-3. Map View → **📍 Grid** on → **⧉ Merge** → tap the piece that should keep its number (find it by its square). **Read the bar: it must say "⧉ <that room> stays"** — if it names another room, **✕ Start over**. Then tap each other piece from your list, working outward so each one touches what is already merged.
+3. **Merge them right there in the Room List:** **⧉ Merge rooms** → tick the piece that keeps its number first (it shows **stays**), then tick every other piece on your list → read the bar ("Room C401 stays · adding …") → **✓ Merge N rooms into Room C401**. If it is refused, the sentence names the pieces that do not touch and nothing has changed — check them against the map before going further. Then skip to step 6.
+   **Or on the map:** Map View → **📍 Grid** on → **⧉ Merge** → tap the piece that should keep its number (find it by its square). **Read the bar: it must say "⧉ <that room> stays"** — if it names another room, **✕ Start over**. Then tap each other piece from your list, working outward so each one touches what is already merged.
 4. If a piece is refused for not touching, look at the map: if it really is the same corridor, **⧉ Merge anyway**.
 5. After each tap read the green line — it names the room that was merged in and the new square footage. If the name is not on your list, **↶ Undo** immediately.
 6. **Done**. Tap a room inside the loop to confirm it is still its own room. Back in the Room List, the merged corridor's **Where** should now cover the squares of all its pieces, and the room it stopped at should still be listed on its own.
@@ -752,6 +766,7 @@ Before leaving signal: pill says **☁ Saved to your organization** and, opened,
 | ⚠ on a room in Max Schedules | It needs a task nobody is scheduled to do. | Open it; add it to a schedule, or take the task off if Josh says it is not needed. |
 | 🧽 "Waiting on a Max Floor Care schedule: …" | Floor-care work is not booked. | Build it in Max Floor Care. |
 | "A and B don't share a wall on this map, so they can't be drawn as one shape." (or "Another room sits between A and B…") + **⧉ Merge anyway** | The two rooms cannot be drawn as one outline. | Merge anyway only if they are truly one space. |
+| "Room 490 doesn't touch Room C401 (or any of the other ticked rooms) on the floor map, so nothing was merged." (Room List) | A ticked room is not next to the others on the map. Nothing was merged. | Untick the rooms named and merge again; if they truly are one space, merge them on the Map View. |
 | "This device couldn't save the merge (it's out of storage space), so nothing changed." | The device is full. | Stop. Tell Josh; nothing was half-done. |
 | "This room was merged before merges were remembered — to divide it, use ▦ Split." | The merge is older than 2026-12-10. | Use ▦ Split (6.6a) to cut it where the rooms were. |
 | "What's left stays Room 501 … it is in 2 pieces, so Room 501B … is made too" | The new rooms cut the room in two. | Fine if intended (a corridor through the middle); otherwise ✕ the chip and pick again. |
@@ -789,7 +804,7 @@ A change of only the part after `#` does not reload the page; reload if you need
 
 - Rooms on a map: `g.proom path` (in list order). The selected room's group has class `sel`.
 - The room side panel: `aside.pro-side`. Dialogs: `.pro-modal`. The building chooser: `.bcard`.
-- The box being dragged in Departments: `rect.selbox`. Merge bar: `.mergebar`. The Room List's Where cell: `td.c-where` (square in `.wheresq`, neighbours in `.wherenear`, everything in its `aria-label`); the map's squares: `g.wheregrid` (one `text` per square). Split bar: `.splitbar` (it is also a `.mergebar`); while a room is in squares each square is a `g.proom.tile` and the rooms already made carry a label-only `g.proom.ghost`. Rename panel: `.renamepanel`. Rover: `.rover`. Print preview: `.printwrap` with pages `.printpage`.
+- The box being dragged in Departments: `rect.selbox`. Merge bar: `.mergebar`. The Room List's Where cell: `td.c-where` (square in `.wheresq`, neighbours in `.wherenear`, everything in its `aria-label`); the map's squares: `g.wheregrid` (one `text` per square). The Room List's merge: bar `.listmerge`, tick boxes in `td.c-pick` (the room that stays has `.staytag`), rows `tr.picked`, rows that did not touch `tr.apart`. Split bar: `.splitbar` (it is also a `.mergebar`); while a room is in squares each square is a `g.proom.tile` and the rooms already made carry a label-only `g.proom.ghost`. Rename panel: `.renamepanel`. Rover: `.rover`. Print preview: `.printwrap` with pages `.printpage`.
 - Buttons are best found by their visible words, exactly as written in this guide.
 - The map is an SVG that zooms and pans; to tap a room, use the room path's on-screen box, not plan coordinates.
 

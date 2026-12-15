@@ -23,6 +23,7 @@ import {
   SpaceExplorerView, RoomListView, RoomEditor, notesForSpace, type SpacesView, type RoomListFilters
 } from "./SpacesApp";
 import { mergeRooms, type MergeStores } from "./mergeRooms";
+import { mergeFromList, listWords } from "./listMerge";
 import { useCloneMode, CloneBar } from "./CloneMode";
 import { useRenameMode, RenamePanel } from "./RenameMode";
 import { EMPTY_CHECK, checkAllTypes, roomMinutes, type TypeCheck } from "./roomTypeCheck";
@@ -438,8 +439,6 @@ export function MapsApp() {
 
   // ⧉ Merge: `otherId` becomes part of `keepId` everywhere — rooms, schedules, routes, Floor Care,
   // the floor map and the Calibration Editor's drawing — or nothing changes and the note says why
-  /** "A", "A and B", "A, B and C" */
-  const listWords = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
   const roomName = (sp: ClassicSpace) =>
     String(sp.roomNumber ?? "").trim() || String(sp.roomName ?? "").trim() || "the room";
   const mergeInto = (keepId: string, otherId: string, force = false) => {
@@ -504,6 +503,60 @@ export function MapsApp() {
     setData(u.data);
     setMergeUndo(null);
     setMergeNote({ ok: true, text: "Merge undone — both rooms are back as they were." });
+  };
+
+  // ⧉ Merge from the Room List (Josh, 2026-12-15; listMerge.ts): the ticked rooms go into the first
+  // one — only when every one of them touches on the floor map, by the map's own test — saved once,
+  // whole, or nothing changes and the list says which rooms don't touch. No "merge anyway" here.
+  const mergeListNow = (keepId: string, otherIds: string[]): { ok: boolean; text: string; apart?: string[] } => {
+    const routesBefore = loadRoutes(), floorCareBefore = loadFloorCare(), setsBefore = loadStudioSets();
+    const res = mergeFromList({ data, routes: routesBefore, floorCare: floorCareBefore, sets: setsBefore }, keepId, otherIds, rules);
+    if (!res.ok) return { ok: false, text: res.reason, apart: res.apart };
+    const work = res.stores;
+    try {
+      saveClassic(work.data, { note: `Merged ${listWords(res.merged.map(roomWord))} into ${roomWord(res.keep)}` });
+      if (res.plansChanged) localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(work.data.plans));
+      if (res.routesChanged) saveRoutes(work.routes);
+      if (res.floorCareChanged) saveFloorCare(work.floorCare);
+    } catch {
+      try {
+        saveClassic(data);
+        if (res.plansChanged) localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(data.plans));
+        if (res.routesChanged) saveRoutes(routesBefore);
+        if (res.floorCareChanged) saveFloorCare(floorCareBefore);
+      } catch { /* nothing more to do */ }
+      return { ok: false, text: "This device couldn't save the merge (it's out of storage space), so nothing changed." };
+    }
+    for (const s of res.setsChanged) saveStudioSet(s);
+    setData(work.data);
+    setMergeUndo({
+      after: work.data, data, plans: res.plansChanged,
+      routes: res.routesChanged ? routesBefore : null,
+      floorCare: res.floorCareChanged ? floorCareBefore : null,
+      sets: setsBefore.filter((s) => res.setsChanged.some((c) => c.id === s.id))
+    });
+    return {
+      ok: true,
+      text: `${listWords(res.merged.map(roomWord))} merged into ${roomWord(res.keep)} — one room now, ` +
+        `${Math.round(Number(res.keep.squareFeet) || 0).toLocaleString()} sq ft` +
+        (res.wraps ? ". It goes all the way around other rooms — those stay their own rooms." : ".")
+    };
+  };
+  const undoListMerge = (): { ok: boolean; text: string } => {
+    const u = mergeUndo;
+    if (!u || u.after !== data) return { ok: false, text: "Something else has changed since that merge, so it can't be undone here. Use ⤺ Unmerge on the Map View." };
+    try {
+      saveClassic(u.data, { note: "Undid the merge" });
+      if (u.plans) localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(u.data.plans));
+      if (u.routes) saveRoutes(u.routes);
+      if (u.floorCare) saveFloorCare(u.floorCare);
+    } catch {
+      return { ok: false, text: "This device couldn't save the undo (it's out of storage space)." };
+    }
+    for (const s of u.sets) saveStudioSet(s);
+    setData(u.data);
+    setMergeUndo(null);
+    return { ok: true, text: "Merge undone — the rooms are back as they were." };
   };
 
   // Scope's flag "rooms still list a task General Clean includes" → take it off
@@ -1202,7 +1255,11 @@ export function MapsApp() {
         )}
         {tab === "spaces" && spacesView === "list" && (
           <RoomListView data={data} rules={rules} commit={commit} onEdit={openEditor}
-            preset={listPreset} onPresetTaken={() => setListPreset(null)} />
+            preset={listPreset} onPresetTaken={() => setListPreset(null)}
+            merge={can(role, "merge-spaces") ? {
+              run: mergeListNow,
+              undo: mergeUndo && mergeUndo.after === data ? undoListMerge : null
+            } : null} />
         )}
         {tab === "spaces" && spacesView === "studio" && (
           <CalibrationEditorHome rules={rules} />
