@@ -1841,5 +1841,24 @@ input[type="checkbox"], input[type="radio"] {
 .wi-table.rooms .c-where .wherenear { display: block; font-size: 11.5px; color: var(--muted, #9fb0c3); }
 .wi-table.rooms .c-where .wherenear b { color: #e6edf5; }
 .pnote.wherehelp { margin: -2px 0 8px; font-size: 12.5px; }
+
+/* ⧉ Merge rooms from the Room List (listMerge.ts): a tick box at the start of every row, and the
+   bar that says which room stays and what goes into it */
+.listmerge {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 10px; padding: 9px 12px;
+  border: 1px solid rgba(125,211,252,.45); border-radius: 10px; background: rgba(14,116,144,.16);
+  font-size: 13.5px; line-height: 1.35;
+}
+.listmerge em { font-style: normal; font-weight: 600; flex-basis: 100%; }
+.listmerge .mergeok { color: #22c55e; }
+.listmerge .mergewarn { color: #f97316; }
+.wi-table.rooms .c-pick { width: 1%; white-space: nowrap; text-align: left; }
+.wi-table.rooms .c-pick label { display: inline-flex; align-items: center; gap: 5px; padding: 6px 4px; cursor: pointer; }
+.wi-table.rooms .c-pick input { width: 20px; height: 20px; accent-color: #0ea5e9; }
+.wi-table.rooms .c-pick .staytag { font-size: 11px; color: #7dd3fc; text-transform: uppercase; letter-spacing: .04em; }
+.wi-table.rooms .c-pick .addtag { font-size: 11px; color: var(--muted, #9fb0c3); }
+.wi-table.rooms .c-pick em { font-size: 11px; }
+.wi-table.rooms tr.picked td { background: rgba(14,165,233,.10); }
+.wi-table.rooms tr.apart td { background: rgba(249,115,22,.16); }
 .wheregrid line { stroke: rgba(125, 211, 252, .38); stroke-width: 1; stroke-dasharray: 4 4; }
 .wheregrid text { fill: rgba(186, 230, 253, .7); font-size: 10.5px; font-weight: 700; paint-order: stroke; stroke: rgba(6, 12, 20, .85); stroke-width: 3px; }

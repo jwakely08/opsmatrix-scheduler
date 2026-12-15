@@ -25,6 +25,7 @@ import { useCan } from "./roleContext";
 import { RoomTypeOptions } from "./RoomTypeOptions";
 import { DeptSelect, FixtureSelect, LazySelect, VacuumDaysSelect } from "./fieldSelects";
 import { whereOf, shapesKey, readWhereList, writeWhere, WHERE_LIST_KEY, type RoomWhere } from "./whereOnFloor";
+import { cantListMerge } from "./listMerge";
 
 const fmt = (n: number) => Math.round(n).toLocaleString();
 
@@ -340,13 +341,23 @@ function CellText({ value, onCommit, label, placeholder, numeric }: {
   );
 }
 
-function RoomTable({ data, rules, rows, showDept, commit, onEdit, where }: {
+/** ⧉ the Room List's merge: which rows are ticked (the first one is the room that stays) */
+interface MergePick {
+  ids: string[];
+  toggle: (sp: ClassicSpace) => void;
+  /** ticked rooms the last try found not touching the others */
+  apart: Set<string>;
+}
+
+function RoomTable({ data, rules, rows, showDept, commit, onEdit, where, pick }: {
   data: ClassicData;
   rules: Rules;
   rows: ClassicSpace[];
   showDept: boolean;
   /** 📍 each room's map square and neighbours — given, the table shows a "Where" column */
   where?: Map<string, RoomWhere> | null;
+  /** ⧉ merging from the list — given, the table shows a tick box at the start of every row */
+  pick?: MergePick | null;
   commit: (mut: (d: ClassicData) => void) => void;
   onEdit: (sp: ClassicSpace) => void;
 }) {
@@ -401,6 +412,7 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit, where }: {
         <table className={"wi-table rooms" + (mayEdit ? " editable" : "")}>
           <thead>
             <tr>
+              {pick && <th className="c-pick">Merge</th>}
               {th("roomNumber", "Room")}
               {th("roomName", "Name")}
               {where && th("where", "Where")}
@@ -424,8 +436,24 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit, where }: {
               const fixtures = Math.round(Number(sp.fixtureCount) || 0);
               const floorMissing = !sp.floorType && issues.includes("floor type");
               const note = hasNote(data, sp) && <span className="noteflag" aria-label="Has a note"> 📝</span>;
+              const at = pick ? pick.ids.indexOf(sp.id) : -1;
+              const noPick = pick ? cantListMerge(sp) : "";
+              const word = String(sp.roomNumber ?? "").trim() || String(sp.roomName ?? "").trim() || "this room";
               return (
-                <tr key={sp.id} className={issues.length ? "warn" : ""}>
+                <tr key={sp.id} className={(issues.length ? "warn" : "") + (at >= 0 ? " picked" : "") + (pick?.apart.has(sp.id) ? " apart" : "")}>
+                  {pick && (
+                    <td className="c-pick">
+                      {noPick ? <em className="dim" aria-label={`${word} can't be merged from the list: ${noPick}`}>no map</em> : (
+                        <label>
+                          <input type="checkbox" checked={at >= 0} onChange={() => pick.toggle(sp)}
+                            aria-label={at === 0 ? `${word} stays — untick to start over` : at > 0 ? `${word} will be added — untick to leave it out`
+                              : pick.ids.length ? `Add ${word} to the merge` : `${word} is the room that stays`} />
+                          {at === 0 && <b className="staytag">stays</b>}
+                          {at > 0 && <span className="addtag">add</span>}
+                        </label>
+                      )}
+                    </td>
+                  )}
                   {mayEdit ? (
                     <>
                       <td className="c-num"><span className="cellrow">
@@ -513,7 +541,7 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit, where }: {
                 </tr>
               );
             })}
-            {!sorted.length && <tr><td colSpan={(showDept ? 10 : 9) + (where ? 1 : 0)}><p className="pnote">No rooms match.</p></td></tr>}
+            {!sorted.length && <tr><td colSpan={(showDept ? 10 : 9) + (where ? 1 : 0) + (pick ? 1 : 0)}><p className="pnote">No rooms match.</p></td></tr>}
           </tbody>
         </table>
       </div>
@@ -556,7 +584,15 @@ export function roomMatchesFilters(sp: ClassicSpace, f: RoomListFilters, rules: 
   return true;
 }
 
-export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTaken }: {
+/** ⧉ what the Room List needs to merge rooms — the hub does the saving (MapsApp `mergeListNow`) */
+export interface ListMergeTools {
+  /** merge `otherIds` into `keepId`; refused (the rooms don't touch on the map) → nothing changed */
+  run: (keepId: string, otherIds: string[]) => { ok: boolean; text: string; apart?: string[] };
+  /** take the last list merge back — null when there is nothing to take back */
+  undo: (() => { ok: boolean; text: string }) | null;
+}
+
+export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTaken, merge }: {
   data: ClassicData;
   rules: Rules;
   commit: (mut: (d: ClassicData) => void) => void;
@@ -564,11 +600,21 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
   /** filters handed over by the Map View's "☰ List these rooms" */
   preset?: Partial<RoomListFilters> | null;
   onPresetTaken?: () => void;
+  /** ⧉ Merge rooms — given only to a login that may merge */
+  merge?: ListMergeTools | null;
 }) {
   const spaces = data.v7.spaces ?? [];
   const [f, setF] = useState<RoomListFilters>(() => ({ ...NO_FILTERS, ...(preset ?? {}) }));
   const [q, setQ] = useState("");
   const mayEdit = useCan("rooms");
+  // ⧉ Merge rooms (Josh, 2026-12-15): tick the room that stays, then each room to add to it — the
+  // ticks are kept while the filters and the search change, so pieces can be found one search at a
+  // time. Only rooms that touch on the floor map merge here (listMerge.ts); the rest are named.
+  const [mergeOn, setMergeOn] = useState(false);
+  const [ticked, setTicked] = useState<string[]>([]);
+  const [mergeSaid, setMergeSaid] = useState<{ ok: boolean; text: string } | null>(null);
+  const [apart, setApart] = useState<Set<string>>(new Set());
+  const stopMerge = () => { setMergeOn(false); setTicked([]); setMergeSaid(null); setApart(new Set()); };
   useEffect(() => { if (preset) onPresetTaken?.(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // 📍 Where (whereOnFloor.ts): each room's map square and the rooms next to it — worked out from
   // the shapes, and again only when a shape changes
@@ -658,14 +704,69 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
           onClick={() => { writeWhere(WHERE_LIST_KEY, !showWhere); setShowWhere(!showWhere); }}>
           📍 Where — {showWhere ? "on" : "off"}
         </button>
+        {merge && (
+          <>
+            {" "}
+            <button className={"pbtn small" + (mergeOn ? " primary" : "")} aria-pressed={mergeOn}
+              aria-label="Merge rooms from this list: tick the room that stays, then each room to add to it"
+              onClick={() => (mergeOn ? stopMerge() : setMergeOn(true))}>
+              ⧉ Merge rooms
+            </button>
+          </>
+        )}
       </p>
+      {merge && mergeOn && (() => {
+        const all = new Map(spaces.map((sp) => [sp.id, sp]));
+        const picked = ticked.map((id) => all.get(id)).filter((sp): sp is ClassicSpace => Boolean(sp));
+        const word = (sp: ClassicSpace) => String(sp.roomNumber ?? "").trim() || String(sp.roomName ?? "").trim() || "(no number)";
+        const keep = picked[0], adds = picked.slice(1);
+        const total = picked.reduce((a, sp) => a + (Number(sp.squareFeet) || 0), 0);
+        return (
+          <div className="listmerge" role="group" aria-label="Merge rooms">
+            {mergeSaid && <em className={mergeSaid.ok ? "mergeok" : "mergewarn"}>{mergeSaid.ok ? "✓ " : "⚠ "}{mergeSaid.text}</em>}
+            {!keep && <span>⧉ Tick the room that <b>stays</b> — it keeps its number, name and type. Then tick each room to add to it. Only rooms that touch on the floor map can be merged here.</span>}
+            {keep && !adds.length && <span>⧉ <b>Room {word(keep)}</b> stays — now tick each room to add to it. They must touch it, or touch each other, on the floor map.</span>}
+            {keep && adds.length > 0 && (
+              <span>
+                ⧉ <b>Room {word(keep)}</b> stays · adding {adds.slice(0, 12).map(word).join(", ")}{adds.length > 12 ? ` and ${adds.length - 12} more` : ""} — {fmt(Math.round(total))} sq ft together
+              </span>
+            )}
+            {keep && adds.length > 0 && (
+              <button className="pbtn small primary" onClick={() => {
+                const res = merge.run(keep.id, adds.map((sp) => sp.id));
+                setMergeSaid({ ok: res.ok, text: res.text });
+                setApart(new Set(res.ok ? [] : res.apart ?? []));
+                if (res.ok) setTicked([]);
+              }}>
+                ✓ Merge {adds.length} room{adds.length === 1 ? "" : "s"} into Room {word(keep)}
+              </button>
+            )}
+            {merge.undo && !ticked.length && (
+              <button className="pbtn small" onClick={() => { const res = merge.undo!(); setMergeSaid(res); }}>↶ Undo</button>
+            )}
+            {ticked.length > 0 && (
+              <button className="pbtn small" onClick={() => { setTicked([]); setMergeSaid(null); setApart(new Set()); }}>✕ Start over</button>
+            )}
+            <button className="pbtn small" onClick={stopMerge}>Done</button>
+          </div>
+        );
+      })()}
       {showWhere && (
         <p className="pnote wherehelp">
           📍 <b>Where</b> is the room's square on the floor map — letters across, numbers down, the same squares the Map View
           shows with <b>📍 Grid</b> — and the rooms it shares a wall with. Rooms of its own type come first, in bold.
         </p>
       )}
-      <RoomTable data={data} rules={rules} rows={rows} showDept commit={commit} onEdit={onEdit} where={where} />
+      <RoomTable data={data} rules={rules} rows={rows} showDept commit={commit} onEdit={onEdit} where={where}
+        pick={merge && mergeOn ? {
+          ids: ticked, apart,
+          toggle: (sp) => {
+            setMergeSaid(null);
+            setApart((a) => { if (!a.has(sp.id)) return a; const n = new Set(a); n.delete(sp.id); return n; });
+            // unticking the room that stays starts over: which room stays is never left to chance
+            setTicked((t) => (t[0] === sp.id ? [] : t.includes(sp.id) ? t.filter((id) => id !== sp.id) : [...t, sp.id]));
+          }
+        } : null} />
     </div>
   );
 }
