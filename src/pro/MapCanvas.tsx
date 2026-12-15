@@ -129,7 +129,8 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
   /** a tap that hit NO room, in plan coordinates (Max Sanitation's dock pin) */
   onCanvas?: (pt: { x: number; y: number }) => void;
   /** a dropped pin on the plan (Max Sanitation's sanitation dock) */
-  marker?: { x: number; y: number; label: string } | null;
+  /** `found`: the room Find a room went to — drawn ON TOP of the rooms, with a ring that pulses */
+  marker?: { x: number; y: number; label: string; found?: boolean } | null;
   shapes: Map<string, { pts: { x: number; y: number }[]; path: string; c: { x: number; y: number } }>;
   fillFor: (sp: ClassicSpace) => string;
   /** department borders in plan pixels, rendered above the plan, under the
@@ -595,7 +596,7 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
               })}
             </g>
           )}
-          {marker && (
+          {marker && !marker.found && (
             <g className="mapmarker" transform={`translate(${marker.x} ${marker.y})${turn ? ` rotate(${-turn})` : ""} scale(${1 / Math.max(0.4, view.k)})`}>
               <circle r={13} />
               <text y={5}>📍</text>
@@ -641,6 +642,15 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
               </g>
             );
           })}
+          {/* 🔎 the room Find a room went to: a 📍 over everything, its ring pulsing so the eye lands on it */}
+          {marker?.found && (
+            <g className="mapmarker found" transform={`translate(${marker.x} ${marker.y})${turn ? ` rotate(${-turn})` : ""} scale(${1 / Math.max(0.4, view.k)})`}>
+              <circle className="mkring" r={34} />
+              <circle className="mkhalo" r={34} />
+              <text className="mkpin" y={-40}>📍</text>
+              <text className="mklabel" y={-70}>{marker.label}</text>
+            </g>
+          )}
         </g>
         </g>
         {box && (

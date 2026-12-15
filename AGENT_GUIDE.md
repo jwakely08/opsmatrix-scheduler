@@ -264,6 +264,8 @@ Menu → **Max Space**. Tabs: **Explorer · Room List · Map View · Calibration
 
 The floor map, colored by how complete each room is: **Room data complete**, **Needs attention** (red) or **Not cleaned by EVS** (a solid dark-grey block — mechanical, electrical, data, shafts, shell space, roof; they need nothing more, 5.2).
 
+**🔎 Find a room** — the box at the top left, above the map. Type a room number (or part of one, or part of a room's name); a list of matches drops down, each with its building, floor and department. Tap a match (or press Enter for the first one) and the map goes to that room's building and floor, slides the room into sight, opens its panel, and marks it with a **📍 and a pulsing yellow ring** carrying its number. It looks in every building and floor, and ignores capitals, spaces and dashes ("e3 301" finds E3-301). Up to 12 matches are listed — keep typing to narrow them. The pin goes away the next time you tap a room. While a tool is on (Departments, Merge, Split, Clone, Rename) the room gets the pin but is NOT picked — tap it yourself if you want it in the pick. A room that is not drawn on any floor plan says so in the list and opens its details instead. The same box is on Max Schedules' map (9.3). Explorer and Room List have their own search boxes.
+
 Above the map: **🏷 Departments · ⧉ Merge · ▦ Split · ⎘ Clone · ✎ Rename · 📍 Grid · ▤ Room details**, and two pickers — **Room type** and **Task** — that fade every room that does not match, so you can see, say, all the Exam Rooms on a floor. With either picker set, **☰ List these N rooms** opens the Room List on exactly those rooms (same building, floor, room type and task), ready to edit.
 
 **📍 Grid** (starts off; the device remembers) draws the floor's lettered squares over the map — dashed lines, each square named in its top-left corner (A1, B1…). They are the same squares the Room List's **Where** column names (6.2), so "the corridor in A3–D4" can be found on the map. The grid never blocks a tap.
@@ -515,6 +517,7 @@ Build a route a person can walk: start at one end of a wing and tap neighbours i
 
 ### 9.3 The Map tab
 
+- **🔎 Find a room** — the same box as Max Space's map (6.3): type a room number, tap the match, the map goes to it and marks it with a 📍. When no schedule is being edited its panel opens too; while one is being edited the room only gets the pin (it is not put on the schedule — tap it for that).
 - Filters: **Schedule**, **Coverage** (*Unscheduled rooms · Has unscheduled tasks · Fully scheduled*), **Shift**, **Room type**, **Task**, and **🏛 Dept outlines**.
 - Room colors: the schedule's color; grey-blue = **Unscheduled**; a solid dark-grey block = **Not cleaned by EVS** (5.2); stripes = on two schedules; **⚠** = something this room needs is not scheduled.
 - **Rooms show** (a picker): what each room says on this map — **Room number** (as always), **Room type**, or **Room name**. The device remembers it. Words are fitted to the room: smaller letters, then two lines, then cut short with "…". A room with no type (or no name) shows its number. Max Space's map always shows room numbers. If the map shows words where you expect numbers, look at this picker.
@@ -865,6 +868,7 @@ A change of only the part after `#` does not reload the page; reload if you need
 - Rooms on a map: `g.proom path` (in list order). The selected room's group has class `sel`.
 - The room side panel: `aside.pro-side`. Dialogs: `.pro-modal`. The building chooser: `.bcard`.
 - The box being dragged in Departments: `rect.selbox`. Merge bar: `.mergebar`. The Room List's Where cell: `td.c-where` (square in `.wheresq`, neighbours in `.wherenear`, everything in its `aria-label`); the map's squares: `g.wheregrid` (one `text` per square). The Room List's merge: bar `.listmerge`, tick boxes in `td.c-pick` (the room that stays has `.staytag`), rows `tr.picked`, rows that did not touch `tr.apart`. Split bar: `.splitbar` (it is also a `.mergebar`); while a room is in squares each square is a `g.proom.tile` and the rooms already made carry a label-only `g.proom.ghost`. Rename panel: `.renamepanel`. Rover: `.rover`. Print preview: `.printwrap` with pages `.printpage`.
+- Find a room: the box is `.roomfinder input.rfbox` (fill it), matches are `.rfhits button.rfhit` (first is the best match), "no room" messages are `.rfnone`; the pin on the map is `g.mapmarker.found`. To reach a room by script: fill the box, click the first `.rfhit`, then the room's group has class `sel`.
 - Buttons are best found by their visible words, exactly as written in this guide.
 - The map is an SVG that zooms and pans; to tap a room, use the room path's on-screen box, not plan coordinates.
 
