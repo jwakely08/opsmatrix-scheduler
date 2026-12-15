@@ -23,6 +23,7 @@ import {
 import { hasGeneralClean, taskRounds } from "./rules";
 import { useCan } from "./roleContext";
 import { RoomTypeOptions } from "./RoomTypeOptions";
+import { typeBreakdown } from "./bulkRoomType";
 import { DeptSelect, FixtureSelect, LazySelect, VacuumDaysSelect } from "./fieldSelects";
 import { whereOf, shapesKey, readWhereList, writeWhere, WHERE_LIST_KEY, type RoomWhere } from "./whereOnFloor";
 import { cantListMerge } from "./listMerge";
@@ -592,7 +593,14 @@ export interface ListMergeTools {
   undo: (() => { ok: boolean; text: string }) | null;
 }
 
-export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTaken, merge }: {
+/** ⇄ Change room type — the Room List's mass change (bulkRoomType.ts): every listed room takes one type */
+export interface ListRetypeTools {
+  run: (ids: string[], typeId: string) => { ok: boolean; text: string };
+  /** put the last mass change back — null when there is none, or something has changed since */
+  undo: (() => { ok: boolean; text: string }) | null;
+}
+
+export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTaken, merge, retype }: {
   data: ClassicData;
   rules: Rules;
   commit: (mut: (d: ClassicData) => void) => void;
@@ -602,9 +610,21 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
   onPresetTaken?: () => void;
   /** ⧉ Merge rooms — given only to a login that may merge */
   merge?: ListMergeTools | null;
+  /** ⇄ Change room type — given only to a login that may edit rooms */
+  retype?: ListRetypeTools | null;
 }) {
   const spaces = data.v7.spaces ?? [];
   const [f, setF] = useState<RoomListFilters>(() => ({ ...NO_FILTERS, ...(preset ?? {}) }));
+  // ⇄ Change room type (Josh, 2026-12-15: "on first floor, change all exam rooms to Exam Room 5X, and
+  // then do it again for a different room type"): filter the list to the rooms wanted, pick the type,
+  // and every listed room takes it — one save, one Undo
+  const [retypeOn, setRetypeOn] = useState(false);
+  const [toType, setToType] = useState("");
+  const [retypeSaid, setRetypeSaid] = useState<{ ok: boolean; text: string } | null>(null);
+  // the list (filters + search) as it was when the last change was made: until it changes, the bar
+  // says what happened and how to do the next room type, instead of offering the same rooms again
+  const [doneKey, setDoneKey] = useState<string | null>(null);
+  const stopRetype = () => { setRetypeOn(false); setToType(""); setRetypeSaid(null); setDoneKey(null); };
   const [q, setQ] = useState("");
   const mayEdit = useCan("rooms");
   // ⧉ Merge rooms (Josh, 2026-12-15): tick the room that stays, then each room to add to it — the
@@ -646,6 +666,11 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
   const byId = new Map(spaces.map((sp) => [sp.id, sp]));
   const rows = ids.map((id) => byId.get(id)).filter((sp): sp is ClassicSpace => Boolean(sp));
   const sqft = rows.reduce((a, sp) => a + (Number(sp.squareFeet) || 0), 0);
+  const listKey = fKey + "|" + q;
+  // a new list is a new question: the last change's message goes (↶ Undo stays while it can)
+  useEffect(() => {
+    if (doneKey !== null && doneKey !== listKey) { setDoneKey(null); setRetypeSaid(null); }
+  }, [listKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sel = (label: string, key: keyof RoomListFilters, values: string[], blank = false) => (
     <label className="psel">
@@ -709,12 +734,77 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
             {" "}
             <button className={"pbtn small" + (mergeOn ? " primary" : "")} aria-pressed={mergeOn}
               aria-label="Merge rooms from this list: tick the room that stays, then each room to add to it"
-              onClick={() => (mergeOn ? stopMerge() : setMergeOn(true))}>
+              onClick={() => { if (mergeOn) stopMerge(); else { stopRetype(); setMergeOn(true); } }}>
               ⧉ Merge rooms
             </button>
           </>
         )}
+        {retype && (
+          <>
+            {" "}
+            <button className={"pbtn small" + (retypeOn ? " primary" : "")} aria-pressed={retypeOn}
+              aria-label="Change the room type of every room in this list at once"
+              onClick={() => { if (retypeOn) stopRetype(); else { stopMerge(); setRetypeOn(true); } }}>
+              ⇄ Change room type
+            </button>
+          </>
+        )}
       </p>
+      {retype && retypeOn && (() => {
+        const n = rows.length;
+        const mix = typeBreakdown(rows);
+        const to = rules.roomTypes.find((rt) => rt.id === toType);
+        const justDone = doneKey === listKey;
+        const ready = Boolean(anyF) && n > 0 && !justDone;
+        return (
+          <div className="listmerge listretype" role="group" aria-label="Change room type">
+            {retypeSaid && <em className={retypeSaid.ok ? "mergeok" : "mergewarn"}>{retypeSaid.ok ? "✓ " : "⚠ "}{retypeSaid.text}</em>}
+            {!anyF && (
+              <span>
+                ⇄ Every room is listed right now. First list only the rooms you want with the filters above — for example{" "}
+                <b>Floor</b> 1 and <b>Room type</b> Exam Room. Then pick their new room type here.
+              </span>
+            )}
+            {Boolean(anyF) && !n && <span>⇄ No rooms are listed. Change the filters above.</span>}
+            {justDone && (
+              <span>
+                ⇄ To change another room type, pick it in the <b>Room type</b> filter above (or another floor) — the list
+                changes, and you can do it again here.
+              </span>
+            )}
+            {ready && (
+              <span>
+                ⇄ Change the room type of <b>all {fmt(n)} room{n === 1 ? "" : "s"} in this list</b> — now:{" "}
+                {mix.slice(0, 4).map((m) => `${fmt(m.count)} ${m.label}`).join(" · ")}{mix.length > 4 ? ` · and ${mix.length - 4} more types` : ""}.
+                {mix.length > 1 && <b className="mergewarn"> ⚠ More than one room type is listed — add the Room type filter above if you only want one of them.</b>}
+              </span>
+            )}
+            {ready && (
+              <label className="psel">
+                <span>Change them to</span>
+                <select aria-label="New room type for the listed rooms" value={toType}
+                  onChange={(e) => { setToType(e.target.value); setRetypeSaid(null); }}>
+                  <option value="">— pick the new room type —</option>
+                  <RoomTypeOptions rules={rules} withFrequency />
+                </select>
+              </label>
+            )}
+            {ready && to && (
+              <button className="pbtn small primary" onClick={() => {
+                const res = retype.run(rows.map((sp) => sp.id), to.id);
+                setRetypeSaid(res);
+                if (res.ok) { setToType(""); setDoneKey(listKey); }
+              }}>
+                ✓ Change {fmt(n)} room{n === 1 ? "" : "s"} to {to.label}
+              </button>
+            )}
+            {retype.undo && (
+              <button className="pbtn small" onClick={() => { setRetypeSaid(retype.undo!()); setDoneKey(null); }}>↶ Undo the last change</button>
+            )}
+            <button className="pbtn small" onClick={stopRetype}>Done</button>
+          </div>
+        );
+      })()}
       {merge && mergeOn && (() => {
         const all = new Map(spaces.map((sp) => [sp.id, sp]));
         const picked = ticked.map((id) => all.get(id)).filter((sp): sp is ClassicSpace => Boolean(sp));
