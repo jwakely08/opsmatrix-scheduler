@@ -77,6 +77,14 @@ export interface DocRound {
   rows: DocRow[];
   /** set for a time outside this schedule's shift hours: done straight after the rooms instead */
   offHours?: boolean;
+  /** a round at a set time: the time it is set for ("1:00 PM") */
+  setFor?: string;
+  /**
+   * minutes it starts AFTER its set time, because the stop before it was still going — a room is
+   * never cut short (Josh, 2026-12-15: "let them finish that task… if it goes three minutes past
+   * 1 PM, then it's set to start at 1:03 PM"). `startTime` is the real start.
+   */
+  lateBy?: number;
 }
 
 export interface DocBreak {
@@ -499,7 +507,7 @@ export function buildScheduleDoc(
 
   const rounds: DocRound[] = [];
   /** run one round, starting no earlier than `at`: its heading, then a stop in each room, breaks between */
-  const runRound = (sl: Slot, at: number, offHours = false): number => {
+  const runRound = (sl: Slot, at: number, offHours = false, due: number | null = null): number => {
     // breaks due before the round still print at their proper times, ahead of it
     takeBreaksDue(false, at);
     clock = Math.max(clock, at);
@@ -510,7 +518,10 @@ export function buildScheduleDoc(
       note: offHours ? "outside this shift's hours, so it is done after the rooms"
         : sl.spec.at === "start" ? "through your rooms before the cleaning starts" : "back through your rooms",
       startTime: formatClock(clock), endTime: "", minutes: sl.visits.reduce((a, v) => a + v.minutes, 0), rows: [],
-      ...(offHours ? { offHours: true } : {})
+      ...(offHours ? { offHours: true } : {}),
+      ...(due !== null ? { setFor: formatClock(due) } : {}),
+      // the stop before it ran past the set time: the round starts when that stop ends
+      ...(due !== null && begun > due ? { lateBy: begun - due } : {})
     };
     timeline.push({ kind: "round", round: head });
     for (const v of sl.visits) {
@@ -544,7 +555,8 @@ export function buildScheduleDoc(
   for (const st of stops) {
     takeBreaksDue();
     while (timed.length && timed[0].due !== null && clock >= timed[0].due) {
-      runRound(timed.shift()!.slot, clock);
+      const t = timed.shift()!;
+      runRound(t.slot, clock, false, t.due);
       takeBreaksDue();
     }
     const { sp, cov, now } = st;
@@ -580,7 +592,7 @@ export function buildScheduleDoc(
   // ── the timed rounds still to come: one set for a time outside this shift's hours is done now,
   // straight after the rooms (it is never dropped); the rest wait for their own time
   for (const t of timed.filter((x) => x.due === null)) runRound(t.slot, clock, true);
-  for (const t of timed.filter((x) => x.due !== null)) runRound(t.slot, t.due!);
+  for (const t of timed.filter((x) => x.due !== null)) runRound(t.slot, t.due!, false, t.due);
   // when the end-of-day round begins — the ongoing duties' window closes there
   let roundStart: number | null = null;
 

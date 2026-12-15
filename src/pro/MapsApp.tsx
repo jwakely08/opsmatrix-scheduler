@@ -2287,7 +2287,9 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
                         ? "this time is outside the schedule's shift hours, so the round is done straight after the rooms. Change the time in Scope → Space tasks, or the shift on this schedule."
                         : rd.at === "start" ? "through these rooms before the cleaning starts."
                         : rd.at === "end" ? "back through these rooms after all the rooms are done, timed to finish as the shift ends."
-                        : "the room-by-room run stops for it at this time, then carries on."}
+                        : rd.lateBy
+                          ? `set for ${rd.setFor}. The stop before it runs ${rd.lateBy} min past that, so the round starts at ${rd.startTime} — a room is always finished first, never cut short. Then the run carries on.`
+                          : "the room-by-room run stops for it at this time, then carries on."}
                     </p>
                     {rd.rows.map((r) => (
                       <div key={"round-" + rd.key + "-" + r.spaceId} className="schedroom round">
