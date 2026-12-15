@@ -119,7 +119,7 @@
 }
 .pdutyrow .c-ord { color: #8a6508; font-size: 9pt; }
 .pdutyrow .c-type { color: #7a5c07; }
-/* ↻ the end-of-day round: back through the rooms after every one is done */
+/* ↻ a round (start of shift · a set time · end of day): its own pass through the rooms */
 .pround td {
   background: #e6f4f1 !important; border-top: 1.5px solid #1a7a7a; border-bottom: 1.5px solid #1a7a7a;
   text-align: center; font-weight: 700; letter-spacing: .09em; font-size: 8.6pt; color: #145f5f; padding: 6px;

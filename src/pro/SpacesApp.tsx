@@ -20,7 +20,7 @@ import {
   autoTasksFor, tasksAfterFloorChange, typeIdFromLabel, typeIdFromLabelStrict, requiredTasks, isCarpet,
   spaceCleanability, includedTasksFor, type Rules
 } from "./rules";
-import { hasGeneralClean } from "./rules";
+import { hasGeneralClean, taskRounds } from "./rules";
 import { useCan } from "./roleContext";
 import { RoomTypeOptions } from "./RoomTypeOptions";
 import { DeptSelect, FixtureSelect, LazySelect, VacuumDaysSelect } from "./fieldSelects";
@@ -237,12 +237,12 @@ export function RoomEditor({ data, rules, space, onClose, commit }: {
               return (
                 <button key={t.id} className={"ptask" + (on ? " on" : "")}
                   onClick={() => set({ spaceTasks: on ? req.filter((x) => x !== t.id) : [...req, t.id] })}>
-                  {t.floorCare ? "🧽 " : ""}{t.label}{t.when === "end-of-day" ? " ↻" : ""}{auto ? " •" : ""}
+                  {t.floorCare ? "🧽 " : ""}{t.label}{taskRounds(t).length ? " ↻" : ""}{auto ? " •" : ""}
                 </button>
               );
             })}
           </div>
-          <small>• = automatic for this room type or floor type. ↻ = done on the end-of-day round, after all the rooms. Who does each task is decided in Max Schedules.</small>
+          <small>• = automatic for this room type or floor type. ↻ = done on a round (start of shift, a set time or end of day) instead of with the room's clean. Who does each task is decided in Max Schedules.</small>
         </div>
 
         <label className="pfield">Notes <small>show wherever this room appears — including while scheduling</small>

@@ -42,11 +42,90 @@ export interface TaskRule {
    * task and the schedule still covers it — only the printed running order moves it.
    */
   when?: TaskWhen;
+  /**
+   * ROUNDS (Josh, 2026-12-15: patient rooms get "an initial trash pull right away, before they
+   * actually do the cleaning… and then another refresh later on" — "at a specific time or at the
+   * beginning or end of shift"): the task is NOT done with the room's own clean but on each round
+   * listed here — one separate visit per round, each counting the task's minutes again. Absent or
+   * empty = `when` decides (an old "end-of-day" task is one round at the end). Read with
+   * `taskRounds`, written with `setTaskRounds` — never directly.
+   */
+  rounds?: TaskRound[];
   builtIn?: boolean;
 }
 
 /** when in the shift a task is done: with the room's clean (the default) or on the end-of-day round */
 export type TaskWhen = "with-room" | "end-of-day";
+
+/**
+ * One round a task is done on: before the cleaning starts, at a set clock time (24h "HH:MM" — it
+ * takes its place in the day AT that time, and the rooms carry on after it), or after every room,
+ * finishing as the shift ends.
+ */
+export interface TaskRound { at: "start" | "time" | "end"; time?: string }
+
+/** "13:00" / "1:00" → "13:00" / "01:00"; anything unusable → null */
+function roundTime(v: unknown): string | null {
+  const m = /^\s*(\d{1,2}):(\d{2})\s*$/.exec(String(v ?? ""));
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return null;
+  return `${m[1].padStart(2, "0")}:${m[2]}`;
+}
+
+/** a round's identity: "start", "end", or "t:13:00" — rounds with the same key are the same round */
+export function roundKey(r: TaskRound): string {
+  return r.at === "time" ? `t:${r.time}` : r.at;
+}
+
+/** the rounds in the order a day runs: start, the set times by the clock, end — each once */
+export function tidyRounds(list: unknown): TaskRound[] {
+  const out = new Map<string, TaskRound>();
+  for (const r of Array.isArray(list) ? list as TaskRound[] : []) {
+    if (r?.at === "start" || r?.at === "end") out.set(r.at, { at: r.at });
+    else if (r?.at === "time") { const t = roundTime(r.time); if (t) out.set(`t:${t}`, { at: "time", time: t }); }
+  }
+  const rank = (r: TaskRound) => (r.at === "start" ? "0" : r.at === "end" ? "2" : "1" + r.time);
+  return [...out.values()].sort((a, b) => rank(a).localeCompare(rank(b)));
+}
+
+/** the rounds a task is done on — [] = with the room's own clean. Floor care is never on a round. */
+export function taskRounds(t: TaskRule | undefined | null): TaskRound[] {
+  if (!t || t.floorCare) return [];
+  const own = tidyRounds(t.rounds);
+  if (own.length) return own;
+  return t.when === "end-of-day" ? [{ at: "end" }] : [];
+}
+
+/**
+ * Put a task on these rounds (none = back with the room's own clean). `when` is kept in step, so
+ * a copy of the app that has not updated yet still treats the task as a return visit.
+ */
+export function setTaskRounds(t: TaskRule, rounds: TaskRound[]): void {
+  const list = tidyRounds(rounds);
+  if (list.length) { t.rounds = list; t.when = "end-of-day"; }
+  else { delete t.rounds; delete t.when; }
+}
+
+/** "Start-of-shift round" · "1:00 PM round" · "End-of-day round" */
+export function roundLabel(r: TaskRound): string {
+  if (r.at === "start") return "Start-of-shift round";
+  if (r.at === "end") return "End-of-day round";
+  return `${clock12(r.time ?? "00:00")} round`;
+}
+
+/** the same, short, for a chip: "Start of shift" · "1:00 PM" · "End of day" */
+export function roundShort(r: TaskRound): string {
+  return r.at === "start" ? "Start of shift" : r.at === "end" ? "End of day" : clock12(r.time ?? "00:00");
+}
+
+/** one visit's minutes for a task in a room of `sqft`: its rate at that size, or its flat minutes */
+export function taskVisitMinutes(t: TaskRule, sqft: number): number {
+  return t.sqftPerMin ? (Number(sqft) || 0) / t.sqftPerMin : Number(t.flatMin) || 0;
+}
+
+/** how many times a day the task is done in a room: once per round it is on, else once */
+export function taskVisits(t: TaskRule | undefined | null): number {
+  return Math.max(1, taskRounds(t).length);
+}
 
 /** the three floor types a room can have, as a task's floor trigger names them */
 export type FloorKind = "carpet" | "hard-finished" | "hard-unfinished";
@@ -1162,7 +1241,7 @@ export function weeklyMinutes(rules: Rules, space: CleanableSpaceLike): number |
     const f = t ? taskFrequency(t, rt?.id) : undefined;
     if (!t || !f) continue;
     const sqft = Number(space.squareFeet) || 0;
-    own.push({ minutes: t.sqftPerMin ? sqft / t.sqftPerMin : t.flatMin, perWeek: freqPerWeek(f) });
+    own.push({ minutes: taskVisitMinutes(t, sqft) * taskVisits(t), perWeek: freqPerWeek(f) });
   }
   if (!own.length) return per * visits;
   const rest = Math.max(0, per - own.reduce((s, x) => s + x.minutes, 0));
@@ -1224,19 +1303,33 @@ export function isFloorCareTask(rules: Rules, taskId: string): boolean {
   return Boolean(rules.tasks.find((t) => t.id === taskId)?.floorCare);
 }
 
-/** is this task done on the end-of-day round, not with the room's own clean? */
-export function isEndOfDayTask(rules: Rules, taskId: string): boolean {
-  return rules.tasks.find((t) => t.id === taskId)?.when === "end-of-day";
+/** is this task done on a round (start of shift, a set time, end of day), not with the room's own clean? */
+export function isRoundTask(rules: Rules, taskId: string): boolean {
+  return taskRounds(rules.tasks.find((t) => t.id === taskId)).length > 0;
+}
+/** the older name: the end-of-day round was the first round there was */
+export const isEndOfDayTask = isRoundTask;
+
+/**
+ * The room types whose General Clean already covers this task as one of its steps. In a room of
+ * those types the task is part of the clean — it adds nothing of its own and is NOT put on a round —
+ * so Scope says so when a rounds task is one (the fix is a task of its own for the round).
+ */
+export function roundStepTypes(rules: Rules, taskId: string): string[] {
+  if (!isRoundTask(rules, taskId)) return [];
+  return rules.roomTypes.filter((rt) => includedTasksFor(rules, rt.id).includes(taskId)).map((rt) => rt.label);
 }
 
 /**
  * One schedule's tasks in one room, split by WHEN they happen: `now` with the room's own stop,
- * `later` on the return visit in the end-of-day round. Order is kept either side.
+ * `later` on a round — a separate visit (or several). Order is kept either side.
  */
-export function splitEndOfDay(rules: Rules, taskIds: string[]): { now: string[]; later: string[] } {
-  const later = taskIds.filter((id) => isEndOfDayTask(rules, id));
+export function splitRounds(rules: Rules, taskIds: string[]): { now: string[]; later: string[] } {
+  const later = taskIds.filter((id) => isRoundTask(rules, id));
   return { now: taskIds.filter((id) => !later.includes(id)), later };
 }
+/** the older name */
+export const splitEndOfDay = splitRounds;
 
 /**
  * A room's required tasks split by WHO schedules them (Josh's rule,
@@ -1258,6 +1351,8 @@ export interface MinuteOptions {
   tasks?: string[];
   /** include the general-clean base + room-type qualifier (default true) */
   includeBase?: boolean;
+  /** price ONE visit: a task on several rounds counts once, not once per round (a single round's stop) */
+  perVisit?: boolean;
 }
 
 /**
@@ -1301,8 +1396,13 @@ export function computeMinutes(
   for (const tid of taskIds) {
     const t = rules.tasks.find((x) => x.id === tid);
     if (!t) continue;
-    const m = t.sqftPerMin ? sqft / t.sqftPerMin : t.flatMin;
-    lines.push({ label: t.label + (t.sqftPerMin ? ` — 1 min per ${t.sqftPerMin} sq ft` : ` — ${t.flatMin} min`), minutes: m });
+    // a task on rounds is done once per round: each is its own visit and counts its minutes again
+    const visits = opts?.perVisit ? 1 : taskVisits(t);
+    const m = taskVisitMinutes(t, sqft) * visits;
+    lines.push({
+      label: t.label + (t.sqftPerMin ? ` — 1 min per ${t.sqftPerMin} sq ft` : ` — ${t.flatMin} min`) + (visits > 1 ? ` × ${visits} rounds a day` : ""),
+      minutes: m
+    });
   }
   const raw = lines.reduce((s, l) => s + l.minutes, 0);
   return { lines, total: Math.round(raw) };

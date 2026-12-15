@@ -322,6 +322,40 @@ describe("the schedules workbook — the end-of-day round", () => {
   });
 });
 
+describe("the schedules workbook — rounds at the start of the shift and at set times", () => {
+  it("writes every round visit where it falls in the day, named in Visit, each priced once", () => {
+    const d = fixture();
+    const s = createSchedule(d, "EVS 1", "1st Shift", "");
+    s.spaceOrder = ["sp-manual"];
+    s.roomTasks = { "sp-manual": ["general-cleaning", "check"] };
+    const r2 = {
+      ...rules,
+      tasks: [...rules.tasks, {
+        id: "check", label: "Room Check", sqftPerMin: null, flatMin: 2, autoFor: [], addable: true,
+        rounds: [{ at: "start" as const }, { at: "time" as const, time: "13:00" }, { at: "end" as const }]
+      }]
+    };
+    const sheets = new Map(schedulesWorkbookSheets(d, r2).map((x) => [x.name, x.rows]));
+    const stops = sheets.get("Room Stops")!.slice(1);
+    expect(stops.map((r) => [r[2], r[13], r[14], r[15]])).toEqual([
+      [1, "Room Check", 2, "Start-of-shift round"],
+      [1, "Trash Pull + Vacuuming", 5, "Clean"],
+      [1, "Room Check", 2, "1:00 PM round"],
+      [1, "Room Check", 2, "End-of-day round"]
+    ]);
+    // the per-task minutes follow each visit: the round's task once per round, never × 3 on one row
+    const tasks = sheets.get("Task Minutes")!.slice(1);
+    expect(tasks.map((r) => [r[3], r[4]])).toEqual([
+      ["Room Check", 2], ["Trash Pull", 1.7], ["Vacuuming", 3.3], ["Room Check", 2], ["Room Check", 2]
+    ]);
+    // the schedule's own row counts all of it
+    const sched = sheets.get("Schedules")!;
+    expect(sched[1][sched[0].indexOf("Room Minutes")]).toBe(11);
+    // and the client sheet lists the same four stops, the round ones marked ↻
+    expect(clientScheduleRows(d, r2, s).slice(1).map((r) => r[0])).toEqual(["↻ 1", 1, "↻ 1", "↻ 1"]);
+  });
+});
+
 describe("the client schedule sheet (Josh, 2026-11-02: his columns, in schedule order, minutes unreported)", () => {
   const withRound = () => {
     const d = fixture();

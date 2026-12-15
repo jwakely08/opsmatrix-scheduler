@@ -183,7 +183,7 @@ A room **"Needs attention"** (red in Max Space's Map View) when a required detai
 - General Clean is made of **steps** (by default Trash Pull, Mopping on hard floors, Vacuuming on carpet). The steps share the room's one General Clean time; a step that is part of General Clean adds no time of its own. Printed schedules list the steps, never the words "General Clean".
 - **Extras** are tasks outside General Clean (High Dusting, Spot Mopping, Surface Wiping, or anything created in Scope). Each adds its own time.
 - **Floor-care tasks** — Machine Scrubbing, Dust Mopping, Burnishing, Machine Sweeping, Machine Carpet Cleaning (shown with 🧽). These are **only ever scheduled in Max Floor Care**, never on a cleaning schedule.
-- **↻ End-of-day round** — a task marked this way in Scope is done on a return visit after all the rooms.
+- **↻ on a task** — the task is on a **round** (set in Scope): it is done on its own visit — at the start of the shift, at a set time, or at the end of the day — not with the room's own clean.
 - In pickers, **•** means "automatic for this room type or floor type" and **✓ in General Clean** means the task is already covered.
 - To see exactly why a room has its minutes, open it in Max Space → Map View and read **"Why N min"** at the bottom of the panel. It lists every line of the sum.
 
@@ -530,7 +530,7 @@ Lists every room with work nobody is scheduled to do (rooms EVS does not clean a
 - **S M T W T F S** day buttons, **hours**, and a **break schedule** picker — used by the client export.
 - **Cleaned in this order** — the numbered rooms with their tasks and minutes; **↑ ↓** fix a mis-tap.
 - **＋ Add non-space task (discharges…)** — pick the task, then how many. Time multiplies out, qualifiers included (5 discharges × (40 + 5 travel) = 225 minutes).
-- The **↻ end-of-day round** appears as its own block when the schedule has any.
+- Each **↻ round** the schedule makes appears as its own block under the rooms — "↻ Start-of-shift round · 7:00 AM – 7:04 AM · 4 min", "↻ 1:00 PM round …", "↻ End-of-day round …" — listing each room it visits, the task and its minutes. A room row that says **"rounds only — see below"** is visited only on rounds. If a block says the time is **outside the schedule's shift hours**, the round is done straight after the rooms: change the time in Scope, or the shift on the schedule.
 
 ### 9.7 The checkbox above the cards
 
@@ -544,7 +544,7 @@ Lists every room with work nobody is scheduled to do (rooms EVS does not clean a
 
 Opens a preview: *"This is exactly what prints. Two pages: the room list, and your area on the floor plan."*
 
-- **Page 1 — DAILY HOUSEKEEPING SCHEDULE:** shift, hours, date, unit, building; the cleaning procedure (when switched on in Scope); **ROOM CLEANING — IN ORDER** (#, room number, name, type, tasks for this clean, a DONE box); breaks and lunch in their place; the end-of-day round. Footer: "For Internal Use Only".
+- **Page 1 — DAILY HOUSEKEEPING SCHEDULE:** shift, hours, date, unit, building; the cleaning procedure (when switched on in Scope); **ROOM CLEANING — IN ORDER** (#, room number, name, type, tasks for this clean, a DONE box); breaks and lunch in their place; each ↻ round as a band where it falls in the day ("↻ START-OF-SHIFT ROUND — THROUGH YOUR ROOMS BEFORE THE CLEANING STARTS", "↻ 1:00 PM ROUND — BACK THROUGH YOUR ROOMS", "↻ END-OF-DAY ROUND — …") with its rooms under it, numbered ↻ + the room's own stop number. Footer: "For Internal Use Only".
 - **Page 2 — YOUR AREA:** the floor plan with this schedule's rooms highlighted and numbered in order.
 - No employee name and no OpsMatrix branding appear anywhere on the sheet.
 - The bar has the proprietary checkbox, **🖨 Print**, and **⬇ Save as PDF**. Save as PDF builds the file; a second button then appears — **📤 Print or save the PDF** on an iPad (the share sheet: Print, Save to Files, AirDrop, Mail) or **⬇ Download the PDF** on a computer. The two taps are on purpose.
@@ -553,7 +553,7 @@ Opens a preview: *"This is exactly what prints. Two pages: the room list, and yo
 
 ### 10.2 ⬇ Client schedule export
 
-Downloads **"<number name> — client schedule.xlsx"**: one row per stop in cleaning order — Stop #, Room Number, Room Name, Room Type, Square Feet, Cleaning Tasks, Priority, Est. Minutes, Schedule #, Schedule, Shift, Hours, Building, Floor, Department — then the end-of-day round's return visits.
+Downloads **"<number name> — client schedule.xlsx"**: one row per stop in cleaning order — Stop #, Room Number, Room Name, Room Type, Square Feet, Cleaning Tasks, Priority, Est. Minutes, Schedule #, Schedule, Shift, Hours, Building, Floor, Department. Round visits are listed where they fall in the day, with **↻** before the stop number.
 
 ### 10.3 Client templates
 
@@ -613,7 +613,11 @@ From top to bottom:
    - **Check the numbers** — a line such as "3 rooms of this type · typical 142 sq ft → 4 min · sizes 72–420 sq ft …" and a list of rooms whose size or time does not fit the rest. Use it to find mistakes.
    - **Duplicate type** copies a type to make a variant. **✕** deletes it.
    - **Add room type** at the bottom.
-4. **Space tasks (Cleaning · Floor care)** — each task's rate (minutes per square feet, or flat minutes), **Floor care only**, **Automatic on every room with** [Carpet / Hard floor — finished / Hard floor — unfinished] **except** [room types], **how often**, and **↻ End-of-day round**. **Create space task** adds one.
+4. **Space tasks (Cleaning · Floor care)** — each task's rate (minutes per square feet, or flat minutes), **Floor care only**, **Automatic on every room with** [Carpet / Hard floor — finished / Hard floor — unfinished] **except** [room types], **how often**, and **↻ Rounds**. **Create space task** adds one.
+   - **↻ Rounds** decides WHEN the task is done. Nothing picked = with the room's own clean. Pick **Start of shift**, **End of day**, or enter a clock time and tap **＋ Add a time** (as many times as needed; **✕** on a time chip removes it) and the task becomes its own visit on each round picked — a start-of-shift pass through the rooms before the cleaning starts, a pass at the set time, a pass that finishes as the shift ends. **Each round counts the task's minutes again** (a 2-minute task on three rounds = 6 minutes a day for that room). A round at a set time goes into the schedule AT that time: the room-by-room run stops for it between two rooms, then carries on.
+   - A rounds task is never also done with the room's clean. For "trash pulled first thing, then the clean, then a refresh at 1:00", make separate tasks — "Initial trash pull" (Start of shift), "Refresh" (1:00 PM) — give each its minutes, and put them on the rooms like any other task.
+   - **⚠ "… is also a step of the General Clean for N room types"** under the picker means: in those rooms the task is part of the clean and is NOT put on a round. Make a task of its own for the round.
+   - Tap **Save changes** under the section, as for every Scope section.
 5. **Non-space tasks** — work that is not a room (Discharges, Day Porter, Cart Setup, Cart Teardown): minutes each, **＋ qualifier…**, and when it happens (*Any time · Start of shift · End of shift*). **Create non-space task**.
 6. **Non-space task qualifiers** — add-ons per occurrence. **Travel time** (5 minutes) is built in. **Add qualifier**.
 7. **Cleaning procedure** — the numbered steps printed above the room list, with **Print the procedure on schedules**, ↑ ↓ and **Add step**. The built-in steps are an example and print labeled as one.
@@ -736,6 +740,14 @@ Map View → **🏷 Departments** → tap the rooms → name and color → **✓
 7. Add non-space tasks (discharges, cart setup) on each card where Josh wants them.
 8. Report each schedule: number, name, rooms, minutes of minutes.
 
+### E2. Put a task on rounds (Admin)
+
+1. **Scope → Space tasks.** In the box at the bottom type the task's name ("Initial trash pull") and its minutes (**or flat min**, or 1 min per N sq ft).
+2. On the **↻ Rounds** line tap **Start of shift** and/or **End of day**, and/or enter a time and tap **＋ Add a time**. The line underneath says what was picked.
+3. **Create space task**, then **Save changes** under the section.
+4. Put the task on the rooms the usual way: make it automatic for a room type in Scope → Room types (**＋ extra…**), or add it to single rooms in the room's side panel; then make sure a schedule covers it (Max Schedules → Map).
+5. Check the schedule card (Max Schedules → Schedules): the round appears as its own ↻ block with its start and end time, and the card's minutes include it. Report the card's "N m of M m" before and after.
+
 ### F. Print or save schedules
 
 Schedules tab → **🖨 Print schedule** → check the proprietary box is as Josh wants → **⬇ Save as PDF** → **📤 Print or save the PDF** / **⬇ Download the PDF**. Repeat per schedule. Report the file names.
@@ -767,6 +779,8 @@ Before leaving signal: pill says **☁ Saved to your organization** and, opened,
 | 🧽 "Waiting on a Max Floor Care schedule: …" | Floor-care work is not booked. | Build it in Max Floor Care. |
 | "A and B don't share a wall on this map, so they can't be drawn as one shape." (or "Another room sits between A and B…") + **⧉ Merge anyway** | The two rooms cannot be drawn as one outline. | Merge anyway only if they are truly one space. |
 | "Room 490 doesn't touch Room C401 (or any of the other ticked rooms) on the floor map, so nothing was merged." (Room List) | A ticked room is not next to the others on the map. Nothing was merged. | Untick the rooms named and merge again; if they truly are one space, merge them on the Map View. |
+| "↻ … round — this time is outside the schedule's shift hours, so the round is done straight after the rooms." (schedule card) | A task has a round at a clock time the schedule's shift does not cover. Nothing is lost; the round is done after the rooms. | Tell Josh. The time is changed in Scope → Space tasks, or the schedule moved to the right shift. |
+| "⚠ Trash Pull is also a step of the General Clean for N room types …" (Scope) | A task put on a round is already part of those room types' clean; there it stays with the clean. | Create a separate task for the round ("Initial trash pull") instead. |
 | "This device couldn't save the merge (it's out of storage space), so nothing changed." | The device is full. | Stop. Tell Josh; nothing was half-done. |
 | "This room was merged before merges were remembered — to divide it, use ▦ Split." | The merge is older than 2026-12-10. | Use ▦ Split (6.6a) to cut it where the rooms were. |
 | "What's left stays Room 501 … it is in 2 pieces, so Room 501B … is made too" | The new rooms cut the room in two. | Fine if intended (a corridor through the middle); otherwise ✕ the chip and pick again. |

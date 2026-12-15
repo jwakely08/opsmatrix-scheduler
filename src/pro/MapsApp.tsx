@@ -74,12 +74,12 @@ import { collectWorkspace, applyWorkspace, backupFilename } from "./workspaceSto
 import {
   loadRules, saveRules, defaultRules, requiredTasks, autoTasksFor, autoTasksForSpace, tasksAfterFloorChange,
   taskSourceLabel, FLOOR_KINDS, typeIdFromLabel, isCarpet, spaceCleanability, splitRequiredTasks, isFloorCareTask,
-  isEndOfDayTask, splitEndOfDay, hasGeneralClean, nonSpaceOccurrenceMinutes, FREQUENCIES, ISSA_CATEGORIES, DEFAULT_INCLUDED_TASKS, RATE_UNITS, computeMinutes,
+  isRoundTask, splitRounds, taskRounds, setTaskRounds, roundKey, roundShort, roundStepTypes, hasGeneralClean, nonSpaceOccurrenceMinutes, FREQUENCIES, ISSA_CATEGORIES, DEFAULT_INCLUDED_TASKS, RATE_UNITS, computeMinutes,
   gcFormula, gcMinutesFor, gcBreakdown, generalCleanChoices, followsAccountGeneralClean, rateFromUnit, rateInUnit, includedTasksFor, includedConflicts, rawSpaceTasks,
   issaSourceLabel, categoryFor, resetToIssa, typeIdFromLabelStrict, RULES_KEY, exampleProcedure,
   PRELOAD_ID, SHIFT_NAMES, breaksForShift, renamedTypeLabel,
   type Rules, type RoomTypeRule, type GcMethod, type GcFormula, type RateUnit,
-  type DutyPosition, type ProcedureStep
+  type DutyPosition, type ProcedureStep, type TaskRule, type TaskRound
 } from "./rules";
 import { RoomTypeOptions } from "./RoomTypeOptions";
 import { groupRoomTypes, orderedRoomTypes } from "./approvedTypes";
@@ -1633,8 +1633,8 @@ function ScheduleRoomSidebar({ space, data, rules, schedules, onClose, onEditSpa
   const freq = rules.roomTypes.find((r) => r.id === typeIdFromLabel(rules, space.roomType ?? ""))?.frequency;
   const [addOpen, setAddOpen] = useState(false);
   const notes = notesForSpace(data, space);
-  // ↻ = done on the end-of-day round, after all the rooms (set per task in Scope)
-  const taskLabelOf = (t: string) => (rules.tasks.find((x) => x.id === t)?.label ?? t) + (isEndOfDayTask(rules, t) ? " ↻" : "");
+  // ↻ = done on a round — its own visit, apart from the room's clean (set per task in Scope)
+  const taskLabelOf = (t: string) => (rules.tasks.find((x) => x.id === t)?.label ?? t) + (isRoundTask(rules, t) ? " ↻" : "");
   // a type timed by its tasks alone (a corridor) has no General Clean to show or to take
   const gc = hasGeneralClean(rules, space);
   const unClean = un.tasks.filter((t) => !isFloorCareTask(rules, t));
@@ -1724,8 +1724,8 @@ function ScheduleRoomSidebar({ space, data, rules, schedules, onClose, onEditSpa
             🧽 Waiting on a <a className="plink" href="./maps.html#floorcare">Max Floor Care</a> schedule: {unFc.map(taskLabelOf).join(", ")}
           </small>
         )}
-        {req.some((t) => isEndOfDayTask(rules, t)) && (
-          <small className="pnote">↻ = done on the end-of-day round — a return visit after all the rooms, printed at the end of the running order.</small>
+        {req.some((t) => isRoundTask(rules, t)) && (
+          <small className="pnote">↻ = done on a round — its own visit at the start of the shift, at a set time or at the end of the day, printed where it falls in the running order.</small>
         )}
       </div>
 
@@ -2033,12 +2033,12 @@ function SpaceSidebar({ space, rules, deptOptions, onClose, onChange, onOpenEdit
             return (
               <button key={t.id} className={"ptask" + (on ? " on" : "") + (t.floorCare ? " fc" : "")}
                 onClick={() => set({ spaceTasks: on ? req.filter((x) => x !== t.id) : [...req, t.id] })}>
-                {t.label}{t.when === "end-of-day" ? " ↻" : ""}{auto ? " •" : ""}
+                {t.label}{taskRounds(t).length ? " ↻" : ""}{auto ? " •" : ""}
               </button>
             );
           })}
         </div>
-        <small>• = automatic for this room type or floor type. ↻ = done on the end-of-day round, after all the rooms. Who does each task is decided on the Map tab — different tasks can go to different schedules.</small>
+        <small>• = automatic for this room type or floor type. ↻ = done on a round (start of shift, a set time or end of day) instead of with the room's clean. Who does each task is decided on the Map tab — different tasks can go to different schedules.</small>
       </div>
 
       {/* why these minutes (Josh, 2026-11-02): the engine's own lines, floor care told apart */}
@@ -2253,8 +2253,8 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
                   : null;
                 const c = coverageForSpace(data, sp.id).find((x) => x.scheduleId === s.id);
                 if (!c && !routeStops) return null;
-                // a task timed for the end-of-day round is done on the return visit (listed below), not here
-                const split = c ? splitEndOfDay(rules, c.tasks) : { now: [], later: [] };
+                // a task on a round is done on the round's own visit (listed below), not here
+                const split = c ? splitRounds(rules, c.tasks) : { now: [], later: [] };
                 return (
                   <div key={sp.id} className="schedroom">
                     <span className="ordnum">{i + 1}</span>
@@ -2262,7 +2262,7 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
                     <span>{routeStops
                       ? (s.sanitationId ? "Collection stop" : "Porter pass")
                       : [c!.primary && hasGeneralClean(rules, sp) ? "General Clean" : "", ...split.now.map((t) => rules.tasks.find((x) => x.id === t)?.label ?? t)].filter(Boolean).join(" + ")
-                        || (split.later.length ? "end-of-day round only — see below" : "no tasks picked yet")}</span>
+                        || (split.later.length ? "rounds only — see below" : "no tasks picked yet")}</span>
                     <em>{routeStops ? Math.round(Number(routeStops[sp.id]) || 0) : coverageMinutes(rules, sp, { ...c!, tasks: split.now })}m</em>
                     {!routeStops && (
                       <span className="ordmove">
@@ -2276,32 +2276,29 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
                 );
               })}
               {!s.routeOnly && (() => {
-                // ↻ the end-of-day round: every return visit this schedule makes, in the day's order
-                const visits = members.flatMap((sp) => {
-                  const c = coverageForSpace(data, sp.id).find((x) => x.scheduleId === s.id);
-                  if (!c) return [];
-                  const { now, later } = splitEndOfDay(rules, c.tasks);
-                  if (!later.length) return [];
-                  const mins = coverageMinutes(rules, sp, c) - coverageMinutes(rules, sp, { ...c, tasks: now });
-                  return [{ sp, later, mins }];
-                });
-                if (!visits.length) return null;
-                return (
-                  <div className="schedround">
+                // ↻ the rounds: every visit each round makes, with the times the printed sheet gives them
+                const rounds = buildScheduleDoc(data, rules, s).rounds;
+                if (!rounds.length) return null;
+                return rounds.map((rd) => (
+                  <div className="schedround" key={"round-" + rd.key}>
                     <p className="pnote">
-                      ↻ <b>End-of-day round</b> — back through these rooms after all the rooms are done, timed to finish as the
-                      shift ends. Which tasks wait for the round is set per task in Scope → Space tasks.
+                      ↻ <b>{rd.label}</b> · {rd.startTime} – {rd.endTime} · {rd.minutes} min —{" "}
+                      {rd.offHours
+                        ? "this time is outside the schedule's shift hours, so the round is done straight after the rooms. Change the time in Scope → Space tasks, or the shift on this schedule."
+                        : rd.at === "start" ? "through these rooms before the cleaning starts."
+                        : rd.at === "end" ? "back through these rooms after all the rooms are done, timed to finish as the shift ends."
+                        : "the room-by-room run stops for it at this time, then carries on."}
                     </p>
-                    {visits.map(({ sp, later, mins }) => (
-                      <div key={"round-" + sp.id} className="schedroom round">
+                    {rd.rows.map((r) => (
+                      <div key={"round-" + rd.key + "-" + r.spaceId} className="schedroom round">
                         <span className="ordnum">↻</span>
-                        <b>{sp.roomNumber}</b>
-                        <span>{later.map((t) => rules.tasks.find((x) => x.id === t)?.label ?? t).join(" + ")}</span>
-                        <em>{mins}m</em>
+                        <b>{r.roomNumber}</b>
+                        <span>{r.tasks.join(" + ")}</span>
+                        <em>{r.minutes}m</em>
                       </div>
                     ))}
                   </div>
-                );
+                ));
               })()}
               {ns.map((t) => {
                 const counted = Number(t.count) > 0 && Number(t.minutesPer) > 0;
@@ -2528,6 +2525,61 @@ function RoomsScheduleTab({ data, rules, schedules, commit, onNewSchedule }: {
  * Per-schedule break control. The account's breaks are the starting point;
  * this is where one crew's lunch moves without disturbing anyone else's.
  */
+/**
+ * WHEN a space task happens (Scope → Space tasks). Nothing picked = with the room's own clean.
+ * Pick rounds and the task becomes its own visit on each one: at the start of the shift, at a set
+ * time, at the end of the day (Josh, 2026-12-15: "multiple options where we can add in a specific
+ * time or at the beginning or end of shift"). No hover text anywhere — the line underneath says it.
+ */
+function RoundsPicker({ name, rounds, onChange, stepOf }: {
+  name: string; rounds: TaskRound[]; onChange: (next: TaskRound[]) => void;
+  /** room types whose General Clean already has this task as a step — there it is not put on a round */
+  stepOf?: string[];
+}) {
+  const [time, setTime] = useState("");
+  const has = (at: "start" | "end") => rounds.some((r) => r.at === at);
+  const toggle = (at: "start" | "end") => onChange(has(at) ? rounds.filter((r) => r.at !== at) : [...rounds, { at }]);
+  const times = rounds.filter((r) => r.at === "time");
+  return (
+    <span className="proundpick">
+      <span className="proundlab">↻ Rounds</span>
+      <button type="button" className={"ptask sm" + (has("start") ? " on" : "")} aria-pressed={has("start")}
+        aria-label={`${name}: start-of-shift round`} onClick={() => toggle("start")}>
+        Start of shift
+      </button>
+      {times.map((r) => (
+        <span key={roundKey(r)} className="ptask sm on proundtime">
+          {roundShort(r)}
+          <button type="button" aria-label={`Take the ${roundShort(r)} round off ${name}`}
+            onClick={() => onChange(rounds.filter((x) => roundKey(x) !== roundKey(r)))}>✕</button>
+        </span>
+      ))}
+      <button type="button" className={"ptask sm" + (has("end") ? " on" : "")} aria-pressed={has("end")}
+        aria-label={`${name}: end-of-day round`} onClick={() => toggle("end")}>
+        End of day
+      </button>
+      <span className="proundadd">
+        <input type="time" value={time} aria-label={`A set time for a ${name} round`}
+          onChange={(e) => setTime(e.target.value)} />
+        <button type="button" className="pbtn small" disabled={!time}
+          onClick={() => { onChange([...rounds, { at: "time", time }]); setTime(""); }}>＋ Add a time</button>
+      </span>
+      <span className="proundsay">
+        {rounds.length
+          ? `↻ Done on ${rounds.length === 1 ? "a round" : `${rounds.length} rounds a day`} — ${rounds.map(roundShort).join(" · ")} — ${rounds.length === 1 ? "its own visit" : "each one its own visit"}, apart from the room's clean, and its minutes count ${rounds.length === 1 ? "there" : "every time"}. A round at a set time goes into the schedule at that time, ahead of the rooms still waiting.`
+          : "Done with the room's own clean. Pick a round to make it its own visit instead — at the start of the shift, at a set time, or at the end of the day. More than one is fine."}
+      </span>
+      {rounds.length > 0 && (stepOf?.length ?? 0) > 0 && (
+        <span className="proundsay warn">
+          ⚠ {name} is also a step of the General Clean for {stepOf!.length === 1 ? "1 room type" : `${stepOf!.length} room types`} ({stepOf!.slice(0, 4).join(", ")}{stepOf!.length > 4 ? ` and ${stepOf!.length - 4} more` : ""}).
+          In those rooms it stays part of the clean and is not put on a round. For a round there, create a task of its own
+          below — "Initial trash pull", "Refresh" — and put that one on the round.
+        </span>
+      )}
+    </span>
+  );
+}
+
 function BreakRow({ sched, rules, commit }: {
   sched: ClassicSchedule;
   rules: Rules;
@@ -2971,7 +3023,7 @@ function ScopeTab({ rules, onChange, onCleanIncluded, data, isAdmin }: {
   const [draft, setDraft] = useState<Rules>(() => JSON.parse(JSON.stringify(rules)));
   const [newType, setNewType] = useState({ label: "", freq: "7x / week", cat: "office" });
   const [focusType, setFocusType] = useState<string | null>(null);
-  const [newTask, setNewTask] = useState({ label: "", per: "", flat: "", floorCare: false, endOfDay: false });
+  const [newTask, setNewTask] = useState<{ label: string; per: string; flat: string; floorCare: boolean; rounds: TaskRound[] }>({ label: "", per: "", flat: "", floorCare: false, rounds: [] });
   const [newNS, setNewNS] = useState({ label: "", hours: "30" });
   const [newQual, setNewQual] = useState({ label: "", minutes: "5" });
   const [newBreak, setNewBreak] = useState({ label: "", start: "", minutes: "15" });
@@ -3186,23 +3238,11 @@ function ScopeTab({ rules, onChange, onCleanIncluded, data, isAdmin }: {
             onClick={() => set((r) => { const x = r.tasks.find((y) => y.id === t.id)!; x.floorCare = !x.floorCare; })}>
             Floor care only
           </button>
-          {/* WHEN the task happens (Josh, 2026-11-02): with the room's clean, or on the
-              end-of-day round — a second trash pull after every room is done */}
+          {/* WHEN the task happens: with the room's clean, or on ROUNDS — its own visits at the start
+              of the shift, at set times, at the end of the day (Josh, 2026-11-02 and 2026-12-15) */}
           {!t.floorCare && (
-            <button className={"ptask sm" + (t.when === "end-of-day" ? " on" : "")}
-              title="Done on a return visit after all the rooms — the end-of-day round — timed to finish as the shift ends. The room keeps the task; only the printed running order moves it."
-              onClick={() => set((r) => {
-                const x = r.tasks.find((y) => y.id === t.id)!;
-                if (x.when === "end-of-day") delete x.when; else x.when = "end-of-day";
-              })}>
-              ↻ End-of-day round
-            </button>
-          )}
-          {t.when === "end-of-day" && !t.floorCare && (
-            <span className="pfloorrule">
-              ↻ Prints as a return visit in the end-of-day round — after every room, finishing as the shift ends —
-              instead of with the room's own clean. The room keeps the task and the schedule still counts it.
-            </span>
+            <RoundsPicker name={t.label} rounds={taskRounds(t)} stepOf={roundStepTypes(draft, t.id)}
+              onChange={(next) => set((r) => setTaskRounds(r.tasks.find((y) => y.id === t.id)!, next))} />
           )}
           <button className="pbtn small danger" onClick={() => {
             if (!confirm(`Delete the task "${t.label}"? It comes off every room and schedule that uses it${t.floorCare ? ", and out of Max Floor Care" : ""}. Takes effect when you hit Save.`)) return;
@@ -3274,22 +3314,24 @@ function ScopeTab({ rules, onChange, onCleanIncluded, data, isAdmin }: {
             onChange={(e) => setNewTask({ ...newTask, floorCare: e.target.checked })} />
           <span>Floor care — schedules only in Max Floor Care</span>
         </label>
-        <label className="checkline" title="A second visit after all the rooms are done, timed to finish as the shift ends — a second trash pull">
-          <input type="checkbox" checked={newTask.endOfDay} disabled={newTask.floorCare}
-            onChange={(e) => setNewTask({ ...newTask, endOfDay: e.target.checked })} />
-          <span>↻ End-of-day round — done on a return visit after all the rooms</span>
-        </label>
+        {!newTask.floorCare && (
+          <RoundsPicker name={newTask.label.trim() || "the new task"} rounds={newTask.rounds}
+            onChange={(next) => setNewTask({ ...newTask, rounds: next })} />
+        )}
         <button className="pbtn small primary" onClick={() => {
           if (!newTask.label.trim()) return;
-          set((r) => r.tasks.push({
-            id: uid("task"), label: newTask.label.trim(),
-            sqftPerMin: newTask.per ? Number(newTask.per) : null,
-            flatMin: newTask.flat ? Number(newTask.flat) : 0,
-            autoFor: [], addable: true,
-            ...(newTask.floorCare ? { floorCare: true } : {}),
-            ...(newTask.endOfDay && !newTask.floorCare ? { when: "end-of-day" as const } : {})
-          }));
-          setNewTask({ label: "", per: "", flat: "", floorCare: false, endOfDay: false });
+          set((r) => {
+            const made: TaskRule = {
+              id: uid("task"), label: newTask.label.trim(),
+              sqftPerMin: newTask.per ? Number(newTask.per) : null,
+              flatMin: newTask.flat ? Number(newTask.flat) : 0,
+              autoFor: [], addable: true,
+              ...(newTask.floorCare ? { floorCare: true } : {})
+            };
+            if (!newTask.floorCare) setTaskRounds(made, newTask.rounds);
+            r.tasks.push(made);
+          });
+          setNewTask({ label: "", per: "", flat: "", floorCare: false, rounds: [] });
         }}>Create space task</button>
       </div>
       <SectionSave sec="tasks" />
