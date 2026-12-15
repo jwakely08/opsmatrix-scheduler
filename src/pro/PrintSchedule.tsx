@@ -49,8 +49,9 @@ function hours(mins: number): string {
 
 function PageOne({ doc }: { doc: ScheduleDoc }) {
   const hasDuties = doc.startDuties.length + doc.endDuties.length > 0;
-  // the run ends when its last stop does: the rooms, or the round / end duties after them
-  const runEnd = hasDuties || doc.round ? doc.dayEnd : doc.roomsEnd;
+  // the run ends when its last stop does: the rooms, or a round / the end duties after them
+  const lastStop = [...doc.timeline].reverse().find((i) => i.kind === "room");
+  const runEnd = hasDuties || (lastStop?.kind === "room" && lastStop.row.round) ? doc.dayEnd : doc.roomsEnd;
 
   return (
     <section className="printpage">
@@ -116,16 +117,16 @@ function PageOne({ doc }: { doc: ScheduleDoc }) {
           </tr>
         </thead>
         <tbody>
-          {/* rooms, breaks, the end-of-day round and start/end duties in the order the day happens */}
+          {/* rooms, breaks, the rounds and start/end duties in the order the day happens */}
           {doc.timeline.map((item, i) => item.kind === "room"
-            ? <RoomRow key={(item.row.round ? "r" : "") + item.row.spaceId} r={item.row} />
+            ? <RoomRow key={(item.row.round ? "r" + item.row.roundKey + "-" : "") + item.row.spaceId} r={item.row} />
             : item.kind === "duty"
               ? <DutyRow key={"d" + item.duty.id} d={item.duty} />
               : item.kind === "round"
                 ? (
-                  <tr className="pround" key="round">
+                  <tr className="pround" key={"round-" + item.round.key}>
                     <td colSpan={8}>
-                      ↻ {item.round.label.toUpperCase()} — BACK THROUGH YOUR ROOMS<span className="ptime"> · {item.round.startTime} – {item.round.endTime}</span><span className="pmin"> · {item.round.minutes} MIN</span>
+                      ↻ {item.round.label.toUpperCase()} — {item.round.note.toUpperCase()}<span className="ptime"> · {item.round.startTime} – {item.round.endTime}</span><span className="pmin"> · {item.round.minutes} MIN</span>
                     </td>
                   </tr>
                 )
@@ -241,7 +242,10 @@ function SummaryStrip({ doc }: { doc: ScheduleDoc }) {
         <span className="pmin"><b>{hours(t.shiftDutyMinutes)}</b> {shiftDutyPhrase(shiftDuties.map((d) => d.name))}</span>
       )}
       {doc.nonSpace.length > 0 && <span><b>{doc.nonSpace.length}</b> ongoing duties</span>}
-      {doc.round && <span><b>{doc.round.rows.length}</b> end-of-day stops</span>}
+      {doc.rounds.length === 1 && doc.round && <span><b>{doc.round.rows.length}</b> end-of-day stops</span>}
+      {doc.rounds.length > 0 && !(doc.rounds.length === 1 && doc.round) && (
+        <span><b>{doc.rounds.reduce((a, r) => a + r.rows.length, 0)}</b> round stops in {doc.rounds.length} {doc.rounds.length === 1 ? "round" : "rounds"}</span>
+      )}
       {unpaid.length ? (
         <>
           {t.paidBreakMinutes > 0 && <span className="pmin"><b>{t.paidBreakMinutes} min</b> paid breaks</span>}
@@ -283,10 +287,10 @@ function PageTwo({ doc, plan, spaces }: {
   const orderOf = useMemo(() => {
     const m = new Map<string, number>();
     for (const r of doc.rows) m.set(r.spaceId, r.order);
-    // a room this schedule only returns to in the end-of-day round is numbered after the rest
-    for (const r of doc.round?.rows ?? []) if (!m.has(r.spaceId)) m.set(r.spaceId, r.order);
+    // a room this schedule only visits on a round is numbered after the rest
+    for (const rd of doc.rounds) for (const r of rd.rows) if (!m.has(r.spaceId)) m.set(r.spaceId, r.order);
     return m;
-  }, [doc.rows, doc.round]);
+  }, [doc.rows, doc.rounds]);
 
   const shapes = useMemo(() => spaces
     .filter((sp) => (sp.visualPts?.length ?? 0) >= 3 &&

@@ -1,7 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { buildScheduleDoc, parseClock, formatClock, shiftFor, shiftDutyPhrase, scheduleCapacity } from "./scheduleDoc";
 import { setCoverage, moveInSchedule, spacePriority, scheduleMinutes, type ClassicData } from "./classicStore";
-import { defaultRules, productiveFromScope, splitEndOfDay } from "./rules";
+import {
+  defaultRules, productiveFromScope, splitEndOfDay, computeMinutes, weeklyMinutes, taskRounds, setTaskRounds,
+  tidyRounds, roundLabel, roundStepTypes, type TaskRule
+} from "./rules";
 
 /**
  * A tiny but realistic hospital floor: two patient rooms and a corridor,
@@ -607,6 +610,179 @@ describe("the end-of-day round", () => {
     setCoverage(data, "sp-101", "sched-a", true, ["trash-2"]);
     data.nonSpace.push({ id: "ns1", name: "Discharges", hours: 2, scheduleId: "sched-a", roomIds: [] });
     const doc = buildScheduleDoc(data, ROUND_RULES, data.v7.schedules![0], { date: DATE });
+    expect(doc.nonSpaceWindow).toEqual({ start: "7:11 AM", end: "2:58 PM" });
+  });
+});
+
+// ── rounds (Josh, 2026-12-15: "an initial trash pull right away, before they actually do the cleaning…
+// and then another refresh later on" · "a specific time or at the beginning or end of shift… that task
+// would take precedence when it's given a direct time") — a task can be on a start-of-shift round,
+// rounds at set times and the end-of-day round; each is its own visit and counts its minutes again
+const task = (id: string, label: string, flatMin: number, rounds: TaskRule["rounds"]): TaskRule =>
+  ({ id, label, sqftPerMin: null, flatMin, autoFor: [], addable: true, rounds });
+const PULL = task("pull", "Initial Trash Pull", 2, [{ at: "start" }]);
+const REFRESH = task("refresh", "Refresh", 3, [{ at: "time", time: "13:00" }]);
+const withTasks = (base: typeof RULES, ...tasks: TaskRule[]) => ({ ...base, tasks: [...base.tasks, ...tasks] });
+
+describe("rounds — the settings", () => {
+  it("tidies what is stored: one of each, start → the times in order → end, and times as HH:MM", () => {
+    expect(tidyRounds([{ at: "end" }, { at: "time", time: "13:00" }, { at: "start" }, { at: "time", time: "9:30" }, { at: "time", time: "13:00" }, { at: "time", time: "soon" }]))
+      .toEqual([{ at: "start" }, { at: "time", time: "09:30" }, { at: "time", time: "13:00" }, { at: "end" }]);
+    expect(tidyRounds(undefined)).toEqual([]);
+  });
+
+  it("a task saved before rounds existed ('end of day') is on the end-of-day round; floor care is never on one", () => {
+    expect(taskRounds(TRASH2)).toEqual([{ at: "end" }]);
+    expect(taskRounds({ ...PULL, floorCare: true })).toEqual([]);
+    expect(taskRounds(RULES.tasks.find((t) => t.id === "high-dusting"))).toEqual([]);
+  });
+
+  it("setting and clearing rounds keeps the older setting in step", () => {
+    const t: TaskRule = task("x", "X", 1, undefined);
+    setTaskRounds(t, [{ at: "time", time: "14:00" }, { at: "start" }]);
+    expect(t.rounds).toEqual([{ at: "start" }, { at: "time", time: "14:00" }]);
+    expect(taskRounds(t).map(roundLabel)).toEqual(["Start-of-shift round", "2:00 PM round"]);
+    setTaskRounds(t, []);
+    expect(t.rounds).toBeUndefined();
+    expect(t.when).toBeUndefined();
+    expect(taskRounds(t)).toEqual([]);
+  });
+
+  it("counts the task's minutes once for every round, in the room's total and in the week's", () => {
+    const check = task("check", "Room Check", 2, [{ at: "start" }, { at: "time", time: "13:00" }, { at: "end" }]);
+    const rules = withTasks(RULES, check);
+    const sp = { roomType: "Patient Room", floorType: "Hard floor — finished", squareFeet: 400, spaceTasks: ["check"] };
+    const plain = computeMinutes(RULES, { ...sp, spaceTasks: [] }).total;
+    const all = computeMinutes(rules, sp);
+    expect(all.total).toBe(plain + 6);
+    expect(all.lines[all.lines.length - 1]).toEqual({ label: "Room Check — 2 min × 3 rounds a day", minutes: 6 });
+    // one visit on its own, for a round's row
+    expect(computeMinutes(rules, sp, { tasks: ["check"], includeBase: false, perVisit: true }).total).toBe(2);
+    expect(weeklyMinutes(rules, sp)! - weeklyMinutes(RULES, { ...sp, spaceTasks: [] })!).toBeCloseTo(6 * 7, 5);
+  });
+
+  it("says which room types already have the task as a General Clean step — there it is not put on a round", () => {
+    const rules = JSON.parse(JSON.stringify(RULES)) as typeof RULES;
+    expect(roundStepTypes(rules, "trash-pull")).toEqual([]);          // not on a round: nothing to say
+    setTaskRounds(rules.tasks.find((t) => t.id === "trash-pull")!, [{ at: "start" }]);
+    expect(roundStepTypes(rules, "trash-pull")).toContain("Patient Room");
+    expect(roundStepTypes(withTasks(RULES, PULL), "pull")).toEqual([]); // a task of its own is on no General Clean list
+  });
+});
+
+describe("rounds — in the day's running order", () => {
+  const two = (rules: typeof RULES, tasks: string[]) => {
+    const data = fixture();
+    setCoverage(data, "sp-101", "sched-a", true, tasks);
+    setCoverage(data, "sp-102", "sched-a", true, tasks);
+    return { data, doc: buildScheduleDoc(data, rules, data.v7.schedules![0], { date: DATE }) };
+  };
+  const adds = (data: ClassicData, rules: typeof RULES, doc: ReturnType<typeof buildScheduleDoc>) =>
+    expect(doc.totals.roomMinutes).toBe(Math.round(scheduleMinutes(data, rules, data.v7.schedules![0])));
+
+  it("the start-of-shift round goes through the rooms before the cleaning starts", () => {
+    const rules = withTasks(RULES, PULL);
+    const { data, doc } = two(rules, ["pull"]);
+    expect(doc.timeline.map((s) => s.kind)).toEqual(["round", "room", "room", "room", "room"]);
+    expect(doc.rounds).toHaveLength(1);
+    expect(doc.rounds[0]).toMatchObject({ key: "start", at: "start", label: "Start-of-shift round", startTime: "7:00 AM", endTime: "7:04 AM", minutes: 4 });
+    expect(doc.rounds[0].rows.map((r) => [r.order, r.roomNumber, r.tasks, r.minutes, r.startTime, r.roundLabel]))
+      .toEqual([[1, "101", ["Initial Trash Pull"], 2, "7:00 AM", "Start-of-shift round"], [2, "102", ["Initial Trash Pull"], 2, "7:02 AM", "Start-of-shift round"]]);
+    // then the rooms, without the round's task
+    expect(doc.rows.map((r) => [r.startTime, r.minutes])).toEqual([["7:04 AM", 11], ["7:15 AM", 11]]);
+    expect(doc.rows[0].tasks).toEqual(["Trash Pull", "Mopping"]);
+    expect(doc.roomsEnd).toBe("7:26 AM");
+    expect(doc.round).toBeNull();     // no end-of-day round on this one
+    adds(data, rules, doc);
+  });
+
+  it("a round at a set time waits for its time when the rooms are done early", () => {
+    const rules = withTasks(RULES, REFRESH);
+    const { data, doc } = two(rules, ["refresh"]);
+    expect(doc.timeline.map((s) => s.kind)).toEqual(["room", "room", "round", "room", "room"]);
+    expect(doc.roomsEnd).toBe("7:22 AM");
+    expect(doc.rounds[0]).toMatchObject({ key: "t:13:00", label: "1:00 PM round", startTime: "1:00 PM", endTime: "1:06 PM", minutes: 6 });
+    expect(doc.rounds[0].offHours).toBeUndefined();
+    adds(data, rules, doc);
+  });
+
+  it("a round at a set time takes its place in the run: the rooms stop for it, then carry on", () => {
+    const early = task("early", "Refresh", 3, [{ at: "time", time: "07:10" }]);
+    const rules = withTasks(RULES, early);
+    const { data, doc } = two(rules, ["early"]);
+    // 101 runs 7:00–7:11 — never cut in half — the round follows at once, then 102
+    expect(doc.timeline.map((s) => (s.kind === "room" ? (s.row.round ? "↻" : "") + s.row.roomNumber : s.kind)))
+      .toEqual(["101", "round", "↻101", "↻102", "102"]);
+    expect(doc.rounds[0]).toMatchObject({ startTime: "7:11 AM", endTime: "7:17 AM" });
+    expect(doc.rows.map((r) => r.startTime)).toEqual(["7:00 AM", "7:17 AM"]);
+    expect(doc.roomsEnd).toBe("7:28 AM");
+    adds(data, rules, doc);
+  });
+
+  it("a time outside the schedule's shift hours is not dropped: done after the rooms, and flagged", () => {
+    const night = task("night", "Night Check", 1, [{ at: "time", time: "22:00" }]);
+    const rules = withTasks(RULES, night);
+    const { data, doc } = two(rules, ["night"]);
+    expect(doc.rounds[0]).toMatchObject({ label: "10:00 PM round", offHours: true, startTime: "7:22 AM", endTime: "7:24 AM" });
+    expect(doc.rounds[0].note).toMatch(/outside this shift's hours/);
+    adds(data, rules, doc);
+  });
+
+  it("a whole day: start round, rooms, a 1:00 round, the end-of-day round — breaks at their own times", () => {
+    const rules = withTasks(RULES_BREAKS, PULL, REFRESH, TRASH2);
+    const { data, doc } = two(rules, ["pull", "refresh", "trash-2"]);
+    expect(doc.rounds.map((r) => [r.label, r.startTime, r.endTime])).toEqual([
+      ["Start-of-shift round", "7:00 AM", "7:04 AM"],
+      ["1:00 PM round", "1:00 PM", "1:06 PM"],
+      ["End-of-day round", "2:56 PM", "3:00 PM"]
+    ]);
+    expect(doc.round).toBe(doc.rounds[2]);
+    expect(doc.timeline.map((s) => s.kind)).toEqual([
+      "round", "room", "room", "room", "room", "break", "break", "round", "room", "room", "break", "round", "room", "room"
+    ]);
+    expect(doc.breaks.map((b) => b.startTime)).toEqual(["9:30 AM", "12:30 PM", "2:00 PM"]);
+    expect(doc.dayEnd).toBe("3:00 PM");
+    expect(doc.totals.rooms).toBe(2);
+    adds(data, rules, doc);
+  });
+
+  it("one task on several rounds is on each of them, and the minutes still add up", () => {
+    // a rate, so one visit is a fraction of a minute: 400 sq ft ÷ 300 = 1.33 a visit, three visits = 4
+    const wipe: TaskRule = { id: "wipe", label: "Touch-point Wipe", sqftPerMin: 300, flatMin: 0, autoFor: [], addable: true,
+      rounds: [{ at: "start" }, { at: "time", time: "12:00" }, { at: "end" }] };
+    const rules = withTasks(RULES, wipe);
+    const { data, doc } = two(rules, ["wipe"]);
+    expect(doc.rounds.map((r) => r.label)).toEqual(["Start-of-shift round", "12:00 PM round", "End-of-day round"]);
+    for (const r of doc.rounds) expect(r.rows.map((x) => x.tasks)).toEqual([["Touch-point Wipe"], ["Touch-point Wipe"]]);
+    // whole minutes per visit that sum to the room's four
+    const mine = doc.rounds.flatMap((r) => r.rows).filter((r) => r.roomNumber === "101").map((r) => r.minutes);
+    expect(mine.reduce((a, b) => a + b, 0)).toBe(4);
+    expect(Math.max(...mine) - Math.min(...mine)).toBeLessThanOrEqual(1);
+    expect(doc.totals.taskCounts).toContainEqual({ label: "Touch-point Wipe", count: 6 });
+    adds(data, rules, doc);
+  });
+
+  it("a schedule that only does rounds in a room numbers it once, after its own rooms, on every round", () => {
+    const data = fixture();
+    data.v7.schedules!.push({ id: "sched-b", num: "102", name: "West Wing", shift: "1st Shift", color: "#3b82f6", spaceOrder: [], roomTasks: {} });
+    const check = task("check", "Room Check", 2, [{ at: "start" }, { at: "end" }]);
+    const rules = withTasks(RULES, check);
+    setCoverage(data, "sp-101", "sched-a", true, []);
+    setCoverage(data, "sp-102", "sched-b", true, []);
+    setCoverage(data, "sp-101", "sched-b", false, ["check"]);
+    const b = buildScheduleDoc(data, rules, data.v7.schedules![1], { date: DATE });
+    expect(b.rows.map((r) => r.roomNumber)).toEqual(["102"]);
+    expect(b.rounds.map((r) => r.rows.map((x) => [x.order, x.roomNumber, x.minutes]))).toEqual([[[2, "101", 2]], [[2, "101", 2]]]);
+    expect(b.totals.rooms).toBe(2);
+    expect(b.totals.roomMinutes).toBe(Math.round(scheduleMinutes(data, rules, data.v7.schedules![1])));
+  });
+
+  it("the ongoing-duties window still closes at the end-of-day round, not at a round in the middle of the day", () => {
+    const rules = withTasks(RULES, REFRESH, TRASH2);
+    const data = fixture();
+    setCoverage(data, "sp-101", "sched-a", true, ["refresh", "trash-2"]);
+    data.nonSpace.push({ id: "ns1", name: "Discharges", hours: 2, scheduleId: "sched-a", roomIds: [] });
+    const doc = buildScheduleDoc(data, rules, data.v7.schedules![0], { date: DATE });
     expect(doc.nonSpaceWindow).toEqual({ start: "7:11 AM", end: "2:58 PM" });
   });
 });

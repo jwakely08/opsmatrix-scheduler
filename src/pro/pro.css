@@ -1695,7 +1695,16 @@ input[type="checkbox"], input[type="radio"] {
 .renamepanel .rgroup em { font-style: normal; color: #5eead4; margin-left: 6px; }
 .renamepanel .pbtn.wide { margin-top: 6px; }
 
-/* ↻ the end-of-day round on a schedule card: the return visits, after the rooms */
+/* ↻ Scope → Space tasks: which rounds a task is done on (none = with the room's clean) */
+.proundpick { flex-basis: 100%; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-left: 4px; }
+.proundlab { font-size: 12px; font-weight: 700; color: #5eead4; }
+.proundtime { display: inline-flex; align-items: center; gap: 5px; }
+.proundtime button { background: none; border: 0; padding: 0 2px; color: inherit; font-size: 11px; cursor: pointer; min-width: 22px; min-height: 22px; }
+.proundadd { display: inline-flex; align-items: center; gap: 6px; }
+.proundadd input[type="time"] { width: auto; min-width: 104px; padding: 3px 6px; font-size: 12px; }
+.proundsay { flex-basis: 100%; font-size: 12px; color: #94a3b8; line-height: 1.4; }
+.proundsay.warn { color: #fbbf24; }
+/* ↻ the rounds on a schedule card: each round's visits, with the times the sheet prints */
 .schedround { margin-top: 8px; padding-top: 6px; border-top: 1px dashed rgba(148,163,184,.25); }
 .schedround .pnote { margin: 0 0 4px; font-size: 11.5px; }
 .schedround .pnote b { color: #5eead4; }
