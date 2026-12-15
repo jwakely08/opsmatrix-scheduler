@@ -21,6 +21,7 @@ import {
 } from "./classicStore";
 import { buildScheduleDoc, parseClock, formatClock } from "./scheduleDoc";
 import { computeMinutes, splitRounds, type Rules } from "./rules";
+import { planDays, daysWords, type DayPlan } from "./dayPlan";
 
 const txt = (v: unknown) => String(v ?? "").trim();
 export type Cell = string | number;
@@ -175,7 +176,10 @@ export const STOPS_SHEET_HEADERS = [
   "Square Feet", "Priority (1-3)", "Tasks This Visit", "Est. Minutes",
   // "Clean" for the room's own stop; the round's name ("Start-of-shift round", "1:00 PM round",
   // "End-of-day round") for a round visit, same Stop #
-  "Visit"
+  "Visit",
+  // a schedule planned by day (2026-12-15): the days this stop is made, and its tasks that are
+  // not done on every one of them — "High Dusting: Mon · Mop: Tue, Thu". Blank otherwise.
+  "Days", "Not Every Day"
 ] as const;
 
 export const TASK_MINUTES_HEADERS = [
@@ -224,7 +228,9 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
  */
 export const CLIENT_SCHEDULE_HEADERS = [
   "Stop #", "Room Number", "Room Name", "Room Type", "Square Feet", "Cleaning Tasks", "Priority", "Est. Minutes",
-  "Schedule #", "Schedule", "Shift", "Hours", "Building", "Floor", "Department"
+  "Schedule #", "Schedule", "Shift", "Hours", "Building", "Floor", "Department",
+  // a schedule planned by day: the days the room is done, and its tasks not done on every one of them
+  "Days", "Not Every Day"
 ] as const;
 export const UNREPORTED = "—";
 
@@ -232,6 +238,7 @@ export function clientScheduleRows(
   data: ClassicData, rules: Rules, sched: Parameters<typeof buildScheduleDoc>[2], opts?: { includeMinutes?: boolean }
 ): Cell[][] {
   const doc = buildScheduleDoc(data, rules, sched);
+  const week = planDays(data, rules, sched);
   const byId = new Map((data.v7.spaces ?? []).map((sp) => [sp.id, sp]));
   const rows: Cell[][] = [[...CLIENT_SCHEDULE_HEADERS]];
   const hours = `${doc.shiftStart} – ${doc.shiftEnd}`;
@@ -245,10 +252,30 @@ export function clientScheduleRows(
       Math.round(Number(sp?.squareFeet) || 0) || "",
       r.tasks.join(" + "), r.priority, opts?.includeMinutes ? r.minutes : UNREPORTED,
       txt(doc.num), txt(doc.name), txt(doc.shift), hours,
-      txt(sp?.building) || txt(doc.building), txt(sp?.floor) || txt(doc.floor), txt(sp?.department)
+      txt(sp?.building) || txt(doc.building), txt(sp?.floor) || txt(doc.floor), txt(sp?.department),
+      ...stopDays(data, rules, sched.id, week, r)
     ]);
   }
   return rows;
+}
+
+/**
+ * For a schedule planned by day: the days one stop is made ("Mon–Fri"), and its tasks that are not
+ * done on every one of those days ("High Dusting: Mon"). Two blanks when it is not planned by day.
+ */
+function stopDays(
+  data: ClassicData, rules: Rules, scheduleId: string, week: DayPlan | null,
+  r: { spaceId: string; round?: boolean; taskIds?: string[] }
+): [string, string] {
+  if (!week) return ["", ""];
+  if (week.fixed) return [daysWords(week.days), ""];
+  const cov = coverageForSpace(data, r.spaceId).find((c) => c.scheduleId === scheduleId);
+  const ids = r.round ? (r.taskIds ?? []) : splitRounds(rules, cov?.tasks ?? []).now;
+  // a round visit is made on the days any of its tasks is due; the room's own stop on the room's days
+  const days = r.round ? week.days.filter((d) => ids.some((t) => week.daysOf(r.spaceId, t).includes(d))) : week.daysOf(r.spaceId);
+  const own = ids.map((t) => ({ t, on: week.daysOf(r.spaceId, t) })).filter((x) => x.on.length !== days.length)
+    .map((x) => `${rules.tasks.find((t) => t.id === x.t)?.label ?? x.t}: ${daysWords(x.on)}${week.cadence(r.spaceId, x.t) ? ` (${week.cadence(r.spaceId, x.t)})` : ""}`);
+  return [daysWords(days), own.join(" · ")];
 }
 
 /** every room stop on a schedule in the order the day happens — the room-by-room run with each round's visits where the round falls */
@@ -267,6 +294,7 @@ export function schedulesWorkbookSheets(data: ClassicData, rules: Rules): NamedS
 
   for (const sched of data.v7.schedules ?? []) {
     const doc = buildScheduleDoc(data, rules, sched);
+    const week = planDays(data, rules, sched);
     schedRows.push([
       txt(doc.num), txt(doc.name), txt(doc.shift), txt(doc.shiftStart),
       txt(doc.shiftEnd), daysText(sched.days), txt(sched.employee),
@@ -285,7 +313,8 @@ export function schedulesWorkbookSheets(data: ClassicData, rules: Rules): NamedS
         txt(r.roomNumber), txt(r.roomName), txt(sp?.building), txt(sp?.floor),
         txt(sp?.department), txt(r.roomType), Number(sp?.squareFeet) || "",
         PRIORITY_NUM[r.priority], r.tasks.join(" + "), r.minutes,
-        r.round ? (r.roundLabel ?? "Round") : "Clean"
+        r.round ? (r.roundLabel ?? "Round") : "Clean",
+        ...stopDays(data, rules, sched.id, week, r)
       ]);
       // per-task minutes: the engine's own itemized lines for this visit
       if (sp) {

@@ -69,7 +69,8 @@ export interface LoggedStore {
 
 export const HISTORY_KEY = "changeLog";
 /** never recorded: they move with every save and are worked out again anyway */
-const QUIET = new Set(["updatedAt", "estimatedCleaningMinutes"]);
+// dayAuto: the days the app itself picked for a room or task (dayPlan.ts) — bookkeeping, not a person's change
+const QUIET = new Set(["updatedAt", "estimatedCleaningMinutes", "dayAuto"]);
 export const MAX_ENTRIES = 300;
 /** the whole log, as text — iPads give a website very little storage */
 export const MAX_LOG_CHARS = 300_000;
@@ -246,8 +247,10 @@ const FIELD: Record<string, string> = {
   assignedScheduleId: "Schedule", chargeableArea: "Chargeable area", campus: "Campus",
   num: "Schedule number", name: "Name", shift: "Shift", employee: "Person", employeeId: "Person",
   color: "Color", targetHours: "Target hours", spaceOrder: "Rooms", days: "Days",
-  hoursStart: "Start time", hoursEnd: "End time", breakScheduleId: "Break schedule", tasks: "Tasks"
+  hoursStart: "Start time", hoursEnd: "End time", breakScheduleId: "Break schedule", tasks: "Tasks",
+  weekendSame: "Weekends the same as weekdays", dayPicks: "Days picked by hand"
 };
+const DAY_WORD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /** fields the app sets for its own bookkeeping: never shown as a person's change */
 const HIDDEN = (field: string) => /Fix$/.test(field) ||
   ["visualW", "visualH", "mergeParts", "splitFrom", "reshapedAt", "visualUpdatedAt"].includes(field);
@@ -261,6 +264,9 @@ export function fieldLabel(field: string): string {
 export function showValue(field: string, v: unknown): string {
   if (blank(v)) return "(blank)";
   if (field === "visualPts") return "shape";
+  // the days a schedule runs, Monday first: "Mon Tue Wed Thu Fri"
+  if (field === "days" && Array.isArray(v)) return [1, 2, 3, 4, 5, 6, 0].filter((d) => v.map(Number).includes(d)).map((d) => DAY_WORD[d]).join(" ") || "(blank)";
+  if (field === "dayPicks" && typeof v === "object") { const n = Object.keys(v as object).length; return `${n} thing${n === 1 ? "" : "s"}`; }
   if (Array.isArray(v)) return field === "spaceTasks" || field === "tasks" ? `${v.length} task${v.length === 1 ? "" : "s"}` : `${v.length} item${v.length === 1 ? "" : "s"}`;
   if (typeof v === "boolean") return v ? "Yes" : "No";
   if (typeof v === "number") return String(Math.round(v * 100) / 100);
