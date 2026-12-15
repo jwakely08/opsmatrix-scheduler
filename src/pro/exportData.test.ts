@@ -311,7 +311,7 @@ describe("the schedules workbook — the end-of-day round", () => {
     };
     const sheets = new Map(schedulesWorkbookSheets(d, r2).map((x) => [x.name, x.rows]));
     const stops = sheets.get("Room Stops")!;
-    expect(stops[0][stops[0].length - 1]).toBe("Visit");
+    expect(stops[0][15]).toBe("Visit");
     expect(stops.slice(1).map((r) => [r[2], r[13], r[14], r[15]])).toEqual([
       [1, "Trash Pull + Vacuuming", 5, "Clean"],
       [1, "2nd Trash Pull", 2, "End-of-day round"]
@@ -373,7 +373,7 @@ describe("the client schedule sheet (Josh, 2026-11-02: his columns, in schedule 
     const { d, s, r2 } = withRound();
     const rows = clientScheduleRows(d, r2, s);
     expect(rows[0]).toEqual([...CLIENT_SCHEDULE_HEADERS]);
-    expect(rows[0]).toEqual(["Stop #", "Room Number", "Room Name", "Room Type", "Square Feet", "Cleaning Tasks", "Priority", "Est. Minutes", "Schedule #", "Schedule", "Shift", "Hours", "Building", "Floor", "Department"]);
+    expect(rows[0]).toEqual(["Stop #", "Room Number", "Room Name", "Room Type", "Square Feet", "Cleaning Tasks", "Priority", "Est. Minutes", "Schedule #", "Schedule", "Shift", "Hours", "Building", "Floor", "Department", "Days", "Not Every Day"]);
     expect(rows.slice(1).map((r) => [r[0], r[1]])).toEqual([[1, "E2-2040"], ["↻ 1", "E2-2040"]]);
     expect(rows[1].slice(2, 7)).toEqual(["Med Room", "Exam Room", 180, "Trash Pull + Vacuuming", "Medium"]);
     expect(rows[2][5]).toBe("2nd Trash Pull");
@@ -382,7 +382,21 @@ describe("the client schedule sheet (Josh, 2026-11-02: his columns, in schedule 
     expect(rows[1][10]).toBe("1st Shift");
     expect(String(rows[1][11])).toMatch(/M – .*M$/);          // "7:00 AM – 3:00 PM"
     // the room's own building, floor and department — not the schedule's
-    expect(rows[1].slice(12)).toEqual(["HOSPITAL-E", "02", "EVS"]);
+    expect(rows[1].slice(12, 15)).toEqual(["HOSPITAL-E", "02", "EVS"]);
+    // not planned by day: the two day columns stay blank
+    expect(rows[1].slice(15)).toEqual(["", ""]);
+  });
+
+  it("a schedule planned by day says which days each stop is made, and which tasks are not every day", () => {
+    const { d, s, r2 } = withRound();
+    const r3 = { ...r2, tasks: r2.tasks.map((t) => (t.id === "trash-2" ? { ...t, frequency: "1x / week" } : t)) };
+    s.days = [1, 2, 3, 4, 5];
+    const rows = clientScheduleRows(d, r3, s);
+    expect(rows[1].slice(15)).toEqual(["Mon–Fri", ""]);        // the room: every day the schedule runs
+    expect(rows[2].slice(15)).toEqual(["Mon", ""]);            // its once-a-week round visit: Monday
+    const stops = schedulesWorkbookSheets(d, r3).find((x) => x.name === "Room Stops")!.rows;
+    expect(stops[0].slice(-2)).toEqual(["Days", "Not Every Day"]);
+    expect(stops[1].slice(-2)).toEqual(["Mon–Fri", ""]);
   });
 
   it("the estimated minutes read — until asked for", () => {

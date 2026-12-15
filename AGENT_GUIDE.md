@@ -205,6 +205,7 @@ A room **"Needs attention"** (red in Max Space's Map View) when a required detai
 - Shifts are set in Admin Settings → **Shifts** (defaults: 1st 7:00 AM–3:30 PM · 2nd 4:00 PM–12:30 AM · 3rd 11:00 PM–7:30 AM).
 - Each shift has its own break and lunch, set in Scope (defaults: a 20-minute break and a 30-minute unpaid lunch).
 - **Breaks come out of the shift's hours** whether paid or not. A schedule card reads like **`416m of 460m`** — room minutes so far, out of the shift's minutes with every break taken off. **Use that number on the card; do not work out capacity yourself.**
+- A schedule that has its **days picked** (9.6a) is checked **day by day**: the card reads **`fullest day Mon · 416m of 460m`** and shows a bar for each day. The fullest day is the one that has to fit.
 
 ---
 
@@ -538,11 +539,33 @@ Lists every room with work nobody is scheduled to do (rooms EVS does not clean a
 - **Title line** — number · name, shift · worker, `Xm of Ym`, hours. The color dot changes the color.
 - **🖨 Print schedule · ⬇ Client schedule export · ⬇ Fill sample template** (or one button per saved client template) **· 🗺 Edit on map · ✕** (delete the schedule — ask first).
 - **▸ Breaks — …** opens this schedule's own breaks: switch one off, move its start, change its length. Changes here touch only this schedule; standard times are set in Scope. A break outside the shift's hours is skipped.
-- **S M T W T F S** day buttons, **hours**, and a **break schedule** picker — used by the client export.
+- **Days it runs** — `5-day · Mon–Fri`, `7-day · every day`, and a button for each day (Mon … Sun). See 9.6a: the days now decide a sheet and a time bar for each day.
+- **hours** and a **break schedule** picker — used by the client export.
 - **📝 Add a note to this schedule** — a note on the whole schedule (things that need to change). Type it and tap **Save note**; the card then shows a **red !** beside the schedule's name. **✕ Clear note** removes it. It is for Josh and his partner only: it is **not** printed on the schedule sheet and **not** in the client export.
 - **Cleaned in this order** — the numbered rooms with their tasks and minutes; **↑ ↓** fix a mis-tap.
 - **＋ Add non-space task (discharges…)** — pick the task, then how many. Time multiplies out, qualifiers included (5 discharges × (40 + 5 travel) = 225 minutes).
 - Each **↻ round** the schedule makes appears as its own block under the rooms — "↻ Start-of-shift round · 7:00 AM – 7:04 AM · 4 min", "↻ 1:00 PM round …", "↻ End-of-day round …" — listing each room it visits, the task and its minutes. A round at a set time never cuts a room short: if the room before it runs past the time, the block says "set for 1:00 PM. The stop before it runs 3 min past that, so the round starts at 1:03 PM", and the rooms after it move later by the same amount. A room row that says **"rounds only — see below"** is visited only on rounds. If a block says the time is **outside the schedule's shift hours**, the round is done straight after the rooms: change the time in Scope, or the shift on the schedule.
+
+### 9.6a Day-by-day schedules — 5-day, 7-day, a sheet for each day
+
+Not every room and not every task is done every day. Once a schedule's days are picked, the app works out **each day on its own**.
+
+- **Pick the days** on the card: **5-day · Mon–Fri**, **7-day · every day**, or tap single days. With **no day picked** the schedule is one sheet with everything on it, as it always was — tapping every lit day off puts it back that way.
+- **What goes on which day** comes from Scope, not from this card:
+  - a **room type's "how often"** (Scope → Room types): a `7x / week` room is on every day the schedule runs; a `5x / week` room is on Monday to Friday; a `3x / week` room gets three days.
+  - a **task's own "how often"** (Scope → Space tasks, or per room type): a `1x / week` task gets one of the room's days. A step of the General Clean always goes with the clean.
+  - Where there is a choice of days, **the app picks them** so the days come out even **in minutes**, and it **remembers** the picks — adding a room later does not move what was already set.
+- **Weekends are exactly the same as weekdays** — a check box, shown only on a schedule that runs on a weekend day as well as weekdays. **Ticked:** Saturday and Sunday carry the same rooms and tasks as a weekday (5-day rooms are cleaned on the weekend too). **Not ticked:** the weekend follows the room types — rooms and tasks done 5 times a week stay on Monday to Friday; the line under the box says how many rooms are left off the weekend. Ask Josh which one a 7-day schedule is meant to be; do not guess.
+- **The day bars** — one per day: `Mon 31m of 460m`, the rooms that day, and red with "Nm over" when the day does not fit. The card's headline and the map's legend show the **fullest day**. While tapping rooms on in **🗺 Edit on map**, the strip above the map shows a small bar for each day.
+- **⚠ "N rooms here are cleaned 6 or 7 days a week, but this schedule does not run on the weekend"** — a 5-day schedule holding 7-day rooms. Nobody has those rooms on Saturday and Sunday on this schedule. Tell Josh; building weekend schedules from them is not in the app yet (section 18).
+- **▸ What is done on which days** — everything that is not done every day, grouped by task and how often ("High Dusting · 1x / week — 5 rooms — Mon 1 · Tue 2 …"), one row per room with its day buttons lit.
+  - **Tap a day** to move it. A once-a-week task moves to the day tapped; anything else gains or loses that day. The row then says **moved by hand** and the app never moves it again. A warning shows if the days picked do not match how often it is set for.
+  - **↺ let the app pick** gives a hand-moved row back to the app.
+  - **⚖ Even out the days** — the app picks every day again so no day is heavier than it has to be; rows moved by hand stay where they are.
+  - A task's day button is greyed on a day its room is not cleaned.
+- In **Cleaned in this order**, a task that is not done every day shows its days after its name — "High Dusting (Tue)" — and a room shows "· Mon, Wed, Fri".
+- **Every other week / Monthly**: the task gets one day, prints "(every other week)" or "(monthly)" after its name on that day's sheet, and its time is counted in full on that day.
+- **Report** a day-by-day schedule by its bars: each day's minutes of minutes, and any day in red.
 
 ### 9.7 The checkbox above the cards
 
@@ -561,11 +584,12 @@ Opens a preview: *"This is exactly what prints. Two pages: the room list, and yo
 - No employee name and no OpsMatrix branding appear anywhere on the sheet.
 - The bar has the proprietary checkbox, **🖨 Print**, and **⬇ Save as PDF**. Save as PDF builds the file; a second button then appears — **📤 Print or save the PDF** on an iPad (the share sheet: Print, Save to Files, AirDrop, Mail) or **⬇ Download the PDF** on a computer. The two taps are on purpose.
 - In the home-screen app the plain 🖨 Print button is not shown; use Save as PDF.
+- **A schedule with its days picked (9.6a) prints as a stack.** The preview says *"a sheet for each of the N days, then your area on the floor plan"*, and the bar has **All N days · Mon · Tue · …**. Each day's page 1 is titled "DAILY HOUSEKEEPING SCHEDULE — MONDAY", shows the DAY where the date was, lists only that day's rooms and tasks, and is numbered "Page 2 of 8". **A room keeps its stop number on every day's sheet** — on a day it is not done, its number is simply missing — so the one floor-plan page at the end serves every day. Tap a single day to print that day alone (two pages). The PDF's name carries the days.
 - **← Back** returns to the schedules.
 
 ### 10.2 ⬇ Client schedule export
 
-Downloads **"<number name> — client schedule.xlsx"**: one row per stop in cleaning order — Stop #, Room Number, Room Name, Room Type, Square Feet, Cleaning Tasks, Priority, Est. Minutes, Schedule #, Schedule, Shift, Hours, Building, Floor, Department. Round visits are listed where they fall in the day, with **↻** before the stop number.
+Downloads **"<number name> — client schedule.xlsx"**: one row per stop in cleaning order — Stop #, Room Number, Room Name, Room Type, Square Feet, Cleaning Tasks, Priority, Est. Minutes, Schedule #, Schedule, Shift, Hours, Building, Floor, Department, **Days**, **Not Every Day**. Round visits are listed where they fall in the day, with **↻** before the stop number. The last two columns are filled only for a schedule with its days picked (9.6a): the days the stop is made ("Mon–Fri"), and its tasks that are not done on every one of them ("High Dusting: Mon").
 
 ### 10.3 Client templates
 
@@ -752,6 +776,16 @@ Map View → **🏷 Departments** → tap the rooms → name and color → **✓
 7. Add non-space tasks (discharges, cart setup) on each card where Josh wants them.
 8. Report each schedule: number, name, rooms, minutes of minutes.
 
+### E3. Make a schedule 5-day or 7-day
+
+1. In Scope, make sure the room types say how often they are cleaned (`7x / week`, `5x / week`…) and any task that is not done at every clean has its own "how often" (`1x / week`). Scope is Admin only.
+2. Max Schedules → Schedules → on the card tap **5-day · Mon–Fri** or **7-day · every day** (Josh decides which).
+3. On a 7-day schedule, ask Josh whether the weekend is **exactly the same** as a weekday; tick or leave the box to match his answer.
+4. Read the day bars. A red day is over: move something off it (**▸ What is done on which days** → tap another day), tap **⚖ Even out the days**, or take a room off the schedule.
+5. If the ⚠ weekend line shows, tell Josh which schedule and how many rooms.
+6. **🖨 Print schedule** → check the stack: one sheet per day, the right rooms on Saturday and Sunday.
+7. Report each day's "Nm of Mm", the check box's state, and anything moved by hand.
+
 ### E2. Put a task on rounds (Admin)
 
 1. **Scope → Space tasks.** In the box at the bottom type the task's name ("Initial trash pull") and its minutes (**or flat min**, or 1 min per N sq ft).
@@ -864,6 +898,8 @@ After any change, re-read the screen: the "N of M rooms" line, the schedule card
 - **▦ Split and ⤺ Unmerge do not touch the Calibration Editor's saved drawings.** If an old drawing of that floor is shipped again from the Calibration Editor, it can put the old outlines back. Routes, Floor Care stops, inspections and notes stay with the original room after a split. Neither was tried on a real iPad or the live workspace when this was written (2026-12-10).
 - **Overlapping wall lines on CAD floors** are how the map is drawn today (each room draws its own walls). They do not stop merging.
 - **CAD names and types stay as drawn** until someone renames or types them; CAD has no floor type.
+- **Weekend schedules are not built for you.** A 5-day schedule that holds 7-day rooms only warns that Saturday and Sunday are not covered. Only one schedule can do a room's General Clean, so a separate weekend schedule cannot take those rooms' cleans yet — the way to cover them today is a 7-day schedule with the weekend box left unticked.
+- **Day-by-day schedules:** a room with no choice of days (a 5-day room on a 7-day schedule) cannot be put on a weekend day by hand — change its room type or tick the weekend box. Max Schedules' Rooms tab and Workload Intelligence do not show days. Every-other-week and monthly tasks have a day but not a chosen week.
 - **Fixtures do not add time** yet.
 - **Max Policing** has no frequency model yet; passes are added by tapping again.
 - **Teammates:** creating a login is in the app; changing a password or role, or removing someone, is not.
