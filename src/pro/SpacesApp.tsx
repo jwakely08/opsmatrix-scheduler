@@ -24,7 +24,8 @@ import { hasGeneralClean, taskRounds } from "./rules";
 import { useCan } from "./roleContext";
 import { RoomTypeOptions } from "./RoomTypeOptions";
 import { typeBreakdown } from "./bulkRoomType";
-import { DeptSelect, FixtureSelect, LazySelect, VacuumDaysSelect } from "./fieldSelects";
+import { DeptSelect, FixtureOptions, FixtureSelect, LazySelect, VacuumDaysSelect } from "./fieldSelects";
+import { notePick } from "./recentPicks";
 import { whereOf, shapesKey, readWhereList, writeWhere, WHERE_LIST_KEY, type RoomWhere } from "./whereOnFloor";
 import { cantListMerge } from "./listMerge";
 
@@ -47,6 +48,40 @@ export function notesForSpace(data: ClassicData, sp: ClassicSpace): { own: strin
 export function hasNote(data: ClassicData, sp: ClassicSpace): boolean {
   const n = notesForSpace(data, sp);
   return Boolean(n.own) || n.linked.length > 0;
+}
+
+/** the red "!" that marks a room or a schedule with a note on it */
+export function NoteBang({ label }: { label?: string }) {
+  return <span className="notebang" role="img" aria-label={label ?? "Has a note"}>!</span>;
+}
+
+/**
+ * A note, wherever one is written (a room's, a schedule's): a red "!" while there is one, the box to
+ * write it in, and ✕ Clear note (Josh, 2026-12-15: "add notes… with an ! red thing whenever there's
+ * a note… and then the ability to clear the note").
+ */
+export function NoteBox({ label, value, onChange, onClear, placeholder, rows = 2, hint }: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  onClear: () => void;
+  placeholder?: string;
+  rows?: number;
+  hint?: string;
+}) {
+  const has = Boolean(value.trim());
+  return (
+    <div className={"notebox" + (has ? " has" : "")}>
+      <div className="notehead">
+        {has && <NoteBang />}
+        <span>{label}</span>
+        {has && <button type="button" className="pbtn small" onClick={onClear}>✕ Clear note</button>}
+      </div>
+      <textarea rows={rows} value={value} placeholder={placeholder} aria-label={label}
+        onChange={(e) => onChange(e.target.value)} />
+      {hint && <small>{hint}</small>}
+    </div>
+  );
 }
 
 /** "Hard floor — finished" is a mouthful in a table cell */
@@ -221,6 +256,14 @@ export function RoomEditor({ data, rules, space, onClose, commit }: {
           <span>Cleanable — counts toward EVS workload{clean === "Needs review" ? " (needs review until the room type is set)" : ""}</span>
         </label>
 
+        <NoteBox label="Note" value={String(draft.notes ?? "")} placeholder="keys, access, isolation, something to fix…"
+          hint="Shows as a red ! on the map and in the Room List, and while scheduling."
+          onChange={(v) => set({ notes: v })} onClear={() => set({ notes: "" })} />
+        {linked.length > 0 && (
+          <p className="pnote">📝 Manager notes linked to this room: {linked.map((n) => n.title || (n.body ?? "").slice(0, 40)).join(" · ")}</p>
+        )}
+
+
         <div className="pfield"><span>Tasks this room needs {hasGeneralClean(rules, draft) ? "(General Clean is always included)" : "(this type has no General Clean — its tasks make up its time)"}</span>
           <div className="ptasks">
             {hasGeneralClean(rules, draft) && <span className="ptask locked">General Clean</span>}
@@ -245,15 +288,6 @@ export function RoomEditor({ data, rules, space, onClose, commit }: {
           </div>
           <small>• = automatic for this room type or floor type. ↻ = done on a round (start of shift, a set time or end of day) instead of with the room's clean. Who does each task is decided in Max Schedules.</small>
         </div>
-
-        <label className="pfield">Notes <small>show wherever this room appears — including while scheduling</small>
-          <textarea rows={2} value={String(draft.notes ?? "")}
-            placeholder="keys, access, isolation notes…"
-            onChange={(e) => set({ notes: e.target.value })} />
-        </label>
-        {linked.length > 0 && (
-          <p className="pnote">📝 Manager notes linked to this room: {linked.map((n) => n.title || (n.body ?? "").slice(0, 40)).join(" · ")}</p>
-        )}
 
         {err && <p className="warntext">⚠ {err}</p>}
         <div className="prow endrow">
@@ -406,6 +440,14 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit, where, pick }:
 
   const act = (sp: ClassicSpace, mut: (d: ClassicData) => void) => commit(mut);
   const patch = (sp: ClassicSpace, p: Partial<ClassicSpace>) => commit((d) => { applyRoomPatch(d, rules, sp.id, p); });
+  // ! a room's note, read and written right under its row (Josh, 2026-12-15)
+  const [noteOpen, setNoteOpen] = useState<string | null>(null);
+  const [noteText, setNoteText] = useState("");
+  const openNote = (sp: ClassicSpace) => {
+    if (noteOpen === sp.id) { setNoteOpen(null); return; }
+    setNoteText(String(sp.notes ?? "")); setNoteOpen(sp.id);
+  };
+  const cols = (showDept ? 10 : 9) + (where ? 1 : 0) + (pick ? 1 : 0);
 
   return (
     <>
@@ -436,12 +478,18 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit, where, pick }:
                 : String(sp.roomType ?? "").trim() ? String(sp.roomType) + " (?)" : "— pick room type —";
               const fixtures = Math.round(Number(sp.fixtureCount) || 0);
               const floorMissing = !sp.floorType && issues.includes("floor type");
-              const note = hasNote(data, sp) && <span className="noteflag" aria-label="Has a note"> 📝</span>;
+              const noted = hasNote(data, sp);
+              const note = noted && (
+                <button type="button" className="notebtn" aria-expanded={noteOpen === sp.id}
+                  aria-label={`${String(sp.roomNumber ?? "").trim() || "This room"} has a note — tap to read it`}
+                  onClick={() => openNote(sp)}><NoteBang /></button>
+              );
               const at = pick ? pick.ids.indexOf(sp.id) : -1;
               const noPick = pick ? cantListMerge(sp) : "";
               const word = String(sp.roomNumber ?? "").trim() || String(sp.roomName ?? "").trim() || "this room";
               return (
-                <tr key={sp.id} className={(issues.length ? "warn" : "") + (at >= 0 ? " picked" : "") + (pick?.apart.has(sp.id) ? " apart" : "")}>
+                <React.Fragment key={sp.id}>
+                <tr className={(issues.length ? "warn" : "") + (at >= 0 ? " picked" : "") + (pick?.apart.has(sp.id) ? " apart" : "") + (noted ? " noted" : "")}>
                   {pick && (
                     <td className="c-pick">
                       {noPick ? <em className="dim" aria-label={`${word} can't be merged from the list: ${noPick}`}>no map</em> : (
@@ -493,8 +541,8 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit, where, pick }:
                       </td>
                       <td className="c-fix">
                         <LazySelect label="Fixtures" value={String(fixtures)} shown={String(fixtures)}
-                          onChange={(v) => patch(sp, { fixtureCount: Number(v) || 0 })}>
-                          {() => fixtureChoices(fixtures).map((n) => <option key={n} value={n}>{n}</option>)}
+                          onChange={(v) => { notePick("fixtures", v); patch(sp, { fixtureCount: Number(v) || 0 }); }}>
+                          {() => <FixtureOptions value={fixtures} />}
                         </LazySelect>
                       </td>
                       <td className="c-sq"><CellText numeric label="Square feet" value={String(Number(sp.squareFeet) || 0)}
@@ -529,6 +577,8 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit, where, pick }:
                       onChange={(e) => patch(sp, { cleanability: e.target.checked ? "Cleanable" : "Non-cleanable" })} />
                   </td>
                   <td className="rowacts">
+                    {mayEdit && <button className={"pbtn small" + (noteOpen === sp.id ? " primary" : "")} aria-expanded={noteOpen === sp.id}
+                      aria-label={noted ? "Read, change or clear this room's note" : "Add a note to this room"} onClick={() => openNote(sp)}>📝</button>}
                     {mayEdit && <button className="pbtn small" aria-label="Open the full editor — tasks and notes" onClick={() => onEdit(sp)}>✏</button>}
                     {mayEdit && <button className="pbtn small" aria-label="Duplicate this room" onClick={() => act(sp, (d) => { duplicateSpace(d, sp.id); })}>⧉</button>}
                     {mayDelete && (
@@ -540,9 +590,38 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit, where, pick }:
                     )}
                   </td>
                 </tr>
+                {noteOpen === sp.id && (() => {
+                  const n = notesForSpace(data, sp);
+                  const saved = n.own;
+                  return (
+                    <tr className="noterow">
+                      <td colSpan={cols}>
+                        {mayEdit ? (
+                          <div className="noteedit">
+                            <NoteBox label={`Note for ${word === "this room" ? word : "Room " + word}`} value={noteText}
+                              placeholder="keys, access, isolation, something to fix…"
+                              onChange={setNoteText}
+                              onClear={() => { setNoteText(""); if (saved) patch(sp, { notes: "" }); }} />
+                            <span className="noteacts">
+                              <button className="pbtn small primary" disabled={noteText.trim() === saved}
+                                onClick={() => patch(sp, { notes: noteText.trim() })}>
+                                {noteText.trim() === saved ? (saved ? "✓ Saved" : "Save note") : "Save note"}
+                              </button>
+                              <button className="pbtn small" onClick={() => setNoteOpen(null)}>Close</button>
+                            </span>
+                          </div>
+                        ) : saved && <p className="noteread"><NoteBang /> {saved}</p>}
+                        {n.linked.map((m) => (
+                          <p key={m.id} className="noteread linked"><NoteBang /> {m.title || ""}{m.title && m.body ? " — " : ""}{m.body ?? ""} <em className="dim">(from Max Notes — cleared there)</em></p>
+                        ))}
+                      </td>
+                    </tr>
+                  );
+                })()}
+                </React.Fragment>
               );
             })}
-            {!sorted.length && <tr><td colSpan={(showDept ? 10 : 9) + (where ? 1 : 0) + (pick ? 1 : 0)}><p className="pnote">No rooms match.</p></td></tr>}
+            {!sorted.length && <tr><td colSpan={cols}><p className="pnote">No rooms match.</p></td></tr>}
           </tbody>
         </table>
       </div>
@@ -578,6 +657,7 @@ export function roomMatchesFilters(sp: ClassicSpace, f: RoomListFilters, rules: 
   if (f.ftype && !is(sp.floorType, f.ftype)) return false;
   if (f.pri && spacePriority(sp) !== f.pri) return false;
   if (f.task && !requiredTasks(rules, sp).includes(f.task)) return false;
+  if (f.show === "noted" && !String(sp.notes ?? "").trim()) return false;
   if (f.show === "attention" && !spaceIncomplete(sp, rules).length) return false;
   if (f.show === "complete" && spaceIncomplete(sp, rules).length) return false;
   if (f.show === "notcleaned" && !notCleaned(rules, sp)) return false;
@@ -713,6 +793,7 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
             <option value="complete">Room data complete</option>
             <option value="cleaned">Cleaned by EVS</option>
             <option value="notcleaned">Not cleaned by EVS</option>
+            <option value="noted">! Has a note</option>
           </select>
         </label>
         {anyF && <button className="pbtn small" onClick={() => { setF(NO_FILTERS); setQ(""); }}>Clear</button>}

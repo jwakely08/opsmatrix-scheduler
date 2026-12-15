@@ -146,6 +146,8 @@ describe("Room List filters", () => {
     expect(pick("cleaned")).toEqual(["o", "p"]);
   });
   it("floor, room type, task", () => {
+    // ! Has a note (2026-12-15): only rooms with a note of their own; spaces alone are not a note
+    expect([office, mech, patient].filter((sp) => roomMatchesFilters({ ...sp, notes: sp.id === office.id ? "key at the desk" : "  " }, { ...NONE, show: "noted" }, rules)).map((sp) => sp.id)).toEqual([office.id]);
     expect(roomMatchesFilters(patient, { ...NONE, floor: "5", rtype: "Patient Room", task: "high-dusting" }, rules)).toBe(true);
     expect(roomMatchesFilters(office, { ...NONE, floor: "5" }, rules)).toBe(false);
     expect(roomMatchesFilters(office, { ...NONE, task: "high-dusting" }, rules)).toBe(false);
