@@ -405,6 +405,21 @@ export function applyRoomPatch(data: ClassicData, rules: Rules, spaceId: string,
   return true;
 }
 
+/**
+ * The note on a whole schedule (Josh, 2026-12-15: "things that need to change"): written, changed,
+ * or — with nothing but spaces — cleared. Ours to read: never printed, never exported to a client.
+ * Returns whether anything changed.
+ */
+export function setScheduleNote(data: ClassicData, scheduleId: string, text: string): boolean {
+  const s = (data.v7.schedules ?? []).find((x) => x.id === scheduleId);
+  if (!s) return false;
+  const next = String(text ?? "").trim();
+  if (String(s.notes ?? "").trim() === next) return false;
+  s.notes = next;
+  s.updatedAt = new Date().toISOString();
+  return true;
+}
+
 /** how many fixtures a drop-down offers (a room that already holds more keeps its own number in the list) */
 export const FIXTURE_MAX = 40;
 export function fixtureChoices(current?: unknown): number[] {
