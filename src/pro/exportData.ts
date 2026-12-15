@@ -20,7 +20,7 @@ import {
   type ClassicData, type ClassicSpace
 } from "./classicStore";
 import { buildScheduleDoc, parseClock, formatClock } from "./scheduleDoc";
-import { computeMinutes, splitEndOfDay, type Rules } from "./rules";
+import { computeMinutes, splitRounds, type Rules } from "./rules";
 
 const txt = (v: unknown) => String(v ?? "").trim();
 export type Cell = string | number;
@@ -173,7 +173,8 @@ export const STOPS_SHEET_HEADERS = [
   "Schedule #", "Schedule Name", "Stop #", "Start Time", "End Time",
   "Room Number", "Room Name", "Building", "Floor", "Department", "Room Type",
   "Square Feet", "Priority (1-3)", "Tasks This Visit", "Est. Minutes",
-  // "Clean" for the room's own stop; "End-of-day round" for the return visit, same Stop #
+  // "Clean" for the room's own stop; the round's name ("Start-of-shift round", "1:00 PM round",
+  // "End-of-day round") for a round visit, same Stop #
   "Visit"
 ] as const;
 
@@ -234,10 +235,10 @@ export function clientScheduleRows(
   const byId = new Map((data.v7.spaces ?? []).map((sp) => [sp.id, sp]));
   const rows: Cell[][] = [[...CLIENT_SCHEDULE_HEADERS]];
   const hours = `${doc.shiftStart} – ${doc.shiftEnd}`;
-  // the rooms in cleaning order, then the end-of-day round's return visits (↻ with the room's own stop
-  // number). Building, floor and department are the ROOM's own (Josh: "separate it out by floor and by
-  // department"), so a sheet sorts cleanly by any of them.
-  for (const r of [...doc.rows, ...(doc.round?.rows ?? [])]) {
+  // every stop in the order the day happens — the rooms, and each round's visits where the round falls
+  // (↻ with the room's own stop number). Building, floor and department are the ROOM's own (Josh:
+  // "separate it out by floor and by department"), so a sheet sorts cleanly by any of them.
+  for (const r of dayStops(doc)) {
     const sp = byId.get(r.spaceId);
     rows.push([
       r.round ? `↻ ${r.order}` : r.order, txt(r.roomNumber), txt(r.roomName), txt(r.roomType),
@@ -248,6 +249,11 @@ export function clientScheduleRows(
     ]);
   }
   return rows;
+}
+
+/** every room stop on a schedule in the order the day happens — the room-by-room run with each round's visits where the round falls */
+function dayStops(doc: ReturnType<typeof buildScheduleDoc>) {
+  return doc.timeline.flatMap((i) => (i.kind === "room" ? [i.row] : []));
 }
 
 export function schedulesWorkbookSheets(data: ClassicData, rules: Rules): NamedSheet[] {
@@ -268,8 +274,9 @@ export function schedulesWorkbookSheets(data: ClassicData, rules: Rules): NamedS
       doc.totals.nonSpaceMinutes, doc.totals.breakMinutes, doc.totals.totalMinutes
     ]);
 
-    // the room-by-room run, then the end-of-day round's return visits (same Stop #, "Visit" says which)
-    for (const r of [...doc.rows, ...(doc.round?.rows ?? [])]) {
+    // every stop in the order the day happens: the rooms, and each round's visits where the round
+    // falls (same Stop #, "Visit" says which round)
+    for (const r of dayStops(doc)) {
       const sp = byId.get(r.spaceId);
       const end = parseClock(r.startTime);
       stopRows.push([
@@ -278,15 +285,16 @@ export function schedulesWorkbookSheets(data: ClassicData, rules: Rules): NamedS
         txt(r.roomNumber), txt(r.roomName), txt(sp?.building), txt(sp?.floor),
         txt(sp?.department), txt(r.roomType), Number(sp?.squareFeet) || "",
         PRIORITY_NUM[r.priority], r.tasks.join(" + "), r.minutes,
-        r.round ? "End-of-day round" : "Clean"
+        r.round ? (r.roundLabel ?? "Round") : "Clean"
       ]);
       // per-task minutes: the engine's own itemized lines for this visit
       if (sp) {
         const cov = coverageForSpace(data, sp.id).find((c) => c.scheduleId === sched.id);
         if (cov) {
-          const { now, later } = splitEndOfDay(rules, cov.tasks);
+          const { now } = splitRounds(rules, cov.tasks);
+          // a round visit prices its own tasks ONCE — the other rounds have their own rows
           const { lines } = computeMinutes(rules, sp, r.round
-            ? { tasks: later, includeBase: false }
+            ? { tasks: r.taskIds ?? [], includeBase: false, perVisit: true }
             : { tasks: now, includeBase: cov.primary });
           let sum = 0;
           for (const l of lines) {

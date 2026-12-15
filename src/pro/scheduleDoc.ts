@@ -15,6 +15,14 @@
 //     one return round after every room, in the same order, timed to finish
 //     as the shift ends (before cart teardown). The room keeps the task and
 //     the schedule still covers it; only the running order moves it.
+//   • ROUNDS (Josh, 2026-12-15: "an initial trash pull right away, before they actually do the
+//     cleaning… and then another refresh later on" · "a specific time or at the beginning or end
+//     of shift… that task would take precedence when it's given a direct time"): the end-of-day
+//     round is now one of several a task can be on. A START-OF-SHIFT round goes through the rooms
+//     before the cleaning starts; a round AT A SET TIME takes its place in the day at that time —
+//     the room-by-room run stops for it at the first stop boundary at or after that time, then
+//     carries on (like a break, never in the middle of a room); the END-OF-DAY round is as before.
+//     Each round is its own visit and its minutes count again.
 //
 // This module is pure (no DOM, no storage) so the numbers can be tested.
 import {
@@ -22,8 +30,9 @@ import {
   type ClassicData, type ClassicSchedule, type ClassicSpace, type NonSpaceTask, type Priority
 } from "./classicStore";
 import {
-  breaksForShift, computeMinutes, generalCleanLine, hasGeneralClean, includedTasksFor, includedTasksForRoom, splitEndOfDay,
-  typeIdFromLabel, type Rules, type BreakRule, type DutyPosition, type ProcedureStep
+  breaksForShift, computeMinutes, generalCleanLine, hasGeneralClean, includedTasksFor, includedTasksForRoom, splitRounds,
+  taskRounds, taskVisitMinutes, roundKey, roundLabel,
+  typeIdFromLabel, type Rules, type BreakRule, type DutyPosition, type ProcedureStep, type TaskRound
 } from "./rules";
 
 export interface DocRow {
@@ -43,18 +52,31 @@ export interface DocRow {
   generalClean?: string;
   priority: Priority;
   minutes: number;
-  /** a return visit in the end-of-day round (order = the room's own stop number, so it's found on the map) */
+  /** a visit on a round (order = the room's own stop number, so it's found on the map) */
   round?: boolean;
+  /** which round (DocRound.key) and its name — set with `round` */
+  roundKey?: string;
+  roundLabel?: string;
+  /** the task ids done on this round visit */
+  taskIds?: string[];
 }
 
-/** the end-of-day round: every return visit, after the rooms, in the order the rooms were cleaned */
+/** one round: every visit it makes, in the order the rooms are cleaned */
 export interface DocRound {
+  /** "start" · "t:13:00" · "end" */
+  key: string;
+  at: TaskRound["at"];
+  /** "Start-of-shift round" · "1:00 PM round" · "End-of-day round" */
   label: string;
+  /** what the worker is told: through the rooms first / back through the rooms */
+  note: string;
   startTime: string;
   endTime: string;
   /** work minutes across the round's stops (breaks inside it are counted with the breaks) */
   minutes: number;
   rows: DocRow[];
+  /** set for a time outside this schedule's shift hours: done straight after the rooms instead */
+  offHours?: boolean;
 }
 
 export interface DocBreak {
@@ -104,7 +126,9 @@ export interface ScheduleDoc {
   color: string;
   /** the room-by-room run — one stop per room, numbered on the map */
   rows: DocRow[];
-  /** the end-of-day round's return visits, or null when no task on this schedule is timed that way */
+  /** every round this schedule makes, in the order the day happens */
+  rounds: DocRound[];
+  /** the end-of-day round among them, or null */
   round: DocRound | null;
   breaks: DocBreak[];
   /** start duties, rooms, breaks, the end-of-day round and end duties, in clock order */
@@ -409,31 +433,124 @@ export function buildScheduleDoc(
     ? (sched.routeStopMinutes as Record<string, number> | undefined)
     : undefined) ?? null;
 
-  // the return visits the end-of-day round will make, collected as the rooms go by
-  const returns: { sp: ClassicSpace; tasks: string[]; minutes: number; order: number | null }[] = [];
-
+  // ── first, the plan: each room's own stop, and the visits each ROUND makes to it ──
+  interface Visit { sp: ClassicSpace; tasks: string[]; raw: number; minutes: number; order: number }
+  interface Slot { spec: TaskRound; key: string; visits: Visit[] }
+  interface Stop { sp: ClassicSpace; cov: ReturnType<typeof coverageForSpace>[number] | undefined; now: string[]; minutes: number; order: number }
+  const slots = new Map<string, Slot>();
+  const stops: Stop[] = [];
+  const roundOnly: { sp: ClassicSpace; visits: Visit[] }[] = [];
   for (const sp of ordered) {
     const cov = coverageForSpace(data, sp.id).find((c) => c.scheduleId === sched.id);
     if (!cov && !routeMinutes) continue;
 
-    // what this schedule does here NOW, and what it comes back for at the end of the day
-    const { now, later } = cov && !routeMinutes ? splitEndOfDay(rules, cov.tasks) : { now: cov?.tasks ?? [], later: [] };
+    // what this schedule does here on the room's own stop, and what it comes (back) for on a round
+    const { now, later } = cov && !routeMinutes ? splitRounds(rules, cov.tasks) : { now: cov?.tasks ?? [], later: [] };
     const whole = routeMinutes
       ? Math.round(Number(routeMinutes[sp.id]) || 0)
       : coverageMinutes(rules, sp, cov!);
-    // the stop's own minutes; the round gets the rest, so the two always add up to the whole
-    const minutes = later.length ? computeMinutes(rules, sp, { tasks: now, includeBase: cov!.primary }).total : whole;
-    if (cov && !cov.primary && !now.length && later.length) {
-      // this schedule only comes back here at the end of the day — no stop of its own in the run
-      returns.push({ sp, tasks: later, minutes: whole, order: null });
-      continue;
+    // a room this schedule only visits on rounds has no stop of its own in the run
+    const hasStop = !(cov && !cov.primary && !now.length && later.length);
+    const minutes = !hasStop ? 0
+      : later.length ? computeMinutes(rules, sp, { tasks: now, includeBase: cov!.primary }).total : whole;
+    const order = hasStop ? stops.length + 1 : 0;
+    if (hasStop) stops.push({ sp, cov, now, minutes, order });
+
+    // one visit per round the room's round tasks are on; a task on two rounds is in both
+    const mine = new Map<string, Visit>();
+    const sqft = Number(sp.squareFeet) || 0;
+    const included = includedTasksFor(rules, typeIdFromLabel(rules, String(sp.roomType ?? "")));
+    for (const id of later) {
+      const t = rules.tasks.find((x) => x.id === id);
+      for (const spec of taskRounds(t)) {
+        const key = roundKey(spec);
+        if (!slots.has(key)) slots.set(key, { spec, key, visits: [] });
+        let v = mine.get(key);
+        if (!v) { v = { sp, tasks: [], raw: 0, minutes: 0, order }; mine.set(key, v); slots.get(key)!.visits.push(v); }
+        v.tasks.push(id);
+        // a task the room's General Clean already includes prices nothing, on a round as anywhere
+        if (t && !included.includes(id)) v.raw += taskVisitMinutes(t, sqft);
+      }
     }
+    // whole minutes for each visit, so that the stop and its round visits ALWAYS add up to what the
+    // schedule counts for the room (largest remainders take the odd minute)
+    const visits = [...mine.values()];
+    const target = Math.max(0, whole - minutes);
+    const rawSum = visits.reduce((a, v) => a + v.raw, 0);
+    const ideal = visits.map((v, i) => (rawSum > 0 ? (v.raw / rawSum) * target : i === 0 ? target : 0));
+    let left = target;
+    visits.forEach((v, i) => { v.minutes = Math.floor(ideal[i]); left -= v.minutes; });
+    visits.map((v, i) => ({ v, frac: ideal[i] - Math.floor(ideal[i]) })).sort((a, b) => b.frac - a.frac)
+      .slice(0, Math.max(0, left)).forEach(({ v }) => { v.minutes += 1; });
+    if (!hasStop) roundOnly.push({ sp, visits });
+  }
+  // a room with no stop of its own is numbered after the rooms that have one — the same number on every round
+  roundOnly.forEach(({ visits }, i) => { for (const v of visits) v.order = stops.length + i + 1; });
 
+  // the rounds in the order a day runs: start, the set times by this shift's clock, end
+  const startSlot = slots.get("start") ?? null;
+  const endSlot = slots.get("end") ?? null;
+  const timed = [...slots.values()].filter((sl) => sl.spec.at === "time").map((sl) => {
+    const at = parseClock(sl.spec.time) ?? 0;
+    // measured from the shift's own start, so shifts crossing midnight work
+    const offset = ((at - shift.start) % 1440 + 1440) % 1440;
+    return { slot: sl, due: offset < span ? shift.start + offset : null };
+  }).sort((a, b) => (a.due ?? Infinity) - (b.due ?? Infinity) || a.slot.key.localeCompare(b.slot.key));
+
+  const rounds: DocRound[] = [];
+  /** run one round, starting no earlier than `at`: its heading, then a stop in each room, breaks between */
+  const runRound = (sl: Slot, at: number, offHours = false): number => {
+    // breaks due before the round still print at their proper times, ahead of it
+    takeBreaksDue(false, at);
+    clock = Math.max(clock, at);
+    const begun = clock;
+    const label = roundLabel(sl.spec);
+    const head: DocRound = {
+      key: sl.key, at: sl.spec.at, label,
+      note: offHours ? "outside this shift's hours, so it is done after the rooms"
+        : sl.spec.at === "start" ? "through your rooms before the cleaning starts" : "back through your rooms",
+      startTime: formatClock(clock), endTime: "", minutes: sl.visits.reduce((a, v) => a + v.minutes, 0), rows: [],
+      ...(offHours ? { offHours: true } : {})
+    };
+    timeline.push({ kind: "round", round: head });
+    for (const v of sl.visits) {
+      takeBreaksDue();
+      const row: DocRow = {
+        spaceId: v.sp.id,
+        order: v.order,
+        startTime: formatClock(clock),
+        roomNumber: String(v.sp.roomNumber ?? ""),
+        roomName: String(v.sp.roomName ?? v.sp.roomNumber ?? ""),
+        roomType: String(v.sp.roomType ?? ""),
+        tasks: coverageTaskLabels(rules, { primary: false, tasks: v.tasks }),
+        priority: spacePriority(v.sp),
+        minutes: v.minutes,
+        round: true, roundKey: sl.key, roundLabel: label, taskIds: v.tasks
+      };
+      head.rows.push(row);
+      timeline.push({ kind: "room", row });
+      clock += v.minutes;
+    }
+    head.endTime = formatClock(clock);
+    rounds.push(head);
+    return begun;
+  };
+
+  // ── the start-of-shift round: through the rooms before the cleaning starts ──
+  if (startSlot) { takeBreaksDue(); runRound(startSlot, clock); }
+
+  // ── the room-by-room run. A round set for a time takes its place AT that time: the run stops
+  // for it at the first stop boundary at or after it (never in the middle of a room), then carries on.
+  for (const st of stops) {
     takeBreaksDue();
-
+    while (timed.length && timed[0].due !== null && clock >= timed[0].due) {
+      runRound(timed.shift()!.slot, clock);
+      takeBreaksDue();
+    }
+    const { sp, cov, now } = st;
     const row: DocRow = {
       spaceId: sp.id,
-      order: rows.length + 1,
+      order: st.order,
       startTime: formatClock(clock),
       roomNumber: String(sp.roomNumber ?? ""),
       roomName: String(sp.roomName ?? sp.roomNumber ?? ""),
@@ -447,12 +564,11 @@ export function buildScheduleDoc(
       }, sp) : ["Route stop"],
       ...(cov?.primary && hasGeneralClean(rules, sp) ? { generalClean: generalCleanLine(rules, sp).text } : {}),
       priority: spacePriority(sp),
-      minutes
+      minutes: st.minutes
     };
     rows.push(row);
     timeline.push({ kind: "room", row });
-    clock += minutes;
-    if (later.length) returns.push({ sp, tasks: later, minutes: Math.max(0, whole - minutes), order: row.order });
+    clock += st.minutes;
   }
 
   // when the last room is done — before any breaks still to come
@@ -461,13 +577,18 @@ export function buildScheduleDoc(
   const ends = tasks.filter((t) => t.position === "end");
   const endTotal = ends.reduce((s, t) => s + t.item.minutes, 0);
 
+  // ── the timed rounds still to come: one set for a time outside this shift's hours is done now,
+  // straight after the rooms (it is never dropped); the rest wait for their own time
+  for (const t of timed.filter((x) => x.due === null)) runRound(t.slot, clock, true);
+  for (const t of timed.filter((x) => x.due !== null)) runRound(t.slot, t.due!);
+  // when the end-of-day round begins — the ongoing duties' window closes there
+  let roundStart: number | null = null;
+
   // ── the end-of-day round: back through the rooms, in the same order, timed
   // to finish as the shift ends (the end duties come after it). Breaks that
   // fall inside it stretch it, so it starts that much earlier.
-  let round: DocRound | null = null;
-  let roundStart: number | null = null;
-  if (returns.length) {
-    const roundTotal = returns.reduce((s, r) => s + r.minutes, 0);
+  if (endSlot) {
+    const roundTotal = endSlot.visits.reduce((s, v) => s + v.minutes, 0);
     let anchor = shift.start + span - endTotal - roundTotal;
     for (let i = 0; i < 5; i++) {
       // a break still to come that ends after the round would start lands inside it
@@ -476,40 +597,14 @@ export function buildScheduleDoc(
       if (next === anchor) break;
       anchor = next;
     }
-    roundStart = Math.max(clock, anchor);
-    // breaks due before the round still print at their proper times, ahead of it
-    takeBreaksDue(false, roundStart);
-    clock = Math.max(clock, roundStart);
-    const head: DocRound = { label: "End-of-day round", startTime: formatClock(clock), endTime: "", minutes: roundTotal, rows: [] };
-    timeline.push({ kind: "round", round: head });
-    // a room with no stop of its own in the run is numbered after the rooms that have one
-    let extra = rows.length;
-    for (const r of returns) {
-      takeBreaksDue();
-      const row: DocRow = {
-        spaceId: r.sp.id,
-        order: r.order ?? ++extra,
-        startTime: formatClock(clock),
-        roomNumber: String(r.sp.roomNumber ?? ""),
-        roomName: String(r.sp.roomName ?? r.sp.roomNumber ?? ""),
-        roomType: String(r.sp.roomType ?? ""),
-        tasks: coverageTaskLabels(rules, { primary: false, tasks: r.tasks }),
-        priority: spacePriority(r.sp),
-        minutes: r.minutes,
-        round: true
-      };
-      head.rows.push(row);
-      timeline.push({ kind: "room", row });
-      clock += r.minutes;
-    }
-    head.endTime = formatClock(clock);
-    round = head;
+    roundStart = runRound(endSlot, Math.max(clock, anchor));
   }
+  const round = rounds.find((r) => r.at === "end") ?? null;
 
   // a short list of rooms can finish before a break comes round — the worker
   // still gets it, so it prints at its proper time rather than vanishing
-  if (rows.length || round || startDuties.length || ends.length) takeBreaksDue(true);
-  const roundRows = round?.rows ?? [];
+  if (rows.length || rounds.length || startDuties.length || ends.length) takeBreaksDue(true);
+  const roundRows = rounds.flatMap((r) => r.rows);
   const roomMinutes = [...rows, ...roundRows].reduce((s, r) => s + r.minutes, 0);
 
   // end-of-shift duties (cart teardown) are the last stops: they finish as
@@ -522,8 +617,9 @@ export function buildScheduleDoc(
   const nonSpaceMinutes = tasks.reduce((s, t) => s + t.item.minutes, 0);
   const shiftDutyMinutes = [...startDuties, ...endDuties].reduce((s, t) => s + t.minutes, 0);
 
-  // every room this schedule visits, counted once — a round-only room counts too
-  const visited = [...rows, ...roundRows.filter((r) => r.order > rows.length)];
+  // every room this schedule visits, counted once — a round-only room counts too (once, however many rounds)
+  const seenOnly = new Set<string>();
+  const visited = [...rows, ...roundRows.filter((r) => r.order > rows.length && !seenOnly.has(r.spaceId) && Boolean(seenOnly.add(r.spaceId)))];
   const priority: Record<Priority, number> = { High: 0, Medium: 0, Low: 0 };
   for (const r of visited) priority[r.priority]++;
 
@@ -552,6 +648,7 @@ export function buildScheduleDoc(
       { month: "long", day: "numeric", year: "numeric" }),
     color: String(sched.color ?? "#0d9488"),
     rows,
+    rounds,
     round,
     breaks,
     timeline,
