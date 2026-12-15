@@ -702,6 +702,8 @@ describe("rounds — in the day's running order", () => {
     expect(doc.timeline.map((s) => s.kind)).toEqual(["room", "room", "round", "room", "room"]);
     expect(doc.roomsEnd).toBe("7:22 AM");
     expect(doc.rounds[0]).toMatchObject({ key: "t:13:00", label: "1:00 PM round", startTime: "1:00 PM", endTime: "1:06 PM", minutes: 6 });
+    expect(doc.rounds[0].setFor).toBe("1:00 PM");
+    expect(doc.rounds[0].lateBy).toBeUndefined();   // on time: nothing was in its way
     expect(doc.rounds[0].offHours).toBeUndefined();
     adds(data, rules, doc);
   });
@@ -717,6 +719,25 @@ describe("rounds — in the day's running order", () => {
     expect(doc.rows.map((r) => r.startTime)).toEqual(["7:00 AM", "7:17 AM"]);
     expect(doc.roomsEnd).toBe("7:28 AM");
     adds(data, rules, doc);
+  });
+
+  it("a room that runs past the set time is finished first: a 1:00 PM round starts at 1:03, and says so", () => {
+    // Josh, 2026-12-15: "let them finish that task… let's say the task goes three minutes past 1 PM,
+    // then it's set to start at 1:03 PM"
+    const rules = withTasks(RULES, REFRESH);
+    const data = fixture();
+    data.v7.shifts = [{ id: "sh1", name: "1st Shift", start: "12:41 PM", end: "8:41 PM", active: true }];
+    setCoverage(data, "sp-101", "sched-a", true, ["refresh"]);   // 12:41 – 12:52
+    setCoverage(data, "sp-102", "sched-a", true, ["refresh"]);   // 12:52 – 1:03, three minutes past
+    setCoverage(data, "sp-c1", "sched-a", true, []);             // still waiting when the round comes
+    const doc = buildScheduleDoc(data, rules, data.v7.schedules![0], { date: DATE });
+    expect(doc.rows.slice(0, 2).map((r) => [r.roomNumber, r.startTime, r.minutes])).toEqual([["101", "12:41 PM", 11], ["102", "12:52 PM", 11]]);
+    expect(doc.timeline.map((s) => (s.kind === "room" ? (s.row.round ? "↻" : "") + s.row.roomNumber : s.kind)))
+      .toEqual(["101", "102", "round", "↻101", "↻102", "C-1"]);
+    expect(doc.rounds[0]).toMatchObject({ label: "1:00 PM round", setFor: "1:00 PM", lateBy: 3, startTime: "1:03 PM", endTime: "1:09 PM" });
+    expect(doc.rounds[0].rows[0].startTime).toBe("1:03 PM");
+    // and the run carries on straight after the round
+    expect(doc.rows[2]).toMatchObject({ roomNumber: "C-1", startTime: "1:09 PM" });
   });
 
   it("a time outside the schedule's shift hours is not dropped: done after the rooms, and flagged", () => {
