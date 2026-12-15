@@ -530,7 +530,7 @@ Lists every room with work nobody is scheduled to do (rooms EVS does not clean a
 - **S M T W T F S** day buttons, **hours**, and a **break schedule** picker — used by the client export.
 - **Cleaned in this order** — the numbered rooms with their tasks and minutes; **↑ ↓** fix a mis-tap.
 - **＋ Add non-space task (discharges…)** — pick the task, then how many. Time multiplies out, qualifiers included (5 discharges × (40 + 5 travel) = 225 minutes).
-- Each **↻ round** the schedule makes appears as its own block under the rooms — "↻ Start-of-shift round · 7:00 AM – 7:04 AM · 4 min", "↻ 1:00 PM round …", "↻ End-of-day round …" — listing each room it visits, the task and its minutes. A room row that says **"rounds only — see below"** is visited only on rounds. If a block says the time is **outside the schedule's shift hours**, the round is done straight after the rooms: change the time in Scope, or the shift on the schedule.
+- Each **↻ round** the schedule makes appears as its own block under the rooms — "↻ Start-of-shift round · 7:00 AM – 7:04 AM · 4 min", "↻ 1:00 PM round …", "↻ End-of-day round …" — listing each room it visits, the task and its minutes. A round at a set time never cuts a room short: if the room before it runs past the time, the block says "set for 1:00 PM. The stop before it runs 3 min past that, so the round starts at 1:03 PM", and the rooms after it move later by the same amount. A room row that says **"rounds only — see below"** is visited only on rounds. If a block says the time is **outside the schedule's shift hours**, the round is done straight after the rooms: change the time in Scope, or the shift on the schedule.
 
 ### 9.7 The checkbox above the cards
 
