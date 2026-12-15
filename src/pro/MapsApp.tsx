@@ -57,6 +57,8 @@ import { unmergeRoom, mergeMemory, cantUnmerge } from "./mergeRooms";
 import { cloudConfigured } from "./cloudConfig";
 import { PrintSchedule } from "./PrintSchedule";
 import { ScheduleDays, DayBars } from "./ScheduleDays";
+import { RoomFinder } from "./RoomFinder";
+import { planOfRoom } from "./roomFinder";
 import { planDays, busiestDay, settleAllDayPlans, daysWords, DAY_NAME, DAY_SHORT } from "./dayPlan";
 import { AiPlanImport } from "./AiPlanImport";
 import { RoverMode } from "./RoverMode";
@@ -699,6 +701,26 @@ export function MapsApp() {
   }, [tab, deptOutline, deptMode, plan, shapes, spaces, data]);
 
   const roomSelected = spaces.find((s) => s.id === roomSel) ?? null;
+
+  // 🔎 Find a room (Josh, 2026-12-15: "look up a room number and it finds the room for you"): the map
+  // goes to the room — its building, its floor, a 📍 on it, slid into sight — and its panel opens.
+  const [found, setFound] = useState<string | null>(null);
+  const goToRoom = (sp: ClassicSpace) => {
+    const p = planOfRoom(sp, plans);
+    // a room that is drawn on no floor plan cannot be shown on a map: its details open instead
+    if (!p) { setFound(null); openEditor(sp); return; }
+    const b = planBuilding(p);
+    if (buildings.length > 1 && b !== activeBuilding) { setMapBuilding(b); saveMapBuilding(b); }
+    setPlanId(p.id);
+    // while a tool is on (departments, merge, split, clone, rename, tapping rooms onto a schedule) a
+    // picked room means something else — the room is only pointed out
+    const busy = tab === "spaces" ? (deptMode || mergeMode || split.on || clone.on || rename.on) : Boolean(schedSelected);
+    if (!busy) setRoomSel(sp.id);
+    setFound(sp.id);
+  };
+  const foundSpace = found ? spaces.find((s) => s.id === found && s.visualPlanId === plan?.id) : undefined;
+  const foundAt = foundSpace ? shapes.get(foundSpace.id)?.c : undefined;
+  const foundPin = foundSpace && foundAt ? { x: foundAt.x, y: foundAt.y, label: String(foundSpace.roomNumber ?? "").trim() || "here", found: true } : null;
   const schedSelected = schedules.find((s) => s.id === schedSel) ?? null;
   // a schedule built by hand, open for editing on the map: the one kind a box may add rooms to
   const schedBoxable = tab === "map" && Boolean(schedSelected) && !schedSelected?.floorCareId && !schedSelected?.routeOnly;
@@ -817,8 +839,16 @@ export function MapsApp() {
         )}
       </header>
 
+      {/* 🔎 with several buildings and none chosen yet, a room number still gets you there: the finder picks the building */}
+      {onMapView && needsBuilding && (
+        <div className="pro-filters">
+          <RoomFinder spaces={data.v7.spaces ?? []} plans={plans} onGo={goToRoom} />
+        </div>
+      )}
       {onMapView && !needsBuilding && (
         <div className="pro-filters">
+          {/* 🔎 type a room number, tap the match, and the map goes to it (Max Space's Map View and Max Schedules' map) */}
+          <RoomFinder spaces={data.v7.spaces ?? []} plans={plans} onGo={goToRoom} />
           {buildings.length > 1 && (
             <label className="psel"><span>Building</span>
               <select value={activeBuilding ?? ""} onChange={(e) => chooseBuilding(e.target.value)}>
@@ -1143,6 +1173,7 @@ export function MapsApp() {
               return u.baseUncovered || u.tasks.length > 0 ? "⚠" : null;
             } : undefined}
             selectedId={roomSel}
+            marker={foundPin} follow={found}
             // "Drag to select" on: a box only ever ADDS (a tap still takes one room off / out), and
             // rooms the pickers above the map have faded are left out of it
             onBox={!dragSelect ? undefined
@@ -1166,6 +1197,7 @@ export function MapsApp() {
               }
               : undefined}
             onRoom={(sp) => {
+              setFound(null); // the 📍 from Find a room has done its job once the map is tapped
               // ▦ Split: the first tap picks the room, taps after that pick its squares
               if (tab === "spaces" && split.on) {
                 if (!sp) return;
