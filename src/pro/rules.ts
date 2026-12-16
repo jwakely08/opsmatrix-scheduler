@@ -5,6 +5,7 @@
 // kept in sync by writing each space's estimatedCleaningMinutes.
 import type { IntakeProfile } from "./intakeScope";
 import { APPROVED_ROOM_TYPES, approvedType } from "./approvedTypes";
+import { isElevatorLobbyName } from "./systemsNames";
 
 export interface TaskRule {
   id: string;
@@ -164,8 +165,8 @@ export function taskSourceLabel(t: TaskRule): string | null {
 
 /** the floor rule the built-in floor tasks start with (and pre-feature accounts get) */
 const FLOOR_TASK_DEFAULTS: Record<string, { autoForFloor: FloorKind[]; floorSkipTypes: string[] }> = {
-  "damp-mop": { autoForFloor: ["hard-finished", "hard-unfinished"], floorSkipTypes: ["corridor", "hallway"] },
-  vacuum: { autoForFloor: ["carpet"], floorSkipTypes: ["corridor", "hallway"] }
+  "damp-mop": { autoForFloor: ["hard-finished", "hard-unfinished"], floorSkipTypes: ["corridor", "hallway", "elevator-lobby"] },
+  vacuum: { autoForFloor: ["carpet"], floorSkipTypes: ["corridor", "hallway", "elevator-lobby"] }
 };
 
 /**
@@ -433,6 +434,8 @@ export interface Rules {
   procedure: CleaningProcedure;
   /** which preloaded set this rulebook has taken in (PRELOAD_ID) — see applyPreload */
   preload?: string;
+  /** elevator lobbies broken out like corridors (ELEV_LOBBY_STAMP) — see breakOutElevatorLobbies */
+  elevatorLobbies?: string;
   /** the intake form Scope was set up from — kept for reference (intakeScope.ts) */
   intake?: IntakeProfile;
 }
@@ -465,7 +468,7 @@ export function issaCategory(id: string | undefined): IssaCategory | undefined {
 export const ISSA_TYPE_CATEGORY: Record<string, string> = {
   office: "office", storage: "office", "conference-room": "conference",
   lobby: "lobby-corridor", "waiting-room": "lobby-corridor", corridor: "lobby-corridor",
-  hallway: "lobby-corridor", stairwell: "lobby-corridor",
+  hallway: "lobby-corridor", stairwell: "lobby-corridor", "elevator-lobby": "lobby-corridor",
   elevator: "elevator", restroom: "restroom",
   lounge: "break-room", "break-room": "break-room",
   "exam-room": "clinical", "emergency-room": "clinical", "patient-room": "clinical",
@@ -860,8 +863,8 @@ export function defaultRules(): Rules {
     },
     tasks: [
       // floor-tech work (Max Floor Care owns scheduling these)
-      { id: "auto-scrub", label: "Machine Scrubbing", sqftPerMin: 200, flatMin: 0, autoFor: ["corridor", "hallway"], addable: true, floorCare: true, builtIn: true },
-      { id: "dust-mop", label: "Dust Mopping", sqftPerMin: 150, flatMin: 0, autoFor: ["corridor", "hallway"], addable: true, floorCare: true, builtIn: true },
+      { id: "auto-scrub", label: "Machine Scrubbing", sqftPerMin: 200, flatMin: 0, autoFor: ["corridor", "hallway", "elevator-lobby"], addable: true, floorCare: true, builtIn: true },
+      { id: "dust-mop", label: "Dust Mopping", sqftPerMin: 150, flatMin: 0, autoFor: ["corridor", "hallway", "elevator-lobby"], addable: true, floorCare: true, builtIn: true },
       { id: "burnish", label: "Burnishing", sqftPerMin: 100, flatMin: 0, autoFor: [], addable: true, floorCare: true, builtIn: true },
       { id: "machine-sweep", label: "Machine Sweeping", sqftPerMin: 300, flatMin: 0, autoFor: [], addable: true, floorCare: true, builtIn: true },
       { id: "machine-carpet", label: "Machine Carpet Cleaning", sqftPerMin: 180, flatMin: 0, autoFor: [], addable: true, floorCare: true, builtIn: true },
@@ -886,6 +889,8 @@ export function defaultRules(): Rules {
       // …then the older built-ins it doesn't list: the CAD importer and intake forms still name them
       issaType("emergency-room", "Emergency Room", "7x / week"),
       issaType("hallway", "Hallway", "7x / week"),
+      // an elevator lobby is broken out like a corridor (Josh, 2026-12-16): its floor is the floor crew's
+      issaType(ELEVATOR_LOBBY_ID, "Elevator Lobby", "7x / week"),
       issaType("utility-room", "Utility Room", "7x / week"),
       // infrastructure: real square footage, but not normal EVS workload
       issaType("data-telecom", "Data / Telecom Room", "1x / week", { cleanability: "non-cleanable" }),
@@ -911,7 +916,8 @@ export function defaultRules(): Rules {
     // …and the same times as break schedules, for the client schedule export
     breakSchedules: shiftBreakSchedules(),
     procedure: exampleProcedure(),
-    preload: PRELOAD_ID
+    preload: PRELOAD_ID,
+    elevatorLobbies: ELEV_LOBBY_STAMP
   };
 }
 
@@ -946,6 +952,75 @@ function shiftBreakSchedules(): BreakSchedule[] {
 const OLD_STOCK_BREAKS = [["break-am", "9:30 AM", 15], ["lunch", "12:30 PM", 30], ["break-pm", "2:00 PM", 15]] as const;
 
 /** stamped on a rulebook once the 2026-12-08 values have been brought in — they are never forced twice */
+// ── elevator lobbies ────────────────────────────────────────────────────────
+
+export const ELEVATOR_LOBBY_ID = "elevator-lobby";
+export const ELEV_LOBBY_STAMP = "2026-12-16";
+const ELEV_LOBBY_LABEL = /^elev(ator)?s?\.?\s+lobb(y|ies)$/i;
+
+/** the account's Elevator Lobby room type: the built-in, or one it made itself under that name */
+export function elevatorLobbyType(rules: Rules): RoomTypeRule | undefined {
+  return rules.roomTypes.find((rt) => rt.id === ELEVATOR_LOBBY_ID)
+    ?? rules.roomTypes.find((rt) => ELEV_LOBBY_LABEL.test(String(rt.label ?? "").trim()));
+}
+
+export { isElevatorLobbyName };
+
+/**
+ * ELEVATOR LOBBIES ARE BROKEN OUT LIKE CORRIDORS (Josh, 2026-12-16: "no vacuuming or floor stuff
+ * should be assigned to a general cleaner — that's broken out in the floor care engine to schedule
+ * floor duties"). ONCE per rulebook, for the account's Elevator Lobby type:
+ *   • mopping and vacuuming (the floor-tied tasks) skip it — they leave its General Clean and are
+ *     never an automatic extra there;
+ *   • the floor-care work a Corridor comes with (Machine Scrubbing, Dust Mopping, whatever the
+ *     account gives its corridors) comes with it too, for Max Floor Care to schedule;
+ *   • a type the account never had (`fresh`) starts as its Corridor stands today — the same
+ *     General Clean formula and steps, how often, and the same automatic extras.
+ * A type the account already made keeps its own formula and extras; only its floor work moves.
+ * After the stamp the type is the account's to change in Scope like any other.
+ */
+export function breakOutElevatorLobbies(rules: Rules, fresh = false): Rules {
+  if (rules.elevatorLobbies === ELEV_LOBBY_STAMP) return rules;
+  const lobby = elevatorLobbyType(rules);
+  if (lobby) {
+    const corridor = rules.roomTypes.find((x) => x.id === "corridor");
+    if (fresh && corridor) {
+      const f = gcFormula(rules, corridor);
+      lobby.method = f.method; lobby.fixedMin = f.fixedMin; lobby.sqftPerHour = f.sqftPerHour; lobby.rateUnit = f.rateUnit;
+      if (corridor.issaCategory) lobby.issaCategory = corridor.issaCategory;
+      if (Array.isArray(corridor.includedTasks)) lobby.includedTasks = [...corridor.includedTasks]; else delete lobby.includedTasks;
+      if (corridor.frequency) lobby.frequency = corridor.frequency;
+      if (corridor.fixtureMin !== undefined) lobby.fixtureMin = corridor.fixtureMin;
+    }
+    const follow = (t: TaskRule) => {
+      if (!t.autoFor.includes(lobby.id)) t.autoFor.push(lobby.id);
+      const freq = t.frequencyFor?.corridor;
+      if (freq && !t.frequencyFor?.[lobby.id]) t.frequencyFor = { ...(t.frequencyFor ?? {}), [lobby.id]: freq };
+    };
+    for (const t of rules.tasks) {
+      if (!Array.isArray(t.autoFor)) t.autoFor = [];
+      if (t.floorCare) {
+        // the floor crew's work a corridor comes with (the stock pair where the account has no Corridor)
+        if (corridor ? t.autoFor.includes("corridor") : t.id === "auto-scrub" || t.id === "dust-mop") follow(t);
+      } else if ((t.autoForFloor ?? []).length > 0 || FLOOR_TASK_DEFAULTS[t.id]) {
+        // mopping and vacuuming are never the general cleaner's here
+        t.floorSkipTypes = [...new Set([...(t.floorSkipTypes ?? []), lobby.id])];
+        t.autoFor = t.autoFor.filter((x) => x !== lobby.id);
+      } else if (fresh && corridor && t.autoFor.includes("corridor")) {
+        follow(t);
+      }
+    }
+    // a floor step whose floor rule the account cleared applies on every floor — it would still sit in this type's General Clean
+    const always = rules.tasks.filter((t) => !t.floorCare && FLOOR_TASK_DEFAULTS[t.id] && !(t.autoForFloor ?? []).length).map((t) => t.id);
+    const inc = includedTasksFor(rules, lobby.id);
+    if (always.some((id) => inc.includes(id))) lobby.includedTasks = inc.filter((id) => !always.includes(id));
+    // (an included task is never an automatic extra for that type)
+    for (const t of rules.tasks) if (includedTasksFor(rules, lobby.id).includes(t.id)) t.autoFor = t.autoFor.filter((x) => x !== lobby.id);
+  }
+  rules.elevatorLobbies = ELEV_LOBBY_STAMP;
+  return rules;
+}
+
 export const PRELOAD_ID = "2026-12-08";
 
 /**
@@ -976,7 +1051,7 @@ interface DeletedBuiltIns {
   tasks?: string[]; roomTypes?: string[]; nonSpaceDefs?: string[]; nonSpaceQualifiers?: string[];
 }
 
-export function loadRules(): Rules {
+export function loadRules(opts?: { /** the rulebook as it read BEFORE elevator lobbies were broken out — to tell which rooms were following it */ beforeElevatorLobbies?: boolean }): Rules {
   try {
     const raw = localStorage.getItem(RULES_KEY);
     if (!raw) return defaultRules();
@@ -1005,7 +1080,8 @@ export function loadRules(): Rules {
         ? { show: parsed.procedure.show !== false, example: parsed.procedure.example === true, steps: parsed.procedure.steps }
         : def.procedure,
       ...(parsed.intake && typeof parsed.intake === "object" ? { intake: parsed.intake } : {}),
-      ...(typeof parsed.preload === "string" ? { preload: parsed.preload } : {})
+      ...(typeof parsed.preload === "string" ? { preload: parsed.preload } : {}),
+      ...(typeof parsed.elevatorLobbies === "string" ? { elevatorLobbies: parsed.elevatorLobbies } : {})
     };
     rules.nonSpaceDefs = Array.isArray(parsed.nonSpaceDefs) ? parsed.nonSpaceDefs : def.nonSpaceDefs;
     // Sanitation Route retired 2026-08-31: the Max Sanitation engine builds
@@ -1035,9 +1111,13 @@ export function loadRules(): Rules {
       // DEFAULT labels move to the new defaults ("Dust Mop" → "Dust Mopping")
       if (saved.label === OLD_TASK_LABELS[t.id]) saved.label = t.label;
     }
+    // an account that already made its own "Elevator Lobby" keeps it — the built-in would be a second one by the same name
+    let freshLobby = false;
     for (const rt of def.roomTypes) {
+      if (rt.id === ELEVATOR_LOBBY_ID && elevatorLobbyType(rules)) continue;
       if (!rules.roomTypes.some((x: RoomTypeRule) => x.id === rt.id) && !gone.roomTypes?.includes(rt.id)) {
         rules.roomTypes.push(rt);
+        if (rt.id === ELEVATOR_LOBBY_ID) freshLobby = true;
       }
     }
     for (const rt of rules.roomTypes) {
@@ -1077,7 +1157,8 @@ export function loadRules(): Rules {
       }
     }
     // the 2026-10-12 General Clean model: per-type formulas + included tasks; then the 2026-12-08 values
-    return applyPreload(migrateRules(rules));
+    const ready = applyPreload(migrateRules(rules));
+    return opts?.beforeElevatorLobbies ? ready : breakOutElevatorLobbies(ready, freshLobby);
   } catch {
     return defaultRules();
   }

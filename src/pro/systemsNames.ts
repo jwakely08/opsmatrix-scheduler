@@ -11,6 +11,12 @@ export type SystemsTypeId = "electrical-room" | "mechanical-room" | "data-teleco
 /** the room types that ARE building systems (Shell Space / Roof are not cleaned, but are not these) */
 export const SYSTEMS_TYPE_IDS: SystemsTypeId[] = ["electrical-room", "mechanical-room", "data-telecom", "shaft"];
 
+/** does a room's NAME say it is an elevator lobby? ("ELEV. LOBBY", "Service Elevator Lobby 2" — not "LOBBY ELEVATOR 3") */
+export function isElevatorLobbyName(name: unknown): boolean {
+  const n = " " + String(name ?? "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim() + " ";
+  return / ELEV(ATORS?|S)? (LOBBY|LOBBIES|LBY) /.test(n);
+}
+
 const RM = "(RM|ROOM|CL|CLO|CLOS|CLST|CLOSET)";
 /** a name with one of these in it is a place people work in, wait in, walk through or store things in */
 const PEOPLE = / (OFF|OFC|OFFICE|SHOP|WORKSHOP|WORK ?ROOM|LOUNGE|BREAK|LOCKER|CONF|CONFERENCE|CLASS|CLASSROOM|TRAINING|STOR|STORAGE|SUPPLY|TLT|TOILET|RESTROOM|WC|CORR|CORRIDOR|HALL|HALLWAY|LOBBY|WAIT|WAITING|VEST|VESTIBULE|STAIR|STAIRS|LACT|LACTATION|BREAST|MOTHERS?|INFUSION|EXAM|PATIENT|NURSE|NURSES|STATION) /;

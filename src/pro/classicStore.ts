@@ -14,7 +14,8 @@
 import {
   computeMinutes, requiredTasks, toClassicRoomTasks, fromClassicRoomTasks,
   loadRules, autoTasksFor, tasksAfterFloorChange, typeIdFromLabel, typeIdFromLabelStrict, includedConflicts,
-  isFloorCareTask, ISSA_HELPER_TASK, renamedTypeLabel, spaceCleanability, autoTasksForSpace, type Rules
+  isFloorCareTask, ISSA_HELPER_TASK, renamedTypeLabel, spaceCleanability, autoTasksForSpace,
+  elevatorLobbyType, isElevatorLobbyName, type Rules
 } from "./rules";
 import { resolvePendingRoomTypes, loadAliases } from "./roomListImport";
 import { keepHistory, shortenLog, type HistoryOpts } from "./history";
@@ -517,6 +518,42 @@ export function retypeUtilityClosets(data: ClassicData, rules: Rules): number {
     if (!to || !rules.roomTypes.some((rt) => rt.id === to)) continue;
     applyRoomType(sp, to, rules);
     sp.typeFix = CLOSET_FIX;
+    sp.updatedAt = new Date().toISOString();
+    changed.push(sp.id);
+  }
+  if (changed.length) refreshScheduleCoverage(data, rules, changed);
+  return changed.length;
+}
+
+export const ELEV_LOBBY_FIX = "elevator-lobby-2026-12-16";
+
+/** the name a room goes by for the app's own one-time type fixes: its name, else what its import called it, else its number */
+function fixName(sp: ClassicSpace): string {
+  const src = sp.source as { roomName?: unknown } | undefined;
+  return String(sp.roomName ?? "").trim() || String(src?.roomName ?? "").trim() || String(sp.roomNumber ?? "").trim();
+}
+
+/** is this room due the elevator-lobby fix? typed Lobby, named like an elevator lobby, never fixed before */
+export function elevatorLobbyDue(rules: Rules, sp: ClassicSpace): boolean {
+  return sp.typeFix !== ELEV_LOBBY_FIX && isElevatorLobbyName(fixName(sp))
+    && typeIdFromLabelStrict(rules, String(sp.roomType ?? "")) === "lobby";
+}
+
+/**
+ * ELEVATOR LOBBIES TYPED "LOBBY" BECOME "ELEVATOR LOBBY" (Josh, 2026-12-16: "Elevator lobbies should
+ * be broken out like corridors"). The drawings and room lists name them ("ELEV. LOBBY") and the
+ * importers filed them under Lobby, whose floor is the general cleaner's. ONCE per room (it is
+ * marked, so one somebody puts back to Lobby is left alone); a room of any other type is never
+ * retyped, and nothing else about the room is touched. Returns how many changed.
+ */
+export function retypeElevatorLobbies(data: ClassicData, rules: Rules): number {
+  const lobby = elevatorLobbyType(rules);
+  if (!lobby) return 0;
+  const changed: string[] = [];
+  for (const sp of data.v7.spaces ?? []) {
+    if (!elevatorLobbyDue(rules, sp)) continue;
+    applyRoomType(sp, lobby.id, rules);
+    sp.typeFix = ELEV_LOBBY_FIX;
     sp.updatedAt = new Date().toISOString();
     changed.push(sp.id);
   }
