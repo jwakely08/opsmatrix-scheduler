@@ -62,6 +62,15 @@ export interface XY { x: number; y: number }
 
 /** scanline-fill a polygon into a binary grid (even-odd) */
 export function fillPoly(grid: Uint8Array, gw: number, gh: number, pts: XY[]) {
+  fillPolyInto(grid, gw, 0, 0, gw, gh, pts);
+}
+
+/**
+ * fillPoly into a WINDOW of the grid: the cells are worked out against the whole gw × gh grid
+ * exactly as before, and written into `grid` — `rowW` cells a row, its top-left cell being the
+ * whole grid's (ox, oy). The window must hold every cell the polygon fills.
+ */
+function fillPolyInto(grid: Uint8Array, rowW: number, ox: number, oy: number, gw: number, gh: number, pts: XY[]) {
   if (pts.length < 3) return;
   let minY = Infinity, maxY = -Infinity;
   for (const p of pts) { minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); }
@@ -78,7 +87,7 @@ export function fillPoly(grid: Uint8Array, gw: number, gh: number, pts: XY[]) {
     xs.sort((p, q) => p - q);
     for (let k = 0; k + 1 < xs.length; k += 2) {
       const xa = Math.max(0, Math.round(xs[k])), xb = Math.min(gw - 1, Math.round(xs[k + 1]) - 1);
-      for (let x = xa; x <= xb; x++) grid[y * gw + x] = 1;
+      for (let x = xa; x <= xb; x++) grid[(y - oy) * rowW + (x - ox)] = 1;
     }
   }
 }
@@ -118,6 +127,86 @@ export function erode(grid: Uint8Array, gw: number, gh: number, r: number): Uint
     cur = next;
   }
   return cur;
+}
+
+/**
+ * erode(dilate(grid, r), r) with the original cells put back — in four sweeps instead of 2r.
+ * r rounds of "a cell next to a filled cell fills" reach exactly the cells within r steps of a
+ * filled one, so one distance sweep each way says the same; the same holds for the erosion,
+ * counting the grid's edge as empty the way `erode` does. Same cells out, to the cell (tested
+ * against the two originals).
+ */
+export function closeGaps(grid: Uint8Array, gw: number, gh: number, r: number): Uint8Array {
+  const n = gw * gh, FAR = 60000;
+  const d = new Uint16Array(n);
+  // steps to the nearest filled cell
+  for (let y = 0, i = 0; y < gh; y++) {
+    for (let x = 0; x < gw; x++, i++) {
+      if (grid[i]) { d[i] = 0; continue; }
+      let v = FAR;
+      if (x > 0 && d[i - 1] + 1 < v) v = d[i - 1] + 1;
+      if (y > 0 && d[i - gw] + 1 < v) v = d[i - gw] + 1;
+      d[i] = v;
+    }
+  }
+  for (let y = gh - 1, i = n - 1; y >= 0; y--) {
+    for (let x = gw - 1; x >= 0; x--, i--) {
+      let v = d[i];
+      if (x < gw - 1 && d[i + 1] + 1 < v) v = d[i + 1] + 1;
+      if (y < gh - 1 && d[i + gw] + 1 < v) v = d[i + gw] + 1;
+      d[i] = v;
+    }
+  }
+  // steps to the nearest cell that is still empty after the fill-out (the grid's edge counts as empty)
+  const e = new Uint16Array(n);
+  for (let y = 0, i = 0; y < gh; y++) {
+    for (let x = 0; x < gw; x++, i++) {
+      if (d[i] > r) { e[i] = 0; continue; }
+      let v = FAR;
+      const left = x > 0 ? e[i - 1] + 1 : 1, up = y > 0 ? e[i - gw] + 1 : 1;
+      if (left < v) v = left;
+      if (up < v) v = up;
+      e[i] = v;
+    }
+  }
+  const out = new Uint8Array(n);
+  for (let y = gh - 1, i = n - 1; y >= 0; y--) {
+    for (let x = gw - 1; x >= 0; x--, i--) {
+      let v = e[i];
+      if (v) {
+        const right = x < gw - 1 ? e[i + 1] + 1 : 1, down = y < gh - 1 ? e[i + gw] + 1 : 1;
+        if (right < v) v = right;
+        if (down < v) v = down;
+        e[i] = v;
+      }
+      out[i] = v > r || grid[i] ? 1 : 0;
+    }
+  }
+  return out;
+}
+
+/** `components`, plus each component's first cell in reading order (where its outline starts) */
+function componentsWithStarts(grid: Uint8Array, gw: number, gh: number): { labels: Int32Array; starts: number[] } {
+  const labels = new Int32Array(gw * gh);
+  const starts: number[] = [];
+  const stack = new Int32Array(gw * gh);
+  for (let i = 0; i < grid.length; i++) {
+    if (!grid[i] || labels[i]) continue;
+    starts.push(i);
+    const c = starts.length;
+    let top = 0;
+    stack[top++] = i;
+    labels[i] = c;
+    while (top) {
+      const k = stack[--top];
+      const x = k % gw;
+      if (x > 0 && grid[k - 1] && !labels[k - 1]) { labels[k - 1] = c; stack[top++] = k - 1; }
+      if (x < gw - 1 && grid[k + 1] && !labels[k + 1]) { labels[k + 1] = c; stack[top++] = k + 1; }
+      if (k >= gw && grid[k - gw] && !labels[k - gw]) { labels[k - gw] = c; stack[top++] = k - gw; }
+      if (k + gw < grid.length && grid[k + gw] && !labels[k + gw]) { labels[k + gw] = c; stack[top++] = k + gw; }
+    }
+  }
+  return { labels, starts };
 }
 
 /** label 4-connected components; returns labels (0 = empty) and the count */
@@ -249,26 +338,40 @@ export function departmentBorders(
     (byDept.get(d) ?? byDept.set(d, []).get(d)!).push({ pts: room.pts });
   }
 
+  // Each department is worked out in a WINDOW of the grid just big enough for its own rooms (plus
+  // the reach of the gap-closing), not on the whole floor — a floor with thirty departments was
+  // thirty whole-floor passes, seconds of it, on every save (2026-12-16). Outside its window a
+  // department has no cells, so the answer is the same, to the point.
   const out: DeptBorder[] = [];
   for (const [dept, list] of byDept) {
-    const grid = new Uint8Array(gw * gh);
-    for (const { pts } of list) {
-      fillPoly(grid, gw, gh, pts.map((p) => ({ x: p.x * s, y: p.y * s })));
+    const scaled = list.map(({ pts }) => pts.map((p) => ({ x: p.x * s, y: p.y * s })));
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const pts of scaled) for (const p of pts) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
     }
-    // close = dilate then erode; OR the original back in so no room —
+    // every cell fillPoly can touch, then r + 1 empty cells around it (the window's edge is either
+    // the floor's own edge or empty ground, so the edge rule of the erosion is unchanged)
+    const fx0 = Math.max(0, Math.floor(minX)), fx1 = Math.min(gw - 1, Math.ceil(maxX));
+    const fy0 = Math.max(0, Math.floor(minY)), fy1 = Math.min(gh - 1, Math.ceil(maxY));
+    if (!(fx0 <= fx1) || !(fy0 <= fy1)) continue; // nothing of it is on the plan
+    const ox = Math.max(0, fx0 - r - 1), oy = Math.max(0, fy0 - r - 1);
+    const sw = Math.min(gw - 1, fx1 + r + 1) - ox + 1, sh = Math.min(gh - 1, fy1 + r + 1) - oy + 1;
+    const grid = new Uint8Array(sw * sh);
+    for (const pts of scaled) fillPolyInto(grid, sw, ox, oy, gw, gh, pts);
+    // close = dilate then erode; the original is OR-ed back in so no room —
     // however thin — ever erodes away
-    const closed = erode(dilate(grid, gw, gh, r), gw, gh, r);
-    for (let i = 0; i < closed.length; i++) if (grid[i]) closed[i] = 1;
-    const { labels, count } = components(closed, gw, gh);
-    for (let c = 1; c <= count; c++) {
+    const closed = closeGaps(grid, sw, sh, r);
+    const { labels, starts } = componentsWithStarts(closed, sw, sh);
+    for (let c = 1; c <= starts.length; c++) {
       // topmost-leftmost cell of the component = a guaranteed outer edge
-      let start = -1;
-      for (let i = 0; i < labels.length; i++) if (labels[i] === c) { start = i; break; }
-      if (start < 0) continue;
-      const sxCell = start % gw, syCell = (start / gw) | 0;
-      const contour = traceOutline((x, y) => labels[y * gw + x] === c, gw, gh, sxCell, syCell);
+      const start = starts[c - 1];
+      const sxCell = start % sw, syCell = (start / sw) | 0;
+      const contour = traceOutline((x, y) => labels[y * sw + x] === c, sw, sh, sxCell, syCell);
       if (contour.length < 4) continue;
-      const simplified = simplifyLine(contour, 1.9);
+      const simplified = simplifyLine(contour.map((p) => ({ x: p.x + ox, y: p.y + oy })), 1.9);
       out.push({
         dept,
         color: colorForDept(dept, colors) ?? "#94a3b8",
@@ -336,6 +439,19 @@ function nearestOnLoop(pts: XY[], p: XY): { d2: number; q: XY } {
 export function outlineRuns(borders: DeptBorder[], sharedTol: number): OutlineRun[] {
   const out: OutlineRun[] = [];
   const tol2 = sharedTol * sharedTol;
+  // a border whose whole box is further than the tolerance from a point cannot be the one that
+  // runs along it — skipped without measuring every one of its segments
+  const reach = sharedTol * 1.000001 + 1e-6;
+  const boxes = borders.map((b) => {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of b.pts) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    return { minX: minX - reach, minY: minY - reach, maxX: maxX + reach, maxY: maxY + reach };
+  });
   for (let i = 0; i < borders.length; i++) {
     const b = borders[i];
     if (b.pts.length < 3) continue;
@@ -353,6 +469,8 @@ export function outlineRuns(borders: DeptBorder[], sharedTol: number): OutlineRu
       let bestJ = -1, bestD2 = tol2, bestQ = p;
       for (let j = 0; j < borders.length; j++) {
         if (j === i || borders[j].dept === b.dept || borders[j].pts.length < 3) continue;
+        const bx = boxes[j];
+        if (p.x < bx.minX || p.x > bx.maxX || p.y < bx.minY || p.y > bx.maxY) continue;
         const near = nearestOnLoop(borders[j].pts, p);
         if (near.d2 < bestD2) { bestD2 = near.d2; bestJ = j; bestQ = near.q; }
       }
@@ -426,6 +544,29 @@ export function departmentOutlineRuns(
   // two borders "share a wall" when they sit within a wall's thickness of
   // each other — comfortably under any real corridor's width
   return outlineRuns(borders, joinPx * 1.25 + 2);
+}
+
+/**
+ * departmentOutlineRuns, remembered per map (`key`: the screen + the floor plan). The borders are
+ * worked out again only when something they are made from changes — a room's shape or department,
+ * the plan's size, a department's color — and not on every save (2026-12-16: with Dept outlines on,
+ * each tap that saved redrew every border on the floor).
+ */
+const RUNS_KEPT = new Map<string, { sig: string; runs: OutlineRun[] }>();
+export function departmentOutlineRunsKept(
+  key: string,
+  rooms: { dept: string; pts: XY[] }[],
+  planW: number,
+  planH: number,
+  colors: DeptColorMap
+): OutlineRun[] {
+  const sig = JSON.stringify([planW, planH, colors, rooms.map((r) => [r.dept, r.pts.map((p) => [p.x, p.y])])]);
+  const had = RUNS_KEPT.get(key);
+  if (had && had.sig === sig) return had.runs;
+  const runs = departmentOutlineRuns(rooms, planW, planH, colors);
+  if (RUNS_KEPT.size >= 24 && !had) RUNS_KEPT.delete(RUNS_KEPT.keys().next().value as string);
+  RUNS_KEPT.set(key, { sig, runs });
+  return runs;
 }
 
 /** assign every selected room to the department (and remember the color) */
