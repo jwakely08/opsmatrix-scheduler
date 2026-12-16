@@ -127,6 +127,22 @@ Tap the pill to see who is signed in and as what, "Last in step with your organi
 - A tablet with no signal keeps working for as long as needed and uploads by itself when it reconnects.
 - **Do not sign out while the pill says anything other than "Saved to your organization".** Signing out removes the workspace from the device; unsent work would be lost (the app shows a hard "STOP — … NOT been uploaded" warning first — treat it as a no).
 - Floor maps, Scope and the Calibration Editor's drawings travel only from an Admin device. When a Scheduler merges rooms, the rooms travel and every device redraws its own floor map to match.
+- **The other person's changes never restart your page** (since 2026-12-16). They appear where you are: the room you have open stays open, the map stays at its zoom, what you are typing stays in its box, a list stays where you scrolled it. This holds for everything that syncs — rooms, schedules, duties, floor-care schedules, routes, floor plans, Scope. The one exception is the two classic pages (**Max Team**, **Admin Settings**): they still reload to take changes in, and come back to the same page.
+
+### 3.5a The app comes back where you were
+
+If the page starts over for any reason — you refresh, the iPad put the app away while another app was in front and opened it again, a backup was restored, an import finished — it returns to **the same place**:
+
+- the same page and tab; the same building and floor;
+- the map at the **same zoom and position** (each floor remembers its own; **⤢ Fit plan** puts a floor back to the whole-floor view and forgets it);
+- the **room whose panel was open**, with anything typed in Max Space's panel and not yet saved **still in the boxes, still unsaved** (Save changes, or closing the panel, saves it as always);
+- a schedule being put together with **🗺 Edit on map** (the "✏ Editing …" bar is still there — tap **Done** when finished);
+- the filters above the maps, **🏛 Dept outlines**, an open **🖨 print preview**;
+- the Room List's filters, search, sort and how far you had scrolled; the Rooms tab's search and filters; the Explorer's building / floor / department; how far down any long page you were.
+
+An app opened fresh with nothing in its address (the home-screen icon) goes back to the page the device was last on, if that was within the last 12 hours. An address that names a page always wins. Signing out clears all of it.
+
+Not remembered: a tool that was switched on (Departments, Merge, Split, Clone, Rename), Rover Mode, a half-built floor-care schedule or route, unsaved changes on Scope, and anything typed into a pop-up.
 
 ### 3.6 On an iPad
 
@@ -861,7 +877,7 @@ Prefer the screens. This section is for getting to the right place and reading r
 | `classic.html` | Classic (Max Team, Admin Settings; in the full product also the Dashboard) |
 | `classic.html?demo=1` | Loads the made-up demo hospital — **no-sign-in builds only; never where real work lives** |
 
-A change of only the part after `#` does not reload the page; reload if you need a clean state (an open dialog otherwise stays open).
+A change of only the part after `#` does not reload the page. **A reload does NOT give a clean state any more** (3.5a): the open room, the filters, the zoom and a schedule being edited on the map all come back. For a clean state, close what is open yourself — **✕** on the room panel, **Clear** on the filters, **Done** on an editing bar, **⤢ Fit plan** on the map.
 
 ### 17.2 Things that hold still on the page
 

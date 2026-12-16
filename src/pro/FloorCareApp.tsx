@@ -7,6 +7,7 @@
 //   • Projects — a live calendar of strip & refinish / extraction work that
 //     flows into Max Notes, the Classic calendar and manager reminders.
 import React, { useMemo, useRef, useState } from "react";
+import { useStoreArrived } from "./usePlace";
 import {
   type Rules, isCarpet
 } from "./rules";
@@ -185,6 +186,8 @@ export function FloorCareApp({ data, rules, commit }: {
 }) {
   const [tab, setTab] = useState<FcTab>("daily");
   const [store, setStore] = useState<FcStore>(() => loadFloorCare());
+  // another device's floor-care schedules arrive in the list; the one being built here is not touched
+  useStoreArrived(["opsmatrix_fusion_floorcare"], () => setStore(loadFloorCare()));
   const [justShipped, setJustShipped] = useState<string | null>(null);
   const [editing, setEditing] = useState<FcSchedule | null>(() => {
     const m = /[?&]fc=([a-z0-9-]+)/i.exec(window.location.search + window.location.hash);

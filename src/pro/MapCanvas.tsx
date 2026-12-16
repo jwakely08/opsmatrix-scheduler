@@ -5,6 +5,7 @@
 import { squareName } from "./whereOnFloor";
 import { fitLabel } from "./mapLabel";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { placeRead, placeWrite } from "./place";
 import { boundsOf, pointIn, type ClassicData, type ClassicPlan, type ClassicSpace } from "./classicStore";
 import { roomsInBox } from "./boxSelect";
 import { buildingArtUrl } from "./buildingArt";
@@ -45,10 +46,13 @@ export function planBuildings(plans: { building?: unknown }[]): string[] {
 }
 
 export function loadMapBuilding(): string | null {
-  try { return sessionStorage.getItem(MAP_BUILDING_KEY); } catch { return null; }
+  // this tab's choice; for an app the tablet closed and opened again, the device's last one (place.ts)
+  try { return sessionStorage.getItem(MAP_BUILDING_KEY) ?? placeRead<string | null>("building", null); }
+  catch { return placeRead<string | null>("building", null); }
 }
 
 export function saveMapBuilding(b: string | null) {
+  placeWrite("building", b === null ? undefined : b);
   try {
     if (b === null) sessionStorage.removeItem(MAP_BUILDING_KEY);
     else sessionStorage.setItem(MAP_BUILDING_KEY, b);
@@ -102,6 +106,27 @@ export function BuildingBadge({ building, onChange }: {
 
 // ── the map canvas (shared by Map + Spaces tabs, and Floor Care's builder) ──
 
+const NO_VIEW_YET = { k: 1, tx: 0, ty: 0 };
+
+/** a floor's zoom and position as the person left them, with the plan and canvas they were set on */
+export interface KeptView { k: number; tx: number; ty: number; pw: number; ph: number; w: number; h: number }
+/**
+ * The remembered view, if it still fits this floor: the plan must be the size it was (a re-shipped
+ * floor starts fitted). On a canvas of another size (the tablet was turned) the same spot of the
+ * floor stays in the middle.
+ */
+export function keptView(v: KeptView | null, plan: { w: number; h: number }, w: number, h: number): { k: number; tx: number; ty: number } | null {
+  if (!v || typeof v !== "object") return null;
+  const nums = [v.k, v.tx, v.ty, v.pw, v.ph, v.w, v.h];
+  if (!nums.every((n) => typeof n === "number" && Number.isFinite(n)) || !(v.k > 0)) return null;
+  if (v.pw !== plan.w || v.ph !== plan.h) return null;
+  // the same canvas, give or take (a page that is still settling as it opens): exactly as it was
+  const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(a, b) * 0.15;
+  if (near(v.w, w) && near(v.h, h)) return { k: v.k, tx: v.tx, ty: v.ty };
+  const cx = (v.w / 2 - v.tx) / v.k, cy = (v.h / 2 - v.ty) / v.k;
+  return { k: v.k, tx: w / 2 - cx * v.k, ty: h / 2 - cy * v.k };
+}
+
 export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlines, overlayFor, flagFor, noteFor, selectedId, onRoom, legend, mode, badge, onCanvas, marker, keepView, follow, compass, minutesFor, onBox, grid, labelFor }: {
   /** the words a room's label shows instead of its number (Max Schedules: room type or name) — fitted to the room */
   labelFor?: (sp: ClassicSpace) => string;
@@ -149,7 +174,8 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
   mode: string;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
-  const [view, setView] = useState({ k: 1, tx: 0, ty: 0 });
+  const [view, setView] = useState(NO_VIEW_YET);
+  const viewKey = `view:${mode}:${plan.id}`;
   // the 3D showcase view (Josh, 2026-09-04): same data, same colors, same
   // taps — the rooms just stand up
   const [view3d, setView3d] = useState(load3d);
@@ -378,8 +404,11 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
     const svg = svgRef.current;
     if (!svg) return;
     const fit = () => setView(fitView(svg.clientWidth || 1000, svg.clientHeight || 640));
-    userDrove.current = false; // a new plan starts fitted
-    fit();
+    // a floor the person had zoomed and moved comes back the way they left it (place.ts) — after the
+    // page starts over, and after a visit to another page; a floor nobody moved starts fitted
+    const kept = keptView(placeRead<KeptView | null>(viewKey, null), plan, svg.clientWidth || 1000, svg.clientHeight || 640);
+    userDrove.current = Boolean(kept);
+    if (kept) setView(kept); else fit();
     setMapW(svg.clientWidth || 1000);
     setMapH(svg.clientHeight || 640);
     const ro = new ResizeObserver(() => {
@@ -396,6 +425,15 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
     // actually changes (or a remodel re-ships new dimensions on the same id).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan.id, plan.w, plan.h]);
+
+  // the zoom and position are remembered while they are the person's own (not the app's fit)
+  useEffect(() => {
+    const svg = svgRef.current;
+    // (the view the canvas is born with is nobody's: it is replaced by the fit or the remembered one)
+    if (!svg || !userDrove.current || view === NO_VIEW_YET) return;
+    placeWrite(viewKey, { k: view.k, tx: view.tx, ty: view.ty, pw: plan.w, ph: plan.h, w: svg.clientWidth || 1000, h: svg.clientHeight || 640 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -682,6 +720,7 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
           const svg = svgRef.current;
           if (!svg) return;
           userDrove.current = false;
+          placeWrite(viewKey, undefined);
           setView(fitView(svg.clientWidth || 1000, svg.clientHeight || 640));
         }}>⤢</button>
         <button aria-label={view3d ? "Flat view" : "3D view"}
