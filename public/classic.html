@@ -43695,6 +43695,22 @@ ReactDOM.createRoot(document.getElementById('app-root')).render(/*#__PURE__*/Rea
     // the schedules edition has no Dashboard: this page opens only FOR one of its own pages
     // (Max Team, Admin Settings); arriving with nowhere to go, or for a page that edition leaves
     // out, it hands over to Max Schedules
+    // A page that STARTS OVER — another device's changes arrived (this page can only take them in
+    // by reloading), somebody refreshed, the tablet put the app away and opened it again — comes
+    // back to the page it was on (Josh, 2026-12-16: "a refresh or reload shouldn't affect where the
+    // person was"). The trail's last stop is that page; without this it was the Dashboard, or, in
+    // the schedules edition, Max Schedules.
+    if (!sessionStorage.getItem("fusion-goto-page") && !/[?&]fp=1/.test(window.location.search)) {
+      var startedOver = false;
+      try {
+        var navEntry = performance.getEntriesByType("navigation")[0];
+        startedOver = !!navEntry && navEntry.type === "reload";
+      } catch (e) { startedOver = false; }
+      var trailNow = navStack(), lastStop = String(trailNow[trailNow.length - 1] || "");
+      if (startedOver && lastStop.indexOf("classic:") === 0 && lastStop !== "classic:Dashboard") {
+        sessionStorage.setItem("fusion-goto-page", lastStop.split(":")[1]);
+      }
+    }
     var bootGoto = sessionStorage.getItem("fusion-goto-page");
     // a page this login may not open (Admin Settings, Floor Plans for a scheduler) is Max Schedules instead
     if ((bootGoto === "Admin Settings" && !roleCan("settings")) ||

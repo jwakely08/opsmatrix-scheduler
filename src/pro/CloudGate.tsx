@@ -2,6 +2,7 @@
 // supabase-js or the QR library (AuthGate only imports this chunk when the
 // build is cloud-configured). See AuthGate.tsx for the mode explanation.
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { placeClear } from "./place";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { cloud, authStorageKey } from "./cloud";
 import { schedulesOnly } from "./edition";
@@ -25,6 +26,7 @@ type Step = "loading" | "signin" | "mfa-challenge" | "mfa-enroll" | "org-setup" 
 
 /** every trace of the organization's data, off this device */
 function sweepDevice() {
+  placeClear(); // where the last person was goes with their data
   for (const k of WORKSPACE_KEYS) localStorage.removeItem(k);
   clearSyncMeta();
   forgetProfile();
@@ -204,6 +206,7 @@ export default function CloudGate({ children }: { children: React.ReactNode }) {
     for (const k of WORKSPACE_KEYS) localStorage.removeItem(k);
     clearSyncMeta();
     forgetProfile();
+    placeClear();
     window.location.reload();
   };
 
