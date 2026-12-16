@@ -178,7 +178,7 @@ There is no store download. In Safari: Share → **Add to Home Screen**, then al
 | **Room type** | Picked from the approved list — 71 types in 18 groups (Patient Care, Clinical, Surgical, Imaging, Laboratory, Clinical Support, Administrative, Staff Amenities, Food Services, Circulation, Public / Spiritual, Retail, Wellness, Storage & Supply, Restroom, Waste & Utilities, Specialty, General), then "Added by you", then "Not on the approved list" (7 older types). The room type decides how the room is timed and how often it is cleaned. |
 | **Floor type** | Exactly three choices: **Carpet**, **Hard floor — finished**, **Hard floor — unfinished**. Blank means missing. CAD files carry no floor type, so every CAD room starts without one. |
 | Square feet | From the file where the file has it. |
-| Fixtures | Sinks, toilets and the like. Counted and exported; they do not add time today. |
+| Fixtures | Sinks, toilets and the like. **Each one adds time**: 3 minutes in a restroom, 1 minute in a room of any other type (each room type's number is set in Scope → Room types → **Fixtures**). |
 | Department | A name. Departments also have a color on the maps. |
 | Priority | 1 — top priority · 2 — standard · 3 — low. Kept on the room and in Excel exports. |
 | Cleanable | Ticked = counts toward the EVS workload. Shell space, mechanical, electrical, data/telecom, shafts and roofs come in **unticked** on their own (their room type says so). |
@@ -200,6 +200,7 @@ A room **"Needs attention"** (red in Max Space's Map View) when a required detai
 - **General Clean** is the standard clean. Every room type has a formula for it — usually *square feet ÷ a rate* (for example a Patient Room at 2,150 sq ft per hour). Floor type does **not** change General Clean, and there is no minimum.
 - General Clean is made of **steps** (by default Trash Pull, Mopping on hard floors, Vacuuming on carpet). The steps share the room's one General Clean time; a step that is part of General Clean adds no time of its own. Printed schedules list the steps, never the words "General Clean".
 - **Extras** are tasks outside General Clean (High Dusting, Spot Mopping, Surface Wiping, or anything created in Scope). Each adds its own time.
+- **Fixtures** add time on top of General Clean: the room's fixture count × its room type's minutes per fixture — **3 minutes each in a restroom** (the built-in Restroom, Patient Room Restroom and Shower Room, and any type whose name says restroom, bathroom, washroom, toilet, lavatory or shower), **1 minute each in every other room type**. The number is per room type and can be changed in Scope (0 = fixtures add nothing for that type). A restroom with 4 fixtures gets 12 extra minutes; an exam room with 1 fixture gets 1. Fixture time goes with the room's clean — on the schedule that has the room, not on a schedule that only took one task from it — and it shows in **"Why N min"** as its own line ("Fixtures — 4 × 3 min each"). It never changes General Clean's steps.
 - **Floor-care tasks** — Machine Scrubbing, Dust Mopping, Burnishing, Machine Sweeping, Machine Carpet Cleaning (shown with 🧽). These are **only ever scheduled in Max Floor Care**, never on a cleaning schedule.
 - **↻ on a task** — the task is on a **round** (set in Scope): it is done on its own visit — at the start of the shift, at a set time, or at the end of the day — not with the room's own clean.
 - In pickers, **•** means "automatic for this room type or floor type" and **✓ in General Clean** means the task is already covered.
@@ -661,6 +662,7 @@ From top to bottom:
 2. **General Clean — what it includes** — the account's one list of steps. Ticked = part of General Clean (no extra time). Unticked = an extra that adds its own time wherever a room carries it.
 3. **Room types** — one card per type, grouped under the same 18 headings as the pickers. On a card:
    - **How often** (7x / week … Monthly, As needed) and the **ISSA match**; **Reset to ISSA** puts the industry rate back.
+   - **Fixtures — "+ N min for each fixture in the room"**: 3 on a restroom type, 1 on every other, until someone changes it. Beside the box it says whether the number is the standard or was changed; **Back to the standard** undoes a change. An empty box means fixtures add no time for that type. Saving the type re-prices every room of that type at once.
    - **How it is timed:** *Timed by size* · *fixed minutes per room* · *fixed minutes + size* · *by its tasks* · *No General Clean — à la carte* (the extras are the whole job).
    - **General Clean = [fixed] + sq ft ÷ [rate] [unit]** with a live example ("Your typical 142 sq ft Patient Room = 3.9 min").
    - **General Clean includes** — follows the account's list, or is changed for this type only.
@@ -920,7 +922,7 @@ After any change, re-read the screen: the "N of M rooms" line, the schedule card
 - **CAD names and types stay as drawn** until someone renames or types them; CAD has no floor type.
 - **Weekend schedules are not built for you.** A 5-day schedule that holds 7-day rooms only warns that Saturday and Sunday are not covered. Only one schedule can do a room's General Clean, so a separate weekend schedule cannot take those rooms' cleans yet — the way to cover them today is a 7-day schedule with the weekend box left unticked.
 - **Day-by-day schedules:** a room with no choice of days (a 5-day room on a 7-day schedule) cannot be put on a weekend day by hand — change its room type or tick the weekend box. Max Schedules' Rooms tab and Workload Intelligence do not show days. Every-other-week and monthly tasks have a day but not a chosen week.
-- **Fixtures do not add time** yet.
+- **Fixture time is by room type, not by kind of fixture.** A toilet and a sink count the same. Rooms brought in by the old magicplan scan or the old AI plan read were given a guessed fixture count (2 for a restroom, 1 for a patient, exam, isolation, OR or ER room) — that guess now adds time until someone sets the real count.
 - **Max Policing** has no frequency model yet; passes are added by tapping again.
 - **Teammates:** creating a login is in the app; changing a password or role, or removing someone, is not.
 - **Client schedule templates** cannot be added on the live sites (that step used the AI).

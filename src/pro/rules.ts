@@ -209,6 +209,12 @@ export interface RoomTypeRule {
    * never add time; a room still listing one is flagged.
    */
   includedTasks?: string[];
+  /**
+   * Minutes each FIXTURE in a room of this type adds (Josh, 2026-12-16: "3 minutes per fixture for
+   * rest room… only 1 minute if it's assigned to any other room type"). Absent = the standard for
+   * the type (fixtureMinFor: 3 on a restroom type, 1 on every other); 0 = fixtures add nothing.
+   */
+  fixtureMin?: number;
   /** @deprecated pre-2026-10-12 flat add-on; loadRules moves it into fixedMin */
   qualifierMin?: number;
   /** how often this type is cleaned, e.g. "7x / week" — editable per account */
@@ -1344,6 +1350,8 @@ export interface SpaceLike {
   squareFeet?: number;
   roomType?: string;
   floorType?: string;
+  /** sinks, toilets and the like — each adds the room type's minutes per fixture (fixtureLine) */
+  fixtureCount?: number;
   /** tasks this SPACE requires (general clean is always implicit) */
   spaceTasks?: string[];
   /** legacy field name, migrated on read */
@@ -1426,6 +1434,56 @@ export function splitRequiredTasks(rules: Rules, space: SpaceLike): { cleaning: 
   };
 }
 
+// ── fixtures ────────────────────────────────────────────────────────────────
+
+/** minutes one fixture adds in a restroom, and in a room of any other type — the standard a type starts on */
+export const FIXTURE_MIN_RESTROOM = 3;
+export const FIXTURE_MIN_OTHER = 1;
+
+const RESTROOM_TYPE_IDS = new Set(["restroom", "patient-room-restroom", "shower-room"]);
+const RESTROOM_WORDS = /rest\s*room|bath\s*room|wash\s*room|toilet|lavator|shower/i;
+
+/**
+ * Is this a restroom type? The built-in ones by id (so a renamed one still is), and any type the
+ * account made whose name says so ("Public Restroom", "Staff Bathroom"). Only decides where a
+ * type's minutes per fixture START — the number itself is the type's own, set in Scope.
+ */
+export function isRestroomType(rt: { id?: string; label?: string } | undefined, label?: string): boolean {
+  if (rt?.id && RESTROOM_TYPE_IDS.has(rt.id)) return true;
+  return RESTROOM_WORDS.test(String(rt?.label ?? label ?? ""));
+}
+
+/** the standard minutes per fixture for a type: 3 on a restroom type, 1 on every other */
+export function fixtureMinStandard(rt: { id?: string; label?: string } | undefined, label?: string): number {
+  return isRestroomType(rt, label) ? FIXTURE_MIN_RESTROOM : FIXTURE_MIN_OTHER;
+}
+
+/** minutes each fixture adds in a room of this type: the type's own number, else the standard */
+export function fixtureMinFor(rt: RoomTypeRule | undefined, label?: string): number {
+  const own = rt?.fixtureMin;
+  if (own !== undefined && own !== null && Number.isFinite(Number(own)) && Number(own) >= 0) return Number(own);
+  return fixtureMinStandard(rt, label);
+}
+
+/** a room's whole-number fixture count (0 when none, blank or nonsense) */
+export function fixtureCountOf(space: { fixtureCount?: unknown }): number {
+  const n = Math.round(Number(space.fixtureCount));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/**
+ * The time a room's fixtures add: its count × its type's minutes per fixture. Its own line, on top
+ * of the General Clean — it never changes the General Clean's steps or their shares, and it goes
+ * wherever the room's clean goes (the schedule that has the room, not one that only took a task).
+ */
+export function fixtureLine(rules: Rules, space: SpaceLike): MinuteLine | null {
+  const n = fixtureCountOf(space);
+  if (!n) return null;
+  const each = fixtureMinFor(roomTypeOf(rules, space.roomType), space.roomType);
+  if (!(each > 0)) return null;
+  return { label: `Fixtures — ${n} × ${fmtNum(each)} min each`, minutes: n * each };
+}
+
 export interface MinuteOptions {
   /** compute only these extra tasks (default: the space's required tasks) */
   tasks?: string[];
@@ -1467,6 +1525,11 @@ export function computeMinutes(
       if (!s.on) continue;
       lines.push({ label: `${s.label} — part of General Clean · ${s.rateText}${b.scaled ? " · fitted into the ISSA time" : ""}`, minutes: s.minutes });
     }
+  }
+  // the room's fixtures, on top (2026-12-16): they ride with the room's clean, whatever its formula
+  if (includeBase) {
+    const fx = fixtureLine(rules, space);
+    if (fx) lines.push(fx);
   }
   // extras on their own lines; anything the type's General Clean already
   // includes adds nothing (requiredTasks drops it; a subset passed in is
