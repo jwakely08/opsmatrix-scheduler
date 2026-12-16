@@ -136,6 +136,67 @@ export interface ClassicData {
   nonSpace: NonSpaceTask[];
 }
 
+// ── ONE ROOM BY ITS ID, WITHOUT WALKING THE LIST (2026-12-16) ──────────────────────────────────
+// Schedules look rooms up by id constantly; `spaces.find(...)` walked thousands of rooms each time.
+// The index is per room LIST and is checked on every use: a hit must still be that room at that
+// place, and a list that changed in place (a room added, removed, moved) is indexed again — so it
+// answers exactly what `find` would, including inside a change that is still being made.
+const SPACE_INDEX = new WeakMap<object, { len: number; at: Map<string, number> }>();
+function indexSpaces(list: ClassicSpace[]) {
+  const at = new Map<string, number>();
+  for (let i = 0; i < list.length; i++) { const id = list[i]?.id; if (id !== undefined && !at.has(id)) at.set(id, i); }
+  const ix = { len: list.length, at };
+  SPACE_INDEX.set(list, ix);
+  return ix;
+}
+export function spaceById(data: ClassicData, id: string | null | undefined): ClassicSpace | undefined {
+  return spaceIn(data.v7.spaces, id);
+}
+export function spaceIn(list: ClassicSpace[] | undefined, id: string | null | undefined): ClassicSpace | undefined {
+  if (!list || id === null || id === undefined) return undefined;
+  let ix = SPACE_INDEX.get(list);
+  if (!ix || ix.len !== list.length) ix = indexSpaces(list);
+  let i = ix.at.get(id);
+  if (i !== undefined && list[i]?.id === id) {
+    // `find` returns the FIRST room with the id: the index holds the first too
+    return list[i];
+  }
+  // Not where the index says: either the room is not in the list (the usual case — a schedule
+  // still naming a deleted room), or the list was changed in place since it was indexed. Look the
+  // plain way; only a room that IS there means the index is out of date.
+  const hit = list.find((sp) => sp?.id === id);
+  if (hit) indexSpaces(list);
+  return hit;
+}
+
+/**
+ * A copy of the workspace for ONE change to be made on. The rooms and schedules are copied; the
+ * floor plans are NOT — their pictures run to megabytes, and copying them on every tap was a large
+ * part of each save (2026-12-16). A change that does reach for `plans` gets its own copy at that
+ * moment, so nothing a change does can touch the plans the screen is showing.
+ * `sealDraft` turns the copy back into a plain object before it is kept.
+ */
+export function draftOf(data: ClassicData): ClassicData {
+  const next = { v7: JSON.parse(JSON.stringify(data.v7)), nonSpace: JSON.parse(JSON.stringify(data.nonSpace)) } as ClassicData;
+  let own: ClassicPlan[] | null = null;
+  Object.defineProperty(next, "plans", {
+    configurable: true, enumerable: true,
+    get() { if (!own) own = JSON.parse(JSON.stringify(data.plans)) as ClassicPlan[]; return own; },
+    set(v: ClassicPlan[]) { own = v; }
+  });
+  DRAFT_PLANS.set(next, () => own ?? data.plans);
+  return next;
+}
+const DRAFT_PLANS = new WeakMap<object, () => ClassicPlan[]>();
+export function sealDraft(next: ClassicData): ClassicData {
+  const plans = DRAFT_PLANS.get(next);
+  if (plans) {
+    Object.defineProperty(next, "plans", { configurable: true, enumerable: true, writable: true, value: plans() });
+    DRAFT_PLANS.delete(next);
+  }
+  return next;
+}
+
 export function loadClassic(): ClassicData {
   let v7: ClassicData["v7"] = {};
   let plans: ClassicPlan[] = [];
@@ -348,7 +409,7 @@ export function addRoomsToSchedule(data: ClassicData, rules: Rules, scheduleId: 
   { added: string[]; already: number; taken: number; notCleaned: number } {
   const out = roomsForSchedule(data, rules, scheduleId, spaceIds);
   for (const id of out.added) {
-    const sp = (data.v7.spaces ?? []).find((s) => s.id === id)!;
+    const sp = spaceById(data, id)!;
     const u = uncovered(data, rules, sp);
     setCoverage(data, id, scheduleId, true, u.tasks.filter((t) => !isFloorCareTask(rules, t)));
   }
@@ -392,7 +453,7 @@ export function removeRoomsFromSchedule(data: ClassicData, scheduleId: string, s
  * follows its new tasks.
  */
 export function applyRoomPatch(data: ClassicData, rules: Rules, spaceId: string, patch: Partial<ClassicSpace>): boolean {
-  const sp = (data.v7.spaces ?? []).find((s) => s.id === spaceId);
+  const sp = spaceById(data, spaceId);
   if (!sp) return false;
   // a floor change with no task list swaps the floor's tasks against the room as it was
   const floorTasks = patch.floorType !== undefined && patch.spaceTasks === undefined
@@ -675,7 +736,7 @@ export function setCoverage(
   tasks: string[],
   keepEmpty = false
 ) {
-  const space = (data.v7.spaces ?? []).find((s) => s.id === spaceId);
+  const space = spaceById(data, spaceId);
   const sched = (data.v7.schedules ?? []).find((s) => s.id === scheduleId);
   if (!space || !sched) return;
   const inOrder = (sched.spaceOrder ?? []).includes(spaceId);
@@ -732,7 +793,7 @@ export function scheduleMinutes(data: ClassicData, rules: Rules, sched: ClassicS
   const spaces = data.v7.spaces ?? [];
   let total = 0;
   for (const id of sched.spaceOrder ?? []) {
-    const sp = spaces.find((s) => s.id === id);
+    const sp = spaceIn(spaces, id);
     if (!sp) continue;
     const { primary, tasks } = fromClassicRoomTasks(sched.roomTasks?.[id]);
     total += computeMinutes(rules, sp, { tasks, includeBase: primary }).total;

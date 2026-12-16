@@ -37,6 +37,16 @@ type Setter = (key: string, value: string) => void;
 
 /** opsmatrix_v7 with the API key removed — the only store that embeds a secret */
 function stripKeyFromV7(raw: string): string {
+  // The sync engine asks for this every few seconds; a workspace nobody has touched since the
+  // last ask gets the same answer (and the very same string, so storeHash can recognise it too).
+  if (lastStrip && lastStrip.raw === raw) return lastStrip.out;
+  const out = stripKeyNow(raw);
+  lastStrip = { raw, out };
+  return out;
+}
+let lastStrip: { raw: string; out: string } | null = null;
+
+function stripKeyNow(raw: string): string {
   try {
     const v7 = JSON.parse(raw) ?? {};
     if (v7 && typeof v7 === "object" && v7.settings && typeof v7.settings === "object") {
@@ -124,10 +134,19 @@ export function applyWorkspace(snapshot: unknown, get: Getter, set: Setter, skip
 
 /** djb2 of one store's content — shared by the fingerprint and delta pushes */
 export function storeHash(raw: string): string {
+  // Walking every character of a store with floor pictures in it is the dear part of a sync
+  // check, so the last few big stores keep their answer. A hit is an exact string match.
+  const big = raw.length >= HASH_KEEP_FROM;
+  if (big) for (const kept of hashKept) if (kept.raw === raw) return kept.hash;
   let h = 5381;
   for (let i = 0; i < raw.length; i++) h = ((h << 5) + h + raw.charCodeAt(i)) | 0;
-  return raw.length + ":" + (h >>> 0).toString(36);
+  const hash = raw.length + ":" + (h >>> 0).toString(36);
+  if (big) { hashKept.unshift({ raw, hash }); if (hashKept.length > HASH_KEEP) hashKept.length = HASH_KEEP; }
+  return hash;
 }
+const HASH_KEEP_FROM = 20_000;
+const HASH_KEEP = 4;
+const hashKept: { raw: string; hash: string }[] = [];
 
 /** fingerprint of an already-collected snapshot's stores, order-fixed */
 export function snapshotFingerprint(stores: Record<string, string>): string {
