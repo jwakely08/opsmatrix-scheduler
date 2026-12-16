@@ -11,7 +11,7 @@ import {
   type ClassicData, type ClassicSpace, type ClassicSchedule, type NonSpaceTask
 } from "./classicStore";
 import {
-  deptColorMap, colorForDept, assignDepartment, departmentsOf, departmentOutlineRuns, DEPT_PALETTE
+  deptColorMap, colorForDept, assignDepartment, departmentsOf, departmentOutlineRunsKept, DEPT_PALETTE
 } from "./departments";
 import { navVisit, navBack, hubHashFor } from "./nav";
 import {
@@ -702,7 +702,9 @@ export function MapsApp() {
   const deptBorders = useMemo(() => {
     const on = (tab === "map" && deptOutline) || (tab === "spaces" && deptMode);
     if (!on || !plan) return undefined;
-    return departmentOutlineRuns(
+    // remembered per screen + floor: a save that changes no shape, department or color costs nothing
+    return departmentOutlineRunsKept(
+      tab + "|" + plan.id,
       spaces.map((sp) => ({ dept: String(sp.department ?? ""), pts: shapes.get(sp.id)?.pts ?? [] })),
       plan.w, plan.h, deptColorMap(data));
     // eslint-disable-next-line react-hooks/exhaustive-deps
