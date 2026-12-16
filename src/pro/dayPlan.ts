@@ -23,11 +23,11 @@
 //
 // Pure: no DOM, no storage — the numbers are tested (dayPlan.test.ts).
 import {
-  nonSpaceTaskMinutes, scheduleMinutes, type ClassicData, type ClassicSchedule, type ClassicSpace
+  nonSpaceTaskMinutes, scheduleMinutes, spaceIn, type ClassicData, type ClassicSchedule, type ClassicSpace
 } from "./classicStore";
 import {
   computeMinutes, freqPerWeek, fromClassicRoomTasks, includedTasksFor, taskFrequency, taskVisitMinutes, taskVisits,
-  typeIdFromLabel, type Rules
+  typeIdFromLabel, roomTypeById, type Rules
 } from "./rules";
 
 /** the order days are shown in: Monday first, the weekend together at the end (0 = Sunday … 6 = Saturday) */
@@ -171,7 +171,28 @@ const isFixed = (sched: ClassicSchedule) =>
  * null = the schedule has no days picked, so it is not planned by day.
  * `fresh` works the days out again from nothing (hand picks stay) — "Even out the days".
  */
+// A schedule's week is worked out from four things only: the schedule itself, the rooms on it, its
+// duties, and the rulebook. The answer is REMEMBERED against exactly those (2026-12-16): the cards,
+// the map's legend and strip, and every save all ask for it, and with dozens of schedules working
+// each one out again on every tap froze the iPads. Anything in those four changing — a room's type,
+// a rate in Scope, a day picked — gives a different key, so a remembered week is never out of date.
+// The plan handed back is shared: read it, never change it.
+const PLAN_MEMO = new Map<string, { sig: string; plan: DayPlan | null }>();
 export function planDays(data: ClassicData, rules: Rules, sched: ClassicSchedule, opts: { fresh?: boolean } = {}): DayPlan | null {
+  if (!runningDays(sched).length) return null;
+  const spaces = data.v7.spaces;
+  const rooms = (sched.spaceOrder ?? []).map((id) => spaceIn(spaces, id) ?? null);
+  const sig = JSON.stringify([rules, sched, rooms, data.nonSpace.filter((t) => t.scheduleId === sched.id)]);
+  const key = sched.id + (opts.fresh ? "|fresh" : "");
+  const had = PLAN_MEMO.get(key);
+  if (had && had.sig === sig) return had.plan;
+  const plan = planDaysNow(data, rules, sched, opts);
+  if (PLAN_MEMO.size > 400) PLAN_MEMO.clear();
+  PLAN_MEMO.set(key, { sig, plan });
+  return plan;
+}
+
+function planDaysNow(data: ClassicData, rules: Rules, sched: ClassicSchedule, opts: { fresh?: boolean } = {}): DayPlan | null {
   const days = runningDays(sched);
   if (!days.length) return null;
   const weekdays = days.filter((d) => !isWeekend(d));
@@ -224,7 +245,7 @@ export function planDays(data: ClassicData, rules: Rules, sched: ClassicSchedule
     sp: ClassicSpace; primary: boolean; tasks: string[]; plain: string[]; own: Own[];
     perWeek: number; weight: number; days: number[]; item?: DayItem; freq: string;
   }
-  const byId = new Map((data.v7.spaces ?? []).map((s) => [s.id, s] as const));
+  const byId = { get: (id: string) => spaceIn(data.v7.spaces, id) };
   const load = each(() => data.nonSpace.filter((t) => t.scheduleId === sched.id).reduce((s, t) => s + nonSpaceTaskMinutes(t), 0));
   const rooms: Room[] = [];
   const items: DayItem[] = [];
@@ -235,7 +256,7 @@ export function planDays(data: ClassicData, rules: Rules, sched: ClassicSchedule
     if (!sp) continue;
     const { primary, tasks } = fromClassicRoomTasks(sched.roomTasks?.[id]);
     const typeId = typeIdFromLabel(rules, String(sp.roomType ?? ""));
-    const rt = rules.roomTypes.find((x) => x.id === typeId);
+    const rt = roomTypeById(rules, typeId);
     const perWeek = freqPerWeek(rt?.frequency);
     const included = includedTasksFor(rules, typeId);
     const sqft = Number(sp.squareFeet) || 0;

@@ -5,7 +5,7 @@
 // duplicate/edit/delete on every row and NO scheduling controls (scheduling
 // lives in Max Schedules, full stop). Writes go through classicStore on this
 // separate document, so Classic's save effect can never clobber them.
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   syncSpaceMinutes, refreshScheduleCoverage, spaceIncomplete, spacePriority, deleteSpace, duplicateSpace,
   deleteBuilding, buildingFootprint, applyRoomPatch, fixtureChoices, notCleaned,
@@ -705,7 +705,10 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
   // says what happened and how to do the next room type, instead of offering the same rooms again
   const [doneKey, setDoneKey] = useState<string | null>(null);
   const stopRetype = () => { setRetypeOn(false); setToType(""); setRetypeSaid(null); setDoneKey(null); };
-  const [q, setQ] = useState("");
+  // The box shows each letter at once; the LIST follows a beat behind (useDeferredValue), so fast
+  // typing redraws the rows once for the whole word instead of once per letter.
+  const [qNow, setQ] = useState("");
+  const q = useDeferredValue(qNow);
   const mayEdit = useCan("rooms");
   // ⧉ Merge rooms (Josh, 2026-12-15): tick the room that stays, then each room to add to it — the
   // ticks are kept while the filters and the search change, so pieces can be found one search at a
@@ -764,7 +767,7 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
     </label>
   );
 
-  const anyF = Object.values(f).some(Boolean) || q;
+  const anyF = Object.values(f).some(Boolean) || qNow;
 
   return (
     <div className="pro-list spaces">
@@ -800,7 +803,7 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
       </div>
       {/* the search gets its own full row — big enough to see what you type */}
       <input className="wi-search wide" placeholder="🔎 Search rooms — number, name, department or type…"
-        value={q} onChange={(e) => setQ(e.target.value)} />
+        value={qNow} onChange={(e) => setQ(e.target.value)} />
       <p className="pnote counts">
         {fmt(rows.length)} of {fmt(spaces.length)} rooms · {fmt(sqft)} ft²
         {mayEdit ? " — change anything right in its row; it saves as you go." : ""}
