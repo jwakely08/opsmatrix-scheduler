@@ -17,7 +17,7 @@
 // GPL-licensed and the format is undocumented. DWG files get converted to
 // DXF on the way in (one Save-As in any CAD tool).
 
-import { buildingSystemsTypeId, type SystemsTypeId } from "./systemsNames";
+import { buildingSystemsTypeId, isElevatorLobbyName, type SystemsTypeId } from "./systemsNames";
 
 export interface XY { x: number; y: number }
 
@@ -231,6 +231,8 @@ export function cadUsageToScopeLabel(usage: string): string {
   if (has(/ (OR|OPERATING) (RM|ROOM|\d) /) || has(/ ^ ?O R /)) return "Operating Room";
   if (has(/ (TRAUMA|EMERG(ENCY)?) /)) return "Emergency Room";
   if (has(/ (OFF|OFFICE|CONF|CONFERENCE|WORK (AREA|RM|ROOM)) /)) return "Office";
+  // an elevator lobby is its own type (2026-12-16): broken out like a corridor, its floor is the floor crew's
+  if (isElevatorLobbyName(usage)) return "Elevator Lobby";
   if (has(/ LOBBY /)) return "Lobby";
   if (has(/ (WAIT|WAITING) /)) return "Waiting Room";
   if (has(/ (LOUNGE|BREAK (RM|ROOM)) /)) return "Lounge";

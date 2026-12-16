@@ -136,6 +136,14 @@ export const OWN_GROUP = "Added by you";
 
 const BY_ID = new Map(APPROVED_ROOM_TYPES.map((x) => [x.id, x]));
 
+/**
+ * Built-ins the workbook doesn't list that still belong IN one of its categories, right after one
+ * of its types: Elevator Lobby (Josh, 2026-12-16 — broken out like a corridor) sits after Lobby.
+ */
+const PLACED: Record<string, { category: string; after: string }> = {
+  "elevator-lobby": { category: "Circulation", after: "lobby" }
+};
+
 export function approvedType(id: string | undefined): ApprovedRoomType | undefined {
   return id ? BY_ID.get(id) : undefined;
 }
@@ -146,11 +154,13 @@ export function approvedType(id: string | undefined): ApprovedRoomType | undefin
  */
 export function groupRoomTypes<T extends { id: string; builtIn?: boolean }>(types: T[]): { label: string; types: T[] }[] {
   const rank = new Map(APPROVED_ROOM_TYPES.map((x, i) => [x.id, i]));
+  for (const [id, at] of Object.entries(PLACED)) rank.set(id, (rank.get(at.after) ?? 0) + 0.5);
   const groups = new Map<string, T[]>();
   for (const c of [...ROOM_TYPE_CATEGORIES, OWN_GROUP, UNLISTED_GROUP]) groups.set(c, []);
   for (const rt of types) {
     const a = BY_ID.get(rt.id);
-    groups.get(a ? a.category : rt.builtIn ? UNLISTED_GROUP : OWN_GROUP)!.push(rt);
+    const placed = rt.builtIn ? PLACED[rt.id] : undefined;
+    groups.get(a ? a.category : placed ? placed.category : rt.builtIn ? UNLISTED_GROUP : OWN_GROUP)!.push(rt);
   }
   for (const c of ROOM_TYPE_CATEGORIES) groups.get(c)!.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
   return [...groups].filter(([, list]) => list.length).map(([label, list]) => ({ label, types: list }));

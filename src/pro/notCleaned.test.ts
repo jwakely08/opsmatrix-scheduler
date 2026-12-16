@@ -78,7 +78,9 @@ describe("imports name these rooms correctly from now on", () => {
     // unchanged
     expect(cadUsageToScopeLabel("STOR.")).toBe("Storage");
     expect(cadUsageToScopeLabel("JAN CLOSET")).toBe("Storage");
-    expect(cadUsageToScopeLabel("ELEV. LOBBY")).toBe("Lobby");
+    // an elevator lobby is its own type (2026-12-16) — never an Elevator, never equipment
+    expect(cadUsageToScopeLabel("ELEV. LOBBY")).toBe("Elevator Lobby");
+    expect(cadUsageToScopeLabel("MAIN LOBBY")).toBe("Lobby");
   });
 
   it("room lists: the same", () => {

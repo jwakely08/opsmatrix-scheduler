@@ -38,8 +38,8 @@ const task = (r: Rules, id: string) => r.tasks.find((t) => t.id === id)!;
 describe("built-in floor tasks", () => {
   it("ship at their ISSA 540 rates with the floor trigger, and name the source", () => {
     const r = defaultRules();
-    expect(task(r, "damp-mop")).toMatchObject({ sqftPerMin: 68.67, autoForFloor: ["hard-finished", "hard-unfinished"], floorSkipTypes: ["corridor", "hallway"] });
-    expect(task(r, "vacuum")).toMatchObject({ sqftPerMin: 47.62, autoForFloor: ["carpet"], floorSkipTypes: ["corridor", "hallway"] });
+    expect(task(r, "damp-mop")).toMatchObject({ sqftPerMin: 68.67, autoForFloor: ["hard-finished", "hard-unfinished"], floorSkipTypes: ["corridor", "hallway", "elevator-lobby"] });
+    expect(task(r, "vacuum")).toMatchObject({ sqftPerMin: 47.62, autoForFloor: ["carpet"], floorSkipTypes: ["corridor", "hallway", "elevator-lobby"] });
     expect(taskSourceLabel(task(r, "damp-mop"))).toMatch(/ISSA 540 #429.*4,120 sq ft\/hr/);
     expect(taskSourceLabel(task(r, "vacuum"))).toMatch(/ISSA 540 #280.*2,857 sq ft\/hr/);
     // an edited rate is the account's own number, not ISSA's
@@ -209,7 +209,7 @@ describe("accounts saved before the floor trigger", () => {
   it("get the stock floor rule on load, and keep their own labels and rates", () => {
     saveRules(savedFairview());
     const r = loadRules();
-    expect(task(r, "damp-mop")).toMatchObject({ label: "Mop", sqftPerMin: 68.67, autoForFloor: ["hard-finished", "hard-unfinished"], floorSkipTypes: ["corridor", "hallway"] });
+    expect(task(r, "damp-mop")).toMatchObject({ label: "Mop", sqftPerMin: 68.67, autoForFloor: ["hard-finished", "hard-unfinished"], floorSkipTypes: ["corridor", "hallway", "elevator-lobby"] });
     expect(task(r, "vacuum")).toMatchObject({ label: "Vacuum", sqftPerMin: 47.62, autoForFloor: ["carpet"] });
   });
 

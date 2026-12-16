@@ -297,6 +297,8 @@ const TYPE_RULES: [RegExp, string | string[]][] = [
   [/conf(erence)?|meeting\s*(rm|room)|board\s*(rm|room)/i, ["conference-room", "office"]],
   [/office|\bofc\b|dietitian|social\s*work|admin|consult|interview|registrar|classroom|class\s*rm|group\s*rm|training/i, "office"],
   [/waiting|\bwait\b/i, "waiting-room"],
+  // an elevator lobby is its own type (2026-12-16) — Lobby where the account has taken the built-in out
+  [/\belev(ator)?s?\.?\s*(lobb(y|ies)|lby)\b/i, ["elevator-lobby", "lobby"]],
   [/lobby|vest(ibule)?\.?\b|entry|entrance/i, "lobby"],
   [/vending/i, ["vending-area", "break-room", "lounge"]],
   [/break\s*(rm|room)|kitchen/i, ["break-room", "lounge"]],

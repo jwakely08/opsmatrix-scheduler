@@ -7,7 +7,7 @@ import {
   coverageMinutes, scheduleMinutes, createSchedule, deleteSchedule, scheduleColor, SCHED_COLORS,
   spaceIncomplete, notCleaned, applyRoomPatch, retypeUtilityClosets, FLOOR_TYPES, rectifyForDisplay, pathFrom, centroidOf, boundsOf, pointIn,
   moveInSchedule, spacePriority, PRIORITIES, PRIORITY_WORD, nonSpaceTaskMinutes, stripIncludedTasks, renameRoomTypes,
-  refreshScheduleCoverage, adoptRenamedTypes, preloadShifts, setScheduleNote, draftOf, sealDraft, CLOSET_FIX, utilityClosetTypeId,
+  refreshScheduleCoverage, adoptRenamedTypes, preloadShifts, setScheduleNote, draftOf, sealDraft, CLOSET_FIX, utilityClosetTypeId, elevatorLobbyDue, retypeElevatorLobbies,
   type ClassicData, type ClassicSpace, type ClassicSchedule, type NonSpaceTask
 } from "./classicStore";
 import {
@@ -82,7 +82,7 @@ import {
   loadRules, saveRules, defaultRules, requiredTasks, autoTasksFor, autoTasksForSpace, tasksAfterFloorChange,
   taskSourceLabel, FLOOR_KINDS, typeIdFromLabel, roomTypeOf, isCarpet, spaceCleanability, splitRequiredTasks, isFloorCareTask,
   isRoundTask, splitRounds, taskRounds, setTaskRounds, roundKey, roundShort, roundStepTypes, hasGeneralClean, nonSpaceOccurrenceMinutes, FREQUENCIES, ISSA_CATEGORIES, DEFAULT_INCLUDED_TASKS, RATE_UNITS, computeMinutes,
-  gcFormula, gcMinutesFor, gcBreakdown, fixtureMinFor, fixtureMinStandard, isRestroomType, generalCleanChoices, followsAccountGeneralClean, rateFromUnit, rateInUnit, includedTasksFor, includedConflicts, rawSpaceTasks,
+  ELEV_LOBBY_STAMP, gcFormula, gcMinutesFor, gcBreakdown, fixtureMinFor, fixtureMinStandard, isRestroomType, generalCleanChoices, followsAccountGeneralClean, rateFromUnit, rateInUnit, includedTasksFor, includedConflicts, rawSpaceTasks,
   issaSourceLabel, categoryFor, resetToIssa, typeIdFromLabelStrict, RULES_KEY, exampleProcedure,
   PRELOAD_ID, SHIFT_NAMES, breaksForShift, renamedTypeLabel,
   type Rules, type RoomTypeRule, type GcMethod, type GcFormula, type RateUnit,
@@ -627,19 +627,31 @@ export function MapsApp() {
     // first time on these values: a rulebook saved before them, or a workspace that never saved one
     // (it runs on the defaults, which ARE these values — its shift hours should agree with them)
     let firstPreload = false;
+    // elevator lobbies broken out like corridors (2026-12-16): the rulebook as it read BEFORE, so the
+    // rooms that were following it can follow it to where it stands now (read before it is saved)
+    let beforeLobbies: Rules | null = null;
     try {
       const stored = JSON.parse(localStorage.getItem(RULES_KEY) ?? "null");
       firstPreload = !stored || stored.preload !== PRELOAD_ID;
-      if (stored && (!(Number(stored.version) >= 2) || firstPreload)) saveRules(rules);
+      const lobbiesDue = Boolean(stored) && stored.elevatorLobbies !== ELEV_LOBBY_STAMP;
+      if (lobbiesDue) beforeLobbies = loadRules({ beforeElevatorLobbies: true });
+      if (stored && (!(Number(stored.version) >= 2) || firstPreload || lobbiesDue)) saveRules(rules);
     } catch { /* unreadable — loadRules already fell back to defaults */ }
+    const lobbyRooms = beforeLobbies
+      ? refreshAutoTasks(JSON.parse(JSON.stringify(data.v7.spaces ?? [])) as ClassicSpace[], beforeLobbies, rules) : 0;
     const stale = (sp: ClassicSpace) => sp.estimatedCleaningMinutes !== computeMinutes(rules, sp).total;
     const renamed = (sp: ClassicSpace) => renamedTypeLabel(rules, sp.roomType) !== null;
     // (a look only, on a copy of the shifts — not of the whole workspace)
     const shiftsDue = preloadShifts({ shifts: JSON.parse(JSON.stringify((data.v7 as { shifts?: unknown }).shifts ?? null)) ?? undefined } as ClassicData["v7"], firstPreload);
     const all = data.v7.spaces ?? [];
-    if (!all.some(stale) && !all.some(renamed) && !shiftsDue) return;
+    if (!all.some(stale) && !all.some(renamed) && !shiftsDue && !lobbyRooms) return;
     commit((d) => {
       adoptRenamedTypes(d.v7.spaces ?? [], rules);
+      // an Elevator Lobby room still on the old rulebook's tasks takes the new ones (floor care on), and its schedule follows
+      if (lobbyRooms && beforeLobbies) {
+        refreshAutoTasks(d.v7.spaces ?? [], beforeLobbies, rules);
+        refreshScheduleCoverage(d, rules);
+      }
       for (const sp of d.v7.spaces ?? []) if (stale(sp)) syncSpaceMinutes(sp, rules);
       preloadShifts(d.v7, firstPreload);
     }, "Done by the app: rooms brought up to date with Scope");
@@ -669,6 +681,14 @@ export function MapsApp() {
     if (!retypeUtilityClosets(probe, rules)) return;
     commit((d) => { retypeUtilityClosets(d, rules); }, "Done by the app: electrical and mechanical closets given their room type");
   }, [arrived]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // a room named like an elevator lobby that an import filed under Lobby becomes Elevator Lobby —
+  // once per room, on every floor (Josh, 2026-12-16: "Elevator lobbies should be broken out like
+  // corridors"). Checked when the app opens and whenever the other device's rooms arrive.
+  useEffect(() => {
+    if (!can(role, "rooms") || !(data.v7.spaces ?? []).some((sp) => elevatorLobbyDue(rules, sp))) return;
+    commit((d) => { retypeElevatorLobbies(d, rules); }, "Done by the app: elevator lobbies given their own room type — broken out like corridors");
+  }, [arrived, role]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // every building-systems room (plumbing, fire alarm, electrical, data, shafts…) is typed as a room
   // EVS does not clean and filed under the department "Mechanical" — once per room, on every floor,
@@ -2963,6 +2983,8 @@ function RoomTypeCard({ rt, draft, edit, editAll, isAdmin, sampleSqft, conflicts
   });
   const example = gcMinutesFor(draft, rt, sampleSqft.sqft);
   const extras = draft.tasks.filter((t) => t.addable && !included.includes(t.id));
+  /** a step tied to a floor (mopping, vacuuming) that the floor rule skips for THIS type */
+  const floorSkipped = (t: TaskRule) => (t.autoForFloor ?? []).length > 0 && (t.floorSkipTypes ?? []).includes(rt.id);
   return (
     <div className="gccard">
       <div className="gchead">
@@ -3056,6 +3078,8 @@ function RoomTypeCard({ rt, draft, edit, editAll, isAdmin, sampleSqft, conflicts
           <span className="ptasks inline">
             {generalCleanChoices(draft).map((t) => {
               const on = included.includes(t.id);
+              // a floor step this type is skipped for (a corridor, an elevator lobby: the floor is the floor crew's) is never done here
+              if (on && floorSkipped(t)) return <span key={t.id} className="ptask sm off">{t.label}</span>;
               return (
                 <button key={t.id} className={"ptask sm" + (on ? " on" : "")} disabled={!isAdmin}
                   title={on ? "Part of this type's General Clean — tap to take it out" : "Tap to make it part of this type's General Clean"}
@@ -3074,6 +3098,12 @@ function RoomTypeCard({ rt, draft, edit, editAll, isAdmin, sampleSqft, conflicts
                 </button>
               );
             })}
+            {generalCleanChoices(draft).some((t) => included.includes(t.id) && floorSkipped(t)) && (
+              <span className="gcsrc">
+                {generalCleanChoices(draft).filter((t) => included.includes(t.id) && floorSkipped(t)).map((t) => t.label).join(" and ")}
+                {" "}— not done by the cleaner here: this type's floors are Max Floor Care's (the floor rule under Space tasks skips it)
+              </span>
+            )}
             {followsAccountGeneralClean(rt)
               ? <span className="gcsrc">same as the account's General Clean list (set above)</span>
               : <>

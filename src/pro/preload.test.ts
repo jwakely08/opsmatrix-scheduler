@@ -90,7 +90,10 @@ describe("the approved room types are the built-in room types", () => {
 
   it("the pickers group them by the workbook's categories, in its order", () => {
     const groups = groupRoomTypes(defaultRules().roomTypes);
-    expect(groups.slice(0, ROOM_TYPE_CATEGORIES.length).map((g) => [g.label, g.types.map((t) => t.label)])).toEqual(Object.entries(WORKBOOK));
+    // (Elevator Lobby — 2026-12-16, broken out like a corridor — is not in the workbook; it sits after Lobby)
+    expect(groups.slice(0, ROOM_TYPE_CATEGORIES.length).map((g) => [g.label, g.types.map((t) => t.label).filter((l) => l !== "Elevator Lobby")])).toEqual(Object.entries(WORKBOOK));
+    const circ = groups.find((g) => g.label === "Circulation")!.types.map((t) => t.label);
+    expect(circ[circ.indexOf("Lobby") + 1]).toBe("Elevator Lobby");
     // the older built-ins the workbook doesn't list stay, in a group that says so
     expect(groups[groups.length - 1].label).toBe(UNLISTED_GROUP);
     expect(groups[groups.length - 1].types.map((t) => t.label))
@@ -136,7 +139,7 @@ describe("a workspace saved before the approved list", () => {
     storeSaved(savedBefore());
     const r = loadRules();
     for (const label of WORKBOOK_LABELS) expect(labels(r), label).toContain(label);
-    expect(r.roomTypes).toHaveLength(71 + 7);
+    expect(r.roomTypes).toHaveLength(71 + 7 + 1);   // + Elevator Lobby (2026-12-16)
   });
 
   it("built-ins nobody renamed take the approved wording; a name somebody chose stays", () => {
