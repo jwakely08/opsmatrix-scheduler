@@ -82,7 +82,7 @@ import {
   loadRules, saveRules, defaultRules, requiredTasks, autoTasksFor, autoTasksForSpace, tasksAfterFloorChange,
   taskSourceLabel, FLOOR_KINDS, typeIdFromLabel, roomTypeOf, isCarpet, spaceCleanability, splitRequiredTasks, isFloorCareTask,
   isRoundTask, splitRounds, taskRounds, setTaskRounds, roundKey, roundShort, roundStepTypes, hasGeneralClean, nonSpaceOccurrenceMinutes, FREQUENCIES, ISSA_CATEGORIES, DEFAULT_INCLUDED_TASKS, RATE_UNITS, computeMinutes,
-  gcFormula, gcMinutesFor, gcBreakdown, generalCleanChoices, followsAccountGeneralClean, rateFromUnit, rateInUnit, includedTasksFor, includedConflicts, rawSpaceTasks,
+  gcFormula, gcMinutesFor, gcBreakdown, fixtureMinFor, fixtureMinStandard, isRestroomType, generalCleanChoices, followsAccountGeneralClean, rateFromUnit, rateInUnit, includedTasksFor, includedConflicts, rawSpaceTasks,
   issaSourceLabel, categoryFor, resetToIssa, typeIdFromLabelStrict, RULES_KEY, exampleProcedure,
   PRELOAD_ID, SHIFT_NAMES, breaksForShift, renamedTypeLabel,
   type Rules, type RoomTypeRule, type GcMethod, type GcFormula, type RateUnit,
@@ -2201,9 +2201,6 @@ function SpaceSidebar({ space, rules, linked, deptOptions, onClose, onChange, on
                 ))}
               </>
             )}
-            {Number(cur.fixtureCount) > 0 && (
-              <small className="pnote">{Number(cur.fixtureCount)} fixture{Number(cur.fixtureCount) === 1 ? "" : "s"} — fixtures don't add time yet; the type's formula is by size and extras.</small>
-            )}
           </div>
         );
       })()}
@@ -3033,6 +3030,24 @@ function RoomTypeCard({ rt, draft, edit, editAll, isAdmin, sampleSqft, conflicts
             <button className="pbtn small" disabled={Boolean(issa)} onClick={() => edit((t) => resetToIssa(draft, t))}>Reset to ISSA</button>
           </span>
         )}
+      </div>
+
+      {/* fixtures (Josh, 2026-12-16): each one in a room adds this many minutes — 3 in a restroom, 1 anywhere else, unless changed here */}
+      <div className="gcrow gcfixture">
+        <span className="gclabel">Fixtures</span>
+        <span className="gceq">
+          <b>+</b>
+          <NumBox value={fixtureMinFor(rt)} disabled={!isAdmin} onValue={(n) => edit((t) => { t.fixtureMin = n; })} />
+          min for each fixture in the room
+          <span className="gcsrc">
+            {fixtureMinFor(rt) === fixtureMinStandard(rt)
+              ? (isRestroomType(rt) ? "the standard for a restroom" : "the standard for a room that is not a restroom")
+              : fixtureMinFor(rt) > 0 ? `changed for this type — the standard is ${fixtureMinStandard(rt)}` : `fixtures add no time here — the standard is ${fixtureMinStandard(rt)}`}
+          </span>
+          {isAdmin && fixtureMinFor(rt) !== fixtureMinStandard(rt) && (
+            <button className="pbtn small" onClick={() => edit((t) => { delete t.fixtureMin; })}>Back to the standard</button>
+          )}
+        </span>
       </div>
 
       {f.method !== "none" ? (

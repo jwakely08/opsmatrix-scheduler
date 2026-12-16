@@ -313,12 +313,12 @@ describe("the schedules workbook — the end-of-day round", () => {
     const stops = sheets.get("Room Stops")!;
     expect(stops[0][15]).toBe("Visit");
     expect(stops.slice(1).map((r) => [r[2], r[13], r[14], r[15]])).toEqual([
-      [1, "Trash Pull + Vacuuming", 5, "Clean"],
+      [1, "Trash Pull + Vacuuming", 6, "Clean"],   // 5 + its 1 fixture (1 min — not a restroom)
       [1, "2nd Trash Pull", 2, "End-of-day round"]
     ]);
     // and the per-task minutes follow each visit
     const tasks = sheets.get("Task Minutes")!.slice(1);
-    expect(tasks.map((r) => [r[3], r[4]])).toEqual([["Trash Pull", 1.7], ["Vacuuming", 3.3], ["2nd Trash Pull", 2]]);
+    expect(tasks.map((r) => [r[3], r[4]])).toEqual([["Trash Pull", 1.7], ["Vacuuming", 3.3], ["Fixtures", 1], ["2nd Trash Pull", 2]]);
   });
 });
 
@@ -339,18 +339,18 @@ describe("the schedules workbook — rounds at the start of the shift and at set
     const stops = sheets.get("Room Stops")!.slice(1);
     expect(stops.map((r) => [r[2], r[13], r[14], r[15]])).toEqual([
       [1, "Room Check", 2, "Start-of-shift round"],
-      [1, "Trash Pull + Vacuuming", 5, "Clean"],
+      [1, "Trash Pull + Vacuuming", 6, "Clean"],
       [1, "Room Check", 2, "1:00 PM round"],
       [1, "Room Check", 2, "End-of-day round"]
     ]);
     // the per-task minutes follow each visit: the round's task once per round, never × 3 on one row
     const tasks = sheets.get("Task Minutes")!.slice(1);
     expect(tasks.map((r) => [r[3], r[4]])).toEqual([
-      ["Room Check", 2], ["Trash Pull", 1.7], ["Vacuuming", 3.3], ["Room Check", 2], ["Room Check", 2]
+      ["Room Check", 2], ["Trash Pull", 1.7], ["Vacuuming", 3.3], ["Fixtures", 1], ["Room Check", 2], ["Room Check", 2]
     ]);
     // the schedule's own row counts all of it
     const sched = sheets.get("Schedules")!;
-    expect(sched[1][sched[0].indexOf("Room Minutes")]).toBe(11);
+    expect(sched[1][sched[0].indexOf("Room Minutes")]).toBe(12);   // 6 for the clean (its fixture's minute in it) + 3 rounds × 2
     // and the client sheet lists the same four stops, the round ones marked ↻
     expect(clientScheduleRows(d, r2, s).slice(1).map((r) => r[0])).toEqual(["↻ 1", 1, "↻ 1", "↻ 1"]);
   });
@@ -402,6 +402,6 @@ describe("the client schedule sheet (Josh, 2026-11-02: his columns, in schedule 
   it("the estimated minutes read — until asked for", () => {
     const { d, s, r2 } = withRound();
     expect(clientScheduleRows(d, r2, s).slice(1).map((r) => r[7])).toEqual(["—", "—"]);
-    expect(clientScheduleRows(d, r2, s, { includeMinutes: true }).slice(1).map((r) => r[7])).toEqual([5, 2]);
+    expect(clientScheduleRows(d, r2, s, { includeMinutes: true }).slice(1).map((r) => r[7])).toEqual([6, 2]);
   });
 });
