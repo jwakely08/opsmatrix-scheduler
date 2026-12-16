@@ -7,7 +7,7 @@ import {
   coverageMinutes, scheduleMinutes, createSchedule, deleteSchedule, scheduleColor, SCHED_COLORS,
   spaceIncomplete, notCleaned, applyRoomPatch, retypeUtilityClosets, FLOOR_TYPES, rectifyForDisplay, pathFrom, centroidOf, boundsOf, pointIn,
   moveInSchedule, spacePriority, PRIORITIES, PRIORITY_WORD, nonSpaceTaskMinutes, stripIncludedTasks, renameRoomTypes,
-  refreshScheduleCoverage, adoptRenamedTypes, preloadShifts, setScheduleNote,
+  refreshScheduleCoverage, adoptRenamedTypes, preloadShifts, setScheduleNote, draftOf, sealDraft, CLOSET_FIX, utilityClosetTypeId,
   type ClassicData, type ClassicSpace, type ClassicSchedule, type NonSpaceTask
 } from "./classicStore";
 import {
@@ -78,7 +78,7 @@ import { fileToSheets, isSpreadsheet, loadSheetJs } from "./sheetFile";
 import { collectWorkspace, applyWorkspace, backupFilename } from "./workspaceStore";
 import {
   loadRules, saveRules, defaultRules, requiredTasks, autoTasksFor, autoTasksForSpace, tasksAfterFloorChange,
-  taskSourceLabel, FLOOR_KINDS, typeIdFromLabel, isCarpet, spaceCleanability, splitRequiredTasks, isFloorCareTask,
+  taskSourceLabel, FLOOR_KINDS, typeIdFromLabel, roomTypeOf, isCarpet, spaceCleanability, splitRequiredTasks, isFloorCareTask,
   isRoundTask, splitRounds, taskRounds, setTaskRounds, roundKey, roundShort, roundStepTypes, hasGeneralClean, nonSpaceOccurrenceMinutes, FREQUENCIES, ISSA_CATEGORIES, DEFAULT_INCLUDED_TASKS, RATE_UNITS, computeMinutes,
   gcFormula, gcMinutesFor, gcBreakdown, generalCleanChoices, followsAccountGeneralClean, rateFromUnit, rateInUnit, includedTasksFor, includedConflicts, rawSpaceTasks,
   issaSourceLabel, categoryFor, resetToIssa, typeIdFromLabelStrict, RULES_KEY, exampleProcedure,
@@ -315,8 +315,10 @@ export function MapsApp() {
   // `note`: the screen's own words for the History page, for a change the log couldn't put well
   // itself (something the app does unasked, a Scope change) — history.ts writes the rest
   const commit = useCallback((mut: (d: ClassicData) => void, note?: string) => {
-    const next: ClassicData = JSON.parse(JSON.stringify(dataNow.current));
+    // a copy to change — the floor plans' pictures are copied only if the change touches them
+    const next: ClassicData = draftOf(dataNow.current);
     mut(next);
+    sealDraft(next);
     // a schedule planned by day: the days the app picks for a new room or task are remembered with
     // the save, so a printed week does not reshuffle later (dayPlan.ts)
     settleAllDayPlans(next, rulesNow.current);
@@ -621,7 +623,8 @@ export function MapsApp() {
     } catch { /* unreadable — loadRules already fell back to defaults */ }
     const stale = (sp: ClassicSpace) => sp.estimatedCleaningMinutes !== computeMinutes(rules, sp).total;
     const renamed = (sp: ClassicSpace) => renamedTypeLabel(rules, sp.roomType) !== null;
-    const shiftsDue = preloadShifts(JSON.parse(JSON.stringify(data.v7)), firstPreload);
+    // (a look only, on a copy of the shifts — not of the whole workspace)
+    const shiftsDue = preloadShifts({ shifts: JSON.parse(JSON.stringify((data.v7 as { shifts?: unknown }).shifts ?? null)) ?? undefined } as ClassicData["v7"], firstPreload);
     const all = data.v7.spaces ?? [];
     if (!all.some(stale) && !all.some(renamed) && !shiftsDue) return;
     commit((d) => {
@@ -646,6 +649,11 @@ export function MapsApp() {
   // become Electrical Room / Mechanical — once per room, on every floor (Josh, 2026-12-09). Checked
   // when the app opens and again whenever the other device's rooms arrive.
   useEffect(() => {
+    // only a Storage room with a utility-closet name can be due — look for one before copying every room to try it
+    const due = (data.v7.spaces ?? []).some((sp) => sp.typeFix !== CLOSET_FIX
+      && typeIdFromLabelStrict(rules, String(sp.roomType ?? "")) === "storage"
+      && utilityClosetTypeId(String(sp.roomName ?? "").trim() || (sp.source as { roomName?: unknown } | undefined)?.roomName));
+    if (!due) return;
     const probe = JSON.parse(JSON.stringify({ v7: { spaces: data.v7.spaces ?? [] } })) as ClassicData;
     if (!retypeUtilityClosets(probe, rules)) return;
     commit((d) => { retypeUtilityClosets(d, rules); }, "Done by the app: electrical and mechanical closets given their room type");
@@ -1734,7 +1742,7 @@ function ScheduleRoomSidebar({ space, data, rules, schedules, onClose, onEditSpa
   // floor-care work shows here for the full picture, but is NEVER schedulable
   // from Max Schedules — it belongs to Max Floor Care exclusively
   const { cleaning: req, floorCare: fcReq } = splitRequiredTasks(rules, space);
-  const freq = rules.roomTypes.find((r) => r.id === typeIdFromLabel(rules, space.roomType ?? ""))?.frequency;
+  const freq = roomTypeOf(rules, space.roomType)?.frequency;
   const [addOpen, setAddOpen] = useState(false);
   const notes = notesForSpace(data, space);
   // ↻ = done on a round — its own visit, apart from the room's clean (set per task in Scope)

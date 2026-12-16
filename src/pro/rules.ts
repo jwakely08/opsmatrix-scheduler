@@ -631,7 +631,7 @@ export interface GcBreakdown {
  */
 export function gcBreakdown(rules: Rules, space: SpaceLike): GcBreakdown {
   const sqft = Number(space.squareFeet) || 0;
-  const rt = rules.roomTypes.find((x) => x.id === typeIdFromLabel(rules, space.roomType ?? ""));
+  const rt = roomTypeOf(rules, space.roomType);
   const f: GcFormula = rt ? gcFormula(rules, rt)
     : { method: "size", fixedMin: 0, sqftPerHour: issaCategory("office")!.sqftPerHour, rateUnit: "sqftPerHour" };
   const name = rt?.label ?? (String(space.roomType ?? "").trim() || "Room");
@@ -654,8 +654,15 @@ export function gcBreakdown(rules: Rules, space: SpaceLike): GcBreakdown {
   return { full, fullText, baseline, steps, minutes, scaled: scale < 1 };
 }
 
-const fmtNum = (n: number, digits = 1) =>
-  (Math.round(n * 10 ** digits) / 10 ** digits).toLocaleString("en-US", { maximumFractionDigits: digits });
+// one formatter per number of decimals, made once: `toLocaleString` builds a fresh one on EVERY
+// call, and this runs for every line of every room's minutes (2026-12-16 — it was the slowest
+// thing left on a schedule map). Same output.
+const FMT = new Map<number, Intl.NumberFormat>();
+export const fmtNum = (n: number, digits = 1) => {
+  let f = FMT.get(digits);
+  if (!f) { f = new Intl.NumberFormat("en-US", { maximumFractionDigits: digits }); FMT.set(digits, f); }
+  return f.format(Math.round(n * 10 ** digits) / 10 ** digits);
+};
 
 /** "4,250 sq ft/hr", "3 min per 100 sq ft" — the rate as it was typed */
 export function rateText(f: GcFormula): string {
@@ -697,7 +704,7 @@ export function gcFormulaText(f: GcFormula): string {
  */
 export function hasGeneralClean(rules: Rules, space: { roomType?: string }): boolean {
   if (rules.general.formulaOff) return false;
-  const rt = rules.roomTypes.find((x) => x.id === typeIdFromLabel(rules, space.roomType ?? ""));
+  const rt = roomTypeOf(rules, space.roomType);
   return !rt || gcFormula(rules, rt).method !== "none";
 }
 
@@ -1100,16 +1107,83 @@ export function nonSpaceOccurrenceMinutes(rules: Rules, def: NonSpaceDef): numbe
   return (Number(def.minutes) || 0) + qual;
 }
 
+// ── THE ROOM-TYPE LOOKUP, FAST (2026-12-16) ─────────────────────────────────
+// Every minute the app shows goes through "which room type is this label?". It used to compare the
+// label against every room type with a regex each time — and several callers did that INSIDE a
+// search over the room types, so one room cost thousands of regex runs. With 71 approved types
+// and schedules on screen that froze the iPads (a tap took seconds). Now: the clean-up of a
+// string is remembered, and each rulebook's types are indexed once. The index is checked against
+// the live list on every use (same ids and labels, in order — a pointer check per type), so a
+// type renamed or added IN PLACE is seen at once. Same answers as before, to the letter.
+const NORM = new Map<string, string>();
+function normKey(v: unknown): string {
+  const s = typeof v === "string" ? v : String(v ?? "");
+  let k = NORM.get(s);
+  if (k === undefined) {
+    k = s.toLowerCase().replace(/[^a-z]+/g, "");
+    if (NORM.size > 4000) NORM.clear();
+    NORM.set(s, k);
+  }
+  return k;
+}
+interface TypeIndex {
+  labels: unknown[]; ids: unknown[];
+  /** cleaned label or id → the FIRST type that carries it, as `find` would return */
+  first: Map<string, string>;
+  at: Map<string, number>;
+  forgiving: Map<string, string>;
+  strict: Map<string, string | null>;
+  /** every type's cleaned LABEL (not its id) */
+  labelKeys: Set<string>;
+}
+const TYPE_INDEX = new WeakMap<object, TypeIndex>();
+function typeIndex(rules: Rules): TypeIndex {
+  const list = rules.roomTypes;
+  const had = TYPE_INDEX.get(list);
+  if (had && had.labels.length === list.length) {
+    let same = true;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].label !== had.labels[i] || list[i].id !== had.ids[i]) { same = false; break; }
+    }
+    if (same) return had;
+  }
+  const ix: TypeIndex = { labels: [], ids: [], first: new Map(), at: new Map(), forgiving: new Map(), strict: new Map(), labelKeys: new Set() };
+  list.forEach((rt, i) => {
+    ix.labels.push(rt.label); ix.ids.push(rt.id);
+    if (!ix.at.has(rt.id)) ix.at.set(rt.id, i);
+    ix.labelKeys.add(normKey(rt.label));
+    for (const key of [normKey(rt.label), normKey(rt.id)]) if (!ix.first.has(key)) ix.first.set(key, rt.id);
+  });
+  TYPE_INDEX.set(list, ix);
+  return ix;
+}
+/** the rulebook's type with this id (the first, as `roomTypes.find` gives) — without walking the list */
+export function roomTypeById(rules: Rules, id: string | null | undefined): RoomTypeRule | undefined {
+  if (id === null || id === undefined) return undefined;
+  const i = typeIndex(rules).at.get(id);
+  return i === undefined ? undefined : rules.roomTypes[i];
+}
+/** the rulebook's type a room's label means (forgiving: an unknown label prices as Office) */
+export function roomTypeOf(rules: Rules, label: string | undefined): RoomTypeRule | undefined {
+  return roomTypeById(rules, typeIdFromLabel(rules, label ?? ""));
+}
+
 export function typeIdFromLabel(rules: Rules, label: string): string {
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, "");
-  const hit = rules.roomTypes.find((rt) => norm(rt.label) === norm(label) || norm(rt.id) === norm(label));
-  if (hit) return hit.id;
-  // legacy classic labels → our ids
-  const m: Record<string, string> = {
-    orroom: "operating-room", utilityroom: "utility-room", storage: "storage", other: "office",
-    erroom: "emergency-room"
-  };
-  return oldLabelType(rules, norm(label)) ?? m[norm(label)] ?? legacyNewType(rules, norm(label)) ?? "office";
+  const ix = typeIndex(rules);
+  const key = normKey(label);
+  const known = ix.forgiving.get(key);
+  if (known !== undefined) return known;
+  let id = ix.first.get(key);
+  if (id === undefined) {
+    // legacy classic labels → our ids
+    const m: Record<string, string> = {
+      orroom: "operating-room", utilityroom: "utility-room", storage: "storage", other: "office",
+      erroom: "emergency-room"
+    };
+    id = oldLabelType(rules, key) ?? m[key] ?? legacyNewType(rules, key) ?? "office";
+  }
+  ix.forgiving.set(key, id);
+  return id;
 }
 
 /**
@@ -1146,10 +1220,10 @@ function legacyNewType(rules: Rules, key: string): string | undefined {
 export function renamedTypeLabel(rules: Rules, label: string | undefined): string | null {
   const raw = String(label ?? "").trim();
   if (!raw) return null;
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, "");
-  if (rules.roomTypes.some((rt) => norm(rt.label) === norm(raw))) return null;
-  const id = oldLabelType(rules, norm(raw));
-  const rt = id ? rules.roomTypes.find((x) => x.id === id) : undefined;
+  const key = normKey(raw);
+  if (typeIndex(rules).labelKeys.has(key)) return null;
+  const id = oldLabelType(rules, key);
+  const rt = id ? roomTypeById(rules, id) : undefined;
   return rt && rt.label !== raw ? rt.label : null;
 }
 
@@ -1165,14 +1239,20 @@ export function isCarpet(floorType: string | undefined): boolean {
 export function typeIdFromLabelStrict(rules: Rules, label: string | undefined): string | null {
   const raw = String(label ?? "").trim();
   if (!raw) return null;
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, "");
-  const hit = rules.roomTypes.find((rt) => norm(rt.label) === norm(raw) || norm(rt.id) === norm(raw));
-  if (hit) return hit.id;
-  const m: Record<string, string> = {
-    orroom: "operating-room", utilityroom: "utility-room", storage: "storage",
-    erroom: "emergency-room", isolationroom: "patient-room"
-  };
-  return oldLabelType(rules, norm(raw)) ?? m[norm(raw)] ?? legacyNewType(rules, norm(raw)) ?? null;
+  const ix = typeIndex(rules);
+  const key = normKey(raw);
+  const known = ix.strict.get(key);
+  if (known !== undefined) return known;
+  let id: string | null | undefined = ix.first.get(key);
+  if (id === undefined) {
+    const m: Record<string, string> = {
+      orroom: "operating-room", utilityroom: "utility-room", storage: "storage",
+      erroom: "emergency-room", isolationroom: "patient-room"
+    };
+    id = oldLabelType(rules, key) ?? m[key] ?? legacyNewType(rules, key) ?? null;
+  }
+  ix.strict.set(key, id);
+  return id;
 }
 
 /** "7x / week" → 7, "Every other week" → 0.5, "Monthly" → 12/52, "As needed" → 0. */

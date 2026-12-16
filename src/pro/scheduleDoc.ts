@@ -31,7 +31,7 @@
 //
 // This module is pure (no DOM, no storage) so the numbers can be tested.
 import {
-  coverageForSpace, coverageMinutes, spacePriority, nonSpaceTaskMinutes,
+  coverageForSpace, coverageMinutes, spacePriority, nonSpaceTaskMinutes, spaceIn,
   type ClassicData, type ClassicSchedule, type ClassicSpace, type NonSpaceTask, type Priority
 } from "./classicStore";
 import {
@@ -421,7 +421,7 @@ export function buildScheduleDoc(
           ? `${t.name} × ${t.count}` : t.name,
         minutes: Math.round(nonSpaceTaskMinutes(t)),
         linkedRooms: t.roomIds
-          .map((id) => spaces.find((s) => s.id === id))
+          .map((id) => spaceIn(spaces, id))
           .filter(Boolean)
           .map((sp) => String((sp as ClassicSpace).roomNumber ?? (sp as ClassicSpace).roomName ?? ""))
       } as DocNonSpace
@@ -445,7 +445,7 @@ export function buildScheduleDoc(
   }
 
   const ordered = (sched.spaceOrder ?? [])
-    .map((id) => spaces.find((s) => s.id === id))
+    .map((id) => spaceIn(spaces, id))
     .filter(Boolean) as ClassicSpace[];
 
   // Sanitation/Policing routes aren't cleaning coverage — their per-stop
