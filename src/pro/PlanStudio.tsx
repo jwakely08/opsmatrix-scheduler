@@ -20,6 +20,7 @@
 // Every ship saves an editable calibration set (studioSets.ts); re-editing
 // from Max Space → Calibration Editor re-ships onto the SAME rooms.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useStoreArrived } from "./usePlace";
 import { aiEnabled } from "./edition";
 import { createPortal } from "react-dom";
 import { reloadWhenSaved } from "./reloadWhenSaved";
@@ -972,6 +973,8 @@ export function CalibrationEditorHome({ rules }: {
   rules: Rules;
 }) {
   const [sets, setSets] = useState<StudioSet[]>(() => loadStudioSets());
+  // another device's calibration sets arrive in the list; a plan being edited here is not touched
+  useStoreArrived(["opsmatrix_fusion_planstudio"], () => setSets(loadStudioSets()));
   const [editing, setEditing] = useState<StudioSet | null>(null);
   const [msg, setMsg] = useState("");
   useEffect(() => {

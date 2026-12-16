@@ -4,6 +4,7 @@
 // click prices the leg by real distance on the plan; ⏎ Return to dock
 // inserts an unload trip. Ship sends the finished route into Max Schedules.
 import React, { useMemo, useRef, useState } from "react";
+import { useStoreArrived } from "./usePlace";
 import type { Rules } from "./rules";
 import {
   rectifyForDisplay, pathFrom, centroidOf,
@@ -50,6 +51,8 @@ export function SanitationApp({ data, rules, commit }: {
   const plan = bPlans.find((p) => p.id === planId) ?? bPlans[0] ?? null;
 
   const [store, setStore] = useState<RouteStore>(() => loadRoutes());
+  // another device's routes arrive in the list; the one being built here is not touched
+  useStoreArrived(["opsmatrix_fusion_routes"], () => setStore(loadRoutes()));
   const [route, setRoute] = useState<SanRoute | null>(() => {
     const m = /[?&]sr=([a-z0-9-]+)/i.exec(window.location.search + window.location.hash);
     if (m) {

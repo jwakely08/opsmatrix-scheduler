@@ -6,6 +6,7 @@
 // lives in Max Schedules, full stop). Writes go through classicStore on this
 // separate document, so Classic's save effect can never clobber them.
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { usePlace } from "./usePlace";
 import {
   syncSpaceMinutes, refreshScheduleCoverage, spaceIncomplete, spacePriority, deleteSpace, duplicateSpace,
   deleteBuilding, buildingFootprint, applyRoomPatch, fixtureChoices, notCleaned,
@@ -396,9 +397,9 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit, where, pick }:
   commit: (mut: (d: ClassicData) => void) => void;
   onEdit: (sp: ClassicSpace) => void;
 }) {
-  const [sortF, setSortF] = useState<SortField>("roomNumber");
-  const [sortD, setSortD] = useState<1 | -1>(1);
-  const [showing, setShowing] = useState(ROWS_AT_A_TIME);
+  const [sortF, setSortF] = usePlace<SortField>("listSortBy", "roomNumber");
+  const [sortD, setSortD] = usePlace<1 | -1>("listSortDir", 1, (d) => d === 1 || d === -1);
+  const [showing, setShowing] = usePlace<number>("listShowing", ROWS_AT_A_TIME, (n) => n >= ROWS_AT_A_TIME);
   const mayDelete = useCan("delete-spaces"); // deleting rooms is the admin's (accountRole.ts)
   const mayEdit = useCan("rooms");           // a view-only login reads the list, changes nothing
   const [nearOpen, setNearOpen] = useState<Set<string>>(new Set());
@@ -421,7 +422,14 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit, where, pick }:
     }).map((r) => r.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idsKey, sortF, sortD]);
-  useEffect(() => { setShowing(ROWS_AT_A_TIME); }, [idsKey, sortF, sortD]);
+  // a new list or a new order starts at the top again — but not the list the page opened with
+  const listSeen = useRef("");
+  useEffect(() => {
+    const now = idsKey + "|" + sortF + "|" + sortD;
+    if (listSeen.current && listSeen.current !== now) setShowing(ROWS_AT_A_TIME);
+    listSeen.current = now;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idsKey, sortF, sortD]);
   const byId = new Map(rows.map((r) => [r.id, r]));
   const sorted = order.map((id) => byId.get(id)).filter((r): r is ClassicSpace => Boolean(r));
   const page = sorted.slice(0, showing);
@@ -694,7 +702,11 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
   retype?: ListRetypeTools | null;
 }) {
   const spaces = data.v7.spaces ?? [];
-  const [f, setF] = useState<RoomListFilters>(() => ({ ...NO_FILTERS, ...(preset ?? {}) }));
+  // WHERE THE PERSON WAS (place.ts): the filters, the search, the sort and how far down the list
+  // had been opened are still there after the page starts over. A list asked for from the Map View
+  // ("☰ List these rooms") is its own question and starts from that.
+  const [f, setF] = usePlace<RoomListFilters>("listFilters", () => ({ ...NO_FILTERS, ...(preset ?? {}) }),
+    (v) => !preset && Object.keys(NO_FILTERS).every((k) => typeof (v as Record<string, unknown>)[k] === "string"));
   // ⇄ Change room type (Josh, 2026-12-15: "on first floor, change all exam rooms to Exam Room 5X, and
   // then do it again for a different room type"): filter the list to the rooms wanted, pick the type,
   // and every listed room takes it — one save, one Undo
@@ -707,7 +719,7 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
   const stopRetype = () => { setRetypeOn(false); setToType(""); setRetypeSaid(null); setDoneKey(null); };
   // The box shows each letter at once; the LIST follows a beat behind (useDeferredValue), so fast
   // typing redraws the rows once for the whole word instead of once per letter.
-  const [qNow, setQ] = useState("");
+  const [qNow, setQ] = usePlace<string>("listSearch", "", () => !preset);
   const q = useDeferredValue(qNow);
   const mayEdit = useCan("rooms");
   // ⧉ Merge rooms (Josh, 2026-12-15): tick the room that stays, then each room to add to it — the
@@ -718,7 +730,12 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
   const [mergeSaid, setMergeSaid] = useState<{ ok: boolean; text: string } | null>(null);
   const [apart, setApart] = useState<Set<string>>(new Set());
   const stopMerge = () => { setMergeOn(false); setTicked([]); setMergeSaid(null); setApart(new Set()); };
-  useEffect(() => { if (preset) onPresetTaken?.(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!preset) return;
+    // the list that was asked for is now the one remembered
+    setF({ ...NO_FILTERS, ...preset }); setQ("");
+    onPresetTaken?.();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // 📍 Where (whereOnFloor.ts): each room's map square and the rooms next to it — worked out from
   // the shapes, and again only when a shape changes
   const [showWhere, setShowWhere] = useState(readWhereList);
@@ -954,9 +971,9 @@ export function SpaceExplorerView({ data, rules, commit, onEdit }: {
   onEdit: (sp: ClassicSpace) => void;
 }) {
   const spaces = data.v7.spaces ?? [];
-  const [path, setPath] = useState<{ building: string | null; floor: string | null; dept: string | null }>(
-    { building: null, floor: null, dept: null });
-  const [q, setQ] = useState("");
+  const [path, setPath] = usePlace<{ building: string | null; floor: string | null; dept: string | null }>(
+    "explorerPath", { building: null, floor: null, dept: null });
+  const [q, setQ] = usePlace<string>("explorerSearch", "");
   // which building's PICTURE is being chosen (Josh, 2026-09-01: every
   // building tile carries a picture — 8 preloaded renders, or your own photo)
   const [artFor, setArtFor] = useState<string | null>(null);

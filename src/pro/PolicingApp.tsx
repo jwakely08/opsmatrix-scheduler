@@ -11,6 +11,7 @@
 // day each space is policed (the ×N control below). Josh will pin down the
 // frequency model, cart stocking and coverage windows.
 import React, { useMemo, useRef, useState } from "react";
+import { useStoreArrived } from "./usePlace";
 import type { Rules } from "./rules";
 import {
   rectifyForDisplay, pathFrom, centroidOf,
@@ -56,6 +57,8 @@ export function PolicingApp({ data, rules, commit }: {
   const plan = bPlans.find((p) => p.id === planId) ?? bPlans[0] ?? null;
 
   const [store, setStore] = useState<RouteStore>(() => loadRoutes());
+  // another device's routes arrive in the list; the one being built here is not touched
+  useStoreArrived(["opsmatrix_fusion_routes"], () => setStore(loadRoutes()));
   const [route, setRoute] = useState<PoliceRoute | null>(() => {
     // deep link from a shipped schedule: maps.html#policing?pr=<id>
     const m = /[?&]pr=([a-z0-9-]+)/i.exec(window.location.search + window.location.hash);

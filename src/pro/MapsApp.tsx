@@ -63,7 +63,9 @@ import { planDays, busiestDay, settleAllDayPlans, daysWords, DAY_NAME, DAY_SHORT
 import { AiPlanImport } from "./AiPlanImport";
 import { RoverMode } from "./RoverMode";
 import { aiEnabled, menuHidden } from "./edition";
-import { WORKSPACE_APPLIED_EVENT, LIVE_STORES } from "./syncEvents";
+import { WORKSPACE_APPLIED_EVENT, LIVE_STORES, DATA_STORES } from "./syncEvents";
+import { usePlace, usePlaceScroll } from "./usePlace";
+import { placeForget } from "./place";
 import { WorkloadApp, ImportResult } from "./WorkloadApp";
 import { FloorCareApp, HoursBar } from "./FloorCareApp";
 import { SanitationApp } from "./SanitationApp";
@@ -155,14 +157,16 @@ export function MapsApp() {
   /** counts the times another device's rooms were read in — fix-ups that must hold for them run again */
   const [arrived, setArrived] = useState(0);
   // TWO TABLETS (Josh, 2026-12-05): when the sync engine writes the partner's changes into this
-  // device, the rooms, plans and rulebook are read again on the spot — no restart, so a walker in
-  // Rover stays in Rover, on the same room. Anything else that changed still reloads the page.
+  // device, they are read again on the spot — no restart, so a walker in Rover stays in Rover, on
+  // the same room. Since 2026-12-16 that holds for EVERY store (duties, floor care, routes, floor
+  // plans in the Calibration Editor too): the screens that keep their own copy of one re-read it
+  // themselves (useStoreArrived), and nothing another person does restarts this page any more.
   useEffect(() => {
     const onApplied = (e: Event) => {
       const keys: string[] = (e as CustomEvent<{ keys?: string[] }>).detail?.keys ?? [];
       if (!keys.every((k) => LIVE_STORES.includes(k))) return;
       e.preventDefault();
-      if (keys.some((k) => k !== "opsmatrix_fusion_rules")) { setData(loadClassic()); setArrived((n) => n + 1); }
+      if (keys.some((k) => DATA_STORES.includes(k))) { setData(loadClassic()); setArrived((n) => n + 1); }
       if (keys.includes("opsmatrix_fusion_rules")) setRules(loadRules());
     };
     window.addEventListener(WORKSPACE_APPLIED_EVENT, onApplied);
@@ -197,6 +201,10 @@ export function MapsApp() {
   // every view registers itself on the shared back-trail
   const navToken = tab === "spaces" ? "hub:spaces/" + spacesView : "hub:" + tab;
   useEffect(() => { navVisit(navToken); }, [navToken]);
+  // the place in a long page (the Schedules tab's cards, the Room List, Scope) is kept per page and
+  // put back when the page is opened again or starts over (place.ts)
+  const shellRef = useRef<HTMLDivElement>(null);
+  usePlaceScroll(shellRef, ".pro-list", navToken);
 
   /** navigate the hub (or leave for classic) by nav token */
   const go = useCallback((token: string) => {
@@ -243,8 +251,11 @@ export function MapsApp() {
     setEditorOpen(true);
   }, []);
 
-  const [roomSel, setRoomSel] = useState<string | null>(null);
-  const [schedSel, setSchedSel] = useState<string | null>(null);
+  // WHERE THE PERSON WAS (place.ts): the room that is open, the schedule being put together on the
+  // map, the filters, the floor, the outlines and an open print preview are all still there after
+  // the page starts over — whatever made it start over.
+  const [roomSel, setRoomSel] = usePlace<string | null>("room", null);
+  const [schedSel, setSchedSel] = usePlace<string | null>("schedOnMap", null);
   // department tooling (Josh, 2026-09-25): select rooms in Max Space, assign
   // a department + color; outline by department on the Schedules map
   const [deptMode, setDeptMode] = useState(false);
@@ -257,7 +268,7 @@ export function MapsApp() {
   // what the last box did to the schedule being edited — said in its bar, with ↶ Undo for those rooms
   const [schedBox, setSchedBox] = useState<{ scheduleId: string; added: string[]; text: string } | null>(null);
   const [deptDraft, setDeptDraft] = useState({ name: "", color: "" });
-  const [deptOutline, setDeptOutline] = useState(false);
+  const [deptOutline, setDeptOutline] = usePlace<boolean>("deptOutline", false);
   // merge (Josh, 2026-10-22): ⧉ Merge in Max Space's Map View — tap the room that stays, then
   // the room right next to it, and they are one room in all the data (mergeRooms.ts). Undo is
   // there right after, until anything else changes.
@@ -274,10 +285,10 @@ export function MapsApp() {
   useEffect(() => {
     setMergeMode(false); setMergeFirst(null); setMergeNote(null); setMergeUndo(null);
   }, [navToken]);
-  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [filters, setFilters] = usePlace<Record<string, string>>("mapFilters", {});
   const [report, setReport] = useState(false);
-  const [planId, setPlanId] = useState<string | null>(null);
-  const [printId, setPrintId] = useState<string | null>(null);
+  const [planId, setPlanId] = usePlace<string | null>("floor", null);
+  const [printId, setPrintId] = usePlace<string | null>("printing", null);
   // ONE switch for the proprietary details (times, priority, minutes) — shown on the Schedules tab and
   // again in the print preview, both the same stored flag
   const [proprietary, setProprietaryState] = useState(() => readFlag(PROPRIETARY_KEY));
@@ -783,7 +794,7 @@ export function MapsApp() {
 
   return (
     <RoleContext.Provider value={role}>
-    <div className="pro-shell withnav">
+    <div className="pro-shell withnav" ref={shellRef}>
       {/* the always-there left menu (Josh, 2026-08-31): every Max page one
           click away, on every screen — classic's sidebar, mirrored here */}
       <SideNav tab={tab} go={go} role={role} />
@@ -2018,21 +2029,26 @@ function SpaceSidebar({ space, rules, linked, deptOptions, onClose, onChange, on
   // button confirms it was finished"). Nothing is ever lost: switching rooms
   // or closing the sidebar saves any pending changes automatically — the
   // button exists for confirmation, not as a trap.
-  const [draft, setDraft] = useState<Partial<ClassicSpace>>({});
+  // what has been changed in the panel and not saved yet is kept with the room (place.ts): if the
+  // page starts over mid-edit, the panel opens again with those changes still in it, still unsaved
+  const [draft, setDraft] = usePlace<Partial<ClassicSpace>>("roomDraft:" + space.id, {}, undefined, (d) => Object.keys(d).length === 0);
   const cur = { ...space, ...draft } as ClassicSpace;
   const dirty = Object.keys(draft).length > 0;
   const set = (patch: Partial<ClassicSpace>) => setDraft((prev) => ({ ...prev, ...patch }));
   const save = () => {
     if (Object.keys(draft).length) onChange(draft);
     setDraft({});
+    placeForget("roomDraft:" + space.id);
   };
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const spaceIdRef = useRef(space.id);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   useEffect(() => () => {
     // unmount = room switched or sidebar closed — save what's pending
     if (Object.keys(draftRef.current).length) onChangeRef.current(draftRef.current);
+    placeForget("roomDraft:" + spaceIdRef.current);
   }, []);
 
   const typeId = typeIdFromLabel(rules, cur.roomType ?? "");
@@ -2545,10 +2561,11 @@ function RoomsScheduleTab({ data, rules, schedules, commit, onNewSchedule }: {
   onNewSchedule: () => void;
 }) {
   const spaces = data.v7.spaces ?? [];
-  const [q, setQ] = useState("");
-  const [fB, setFB] = useState("");
-  const [fF, setFF] = useState("");
-  const [onlyUnscheduled, setOnlyUnscheduled] = useState(false);
+  // still there after the page starts over (place.ts)
+  const [q, setQ] = usePlace<string>("roomsTabSearch", "");
+  const [fB, setFB] = usePlace<string>("roomsTabBuilding", "");
+  const [fF, setFF] = usePlace<string>("roomsTabFloor", "");
+  const [onlyUnscheduled, setOnlyUnscheduled] = usePlace<boolean>("roomsTabUnscheduled", false);
 
   const opts = (get: (sp: ClassicSpace) => unknown, pred?: (sp: ClassicSpace) => boolean) =>
     [...new Set(spaces.filter(pred ?? (() => true)).map((sp) => String(get(sp) ?? "").trim()).filter(Boolean))]
