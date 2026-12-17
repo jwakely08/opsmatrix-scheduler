@@ -4,12 +4,15 @@
 // name. Words are longer than numbers, so they are fitted to the room: a smaller size, then two
 // lines, then cut short with "…" — never spilling over the room next door.
 // Pure except the two storage helpers. mapLabel.test.ts.
-export type RoomLabelMode = "number" | "type" | "name";
+export type RoomLabelMode = "number" | "type" | "name" | "schedule";
 
 export const ROOM_LABEL_MODES: { id: RoomLabelMode; label: string }[] = [
   { id: "number", label: "Room number" },
   { id: "type", label: "Room type" },
-  { id: "name", label: "Room name" }
+  { id: "name", label: "Room name" },
+  // 2026-12-17: the schedule that has the room, by number and name — colors alone stop telling
+  // schedules apart once there are dozens of them (the words come from the caller, who knows the schedules)
+  { id: "schedule", label: "Schedule" }
 ];
 
 const word = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim();
@@ -64,7 +67,7 @@ export const ROOM_LABEL_KEY = "om_sched_room_label";
 export function readRoomLabel(store: Pick<Storage, "getItem"> | null = safeStore()): RoomLabelMode {
   try {
     const v = store?.getItem(ROOM_LABEL_KEY);
-    return v === "type" || v === "name" ? v : "number";
+    return v === "type" || v === "name" || v === "schedule" ? v : "number";
   } catch { return "number"; }
 }
 export function writeRoomLabel(mode: RoomLabelMode, store: Pick<Storage, "setItem"> | null = safeStore()): void {

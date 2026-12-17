@@ -1,7 +1,7 @@
 // Josh, 2026-12-11: "for scheduling, can we toggle on showing the room type instead of the room
 // number on the map view".
 import { describe, it, expect } from "vitest";
-import { roomLabelText, fitLabel, readRoomLabel, writeRoomLabel, LABEL_SIZES } from "./mapLabel";
+import { roomLabelText, fitLabel, readRoomLabel, writeRoomLabel, LABEL_SIZES, ROOM_LABEL_MODES } from "./mapLabel";
 
 describe("what a room says on the Max Schedules map", () => {
   const room = { roomNumber: "1104", roomName: "1104 Office", roomType: "Office" };
@@ -59,5 +59,12 @@ describe("the device remembers the choice", () => {
     m.set("om_sched_room_label", "nonsense");
     expect(readRoomLabel(s)).toBe("number");
     expect(readRoomLabel(null)).toBe("number");
+  });
+  it("Schedule is one of the choices, and is remembered too", () => {
+    expect(ROOM_LABEL_MODES.map((m) => m.label)).toEqual(["Room number", "Room type", "Room name", "Schedule"]);
+    const m = new Map<string, string>();
+    const s = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); } };
+    writeRoomLabel("schedule", s);
+    expect(readRoomLabel(s)).toBe("schedule");
   });
 });
