@@ -140,7 +140,7 @@ function tablet(server: PretendServer, role = "director") {
   // the last-agreed copy; `cutOff` = the page was closed before it could be written
   const kept = memoryBase();
   const flags = { cutOff: false };
-  const base = { get: kept.get, clear: kept.clear, set: async (k: string, v: string | null) => { if (!flags.cutOff) await kept.set(k, v); } };
+  const base = { get: kept.get, clear: kept.clear, keys: kept.keys, set: async (k: string, v: string | null) => { if (!flags.cutOff) await kept.set(k, v); } };
   const engine = new SyncEngine({
     sb: server.client(), orgId: "org", userId: "user-" + role, role, storage, base,
     onState: (s, d) => states.push([s, d ?? ""]),
@@ -494,5 +494,22 @@ describe("renewSignInNow — the connection is back", () => {
     expect(() => renewSignInNow({ auth } as unknown as SupabaseClient)).not.toThrow();
     expect("lastRefreshFailure" in auth).toBe(false);
     expect(() => renewSignInNow({} as unknown as SupabaseClient)).not.toThrow();
+  });
+});
+
+describe("a tablet with no last-agreed copy (2026-12-17)", () => {
+  it("a store it has not touched is the organization's as it is — a room deleted there does not come back", async () => {
+    const server = new PretendServer();
+    const josh = tablet(server), partner = tablet(server);
+    partner.flags.cutOff = true;                 // this tablet never manages to keep a copy
+    josh.seed(three());
+    await josh.sync(); await partner.sync();
+    josh.remove("102"); await josh.sync();
+    partner.setStore("opsmatrix_fusion_aliases", { lobby: "Lobby" });   // its own change is somewhere else entirely
+    await partner.sync(); await partner.sync(); await josh.sync();
+    for (const t of [josh, partner]) {
+      expect(t.rooms().map((r) => r.id)).toEqual(["101", "103"]);
+      expect(t.getStore("opsmatrix_fusion_aliases")).toEqual({ lobby: "Lobby" });
+    }
   });
 });

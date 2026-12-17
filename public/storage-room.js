@@ -10,6 +10,17 @@
 // Data still in localStorage from an earlier version moves over on the first start. If IndexedDB
 // can't be used, everything simply stays in localStorage, as before.
 //
+// The sync bookkeeping (opsmatrix_sync_meta — "this device holds the organization's copy as of…")
+// is kept in the same place, and is only ever stored AFTER the data it describes is safely stored
+// (2026-12-17). It used to sit in localStorage, which is written at once while a whole building's
+// rooms take a moment: a tablet that closed the page in between came back with the OLD rooms and
+// schedules and bookkeeping that called them current — and the sync then sent that old copy to
+// everyone as this device's edits. Now a page cut off mid-save comes back with bookkeeping that is
+// older than its data at worst, which the sync simply combines.
+//
+// A tablet also closes a page's IndexedDB connection when the page sits in the background; a save
+// that finds it closed opens it again and saves again, in order.
+//
 // Also the room-maker for whatever stays in localStorage: when a save doesn't fit, the oldest
 // editable floor copies give up room and the save is tried again.
 //
@@ -29,7 +40,8 @@
   var nativeKey = proto.key, nativeClear = proto.clear;
   var lengthOf = Object.getOwnPropertyDescriptor(proto, "length");
 
-  var BIG = ["opsmatrix_v7", "opsmatrix_v7_plans", "opsmatrix_fusion_planstudio"];
+  var META = "opsmatrix_sync_meta";
+  var BIG = ["opsmatrix_v7", "opsmatrix_v7_plans", "opsmatrix_fusion_planstudio", META];
   var EDITABLE = "opsmatrix_fusion_planstudio";
   var isBig = function (k) { return BIG.indexOf(String(k)) >= 0; };
   var cache = {};            // key → string, for the big keys once loaded
@@ -88,23 +100,68 @@
       try { window.alert("OpsMatrix couldn't save to this device's storage (" + api.error + "). Your last change may not be kept — make a backup (Scope → Data backup)."); } catch (x) { /* no alerts */ }
     }
   }
-  function persist(k, v) {
-    var done;
-    try {
-      var t = openedDb.transaction(STORE, "readwrite");
-      if (v === null) t.objectStore(STORE)["delete"](k); else t.objectStore(STORE).put(v, k);
-      done = new Promise(function (resolve, reject) {
-        t.oncomplete = function () { resolve(); };
-        t.onerror = function () { reject(t.error || new Error("IndexedDB write failed")); };
-        t.onabort = function () { reject(t.error || new Error("IndexedDB write was stopped")); };
-      });
-    } catch (e) {
-      done = Promise.reject(e);
+  // one write, on one connection. `closed` marks a failure that means the connection itself is gone.
+  function putOn(db, k, v) {
+    return new Promise(function (resolve, reject) {
+      var t;
+      try {
+        t = db.transaction(STORE, "readwrite");
+        if (v === null) t.objectStore(STORE)["delete"](k); else t.objectStore(STORE).put(v, k);
+      } catch (e) {
+        reject({ closed: true, error: e });
+        return;
+      }
+      var gone = function (e) { return !!e && (e.name === "InvalidStateError" || e.name === "UnknownError"); };
+      t.oncomplete = function () { resolve(); };
+      t.onerror = function () { var e = t.error || new Error("IndexedDB write failed"); reject(gone(e) ? { closed: true, error: e } : e); };
+      t.onabort = function () { var e = t.error || new Error("IndexedDB write was stopped"); reject(gone(e) ? { closed: true, error: e } : e); };
+    });
+  }
+  // the connection was closed under the page: every write from the first failed one on waits for
+  // the new connection and is made again there, in the order it was asked for
+  var reopening = null;
+  function reopen() {
+    if (!reopening) {
+      dbPromise = null;
+      reopening = openDb().then(function (db) {
+        openedDb = db;
+        // let the writes already waiting go first, then new writes use the connection directly
+        setTimeout(function () { reopening = null; }, 0);
+        return db;
+      }, function (e) { reopening = null; throw e; });
     }
+    return reopening;
+  }
+  // made again after a lost connection, a write stores what the page holds NOW (so a write that is
+  // repeated late can never put an older copy over a newer one); the bookkeeping repeats as it was
+  function again(db, k, v) {
+    if (k === META) return putOn(db, k, v);
+    return putOn(db, k, Object.prototype.hasOwnProperty.call(cache, k) ? cache[k] : null);
+  }
+  function put(k, v) {
+    var done = reopening
+      ? reopening.then(function (db) { return again(db, k, v); })
+      : putOn(openedDb, k, v)["catch"](function (e) {
+        if (!e || !e.closed) throw e;
+        return reopen().then(function (db) { return again(db, k, v); }, function () { throw e.error; });
+      });
+    return done["catch"](function (e) { throw e && e.closed ? e.error : e; });
+  }
+  function track(done) {
     done = done["catch"](failed);
     pending.push(done);
     done.then(function () { var i = pending.indexOf(done); if (i >= 0) pending.splice(i, 1); });
     return done;
+  }
+  function persist(k, v) {
+    if (k !== META) return track(put(k, v));
+    // the sync bookkeeping: stored only once everything written before it is safely stored, and
+    // never after a save has failed — it must not describe data this device did not keep.
+    // (Taking it away is always safe: a device with none takes the organization's copy as it is.)
+    return track(Promise.all(pending.slice()).then(function () {
+      if (v !== null && api.error) return undefined;
+      return put(k, v);
+    }));
   }
   api.flush = function () { return Promise.all(pending.slice()).then(function () { return undefined; }); };
 
@@ -186,6 +243,11 @@
       var m = ev && ev.data;
       if (!loaded || !m || !isBig(m.k)) return;
       if (m.v === null) delete cache[m.k]; else cache[m.k] = String(m.v);
+      // the page holds its own copy of the data in memory: it is told, so that it reads it again
+      // (MapsApp does) rather than keep working on — and later save — the copy from before
+      if (m.k !== META) {
+        try { window.dispatchEvent(new CustomEvent("opsmatrix:storage-elsewhere", { detail: { key: m.k } })); } catch (e) { /* no events here */ }
+      }
     };
     var announce = persist;
     persist = function (k, v) { try { channel.postMessage({ k: k, v: v }); } catch (e) { /* alone */ } return announce(k, v); };

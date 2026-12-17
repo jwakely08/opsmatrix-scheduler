@@ -61,7 +61,11 @@ export interface SyncMeta {
   rev: number;                     // org state_rev this device last synced at
   fingerprint: string;             // workspace fingerprint at that moment
   hashes: Record<string, string>;  // per-store hash at that moment (delta pushes)
-  at?: string;                     // when this device and the server last agreed (shown to the person)
+  at?: string;                     // when this device last took in or sent a copy (shown to the person)
+  /** when this device last held EXACTLY the server's copy, nothing unsent — by its own clock.
+   *  Without a last-agreed copy to merge against, a record stamped before this is the server's to
+   *  decide (workspaceMerge.ts). */
+  cleanAt?: string;
 }
 
 export type SyncDecision =
@@ -201,7 +205,6 @@ export class SyncEngine {
   private retry: number | null = null;
   private running = false;
   private stopped = false;
-  private baseSeeded = false;
   private opts: SyncEngineOptions;
   private base: BaseStore;
   private store: Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -255,12 +258,50 @@ export class SyncEngine {
     try {
       const m = JSON.parse(this.store.getItem(SYNC_META_KEY) ?? "null");
       return m && typeof m.rev === "number" && typeof m.fingerprint === "string"
-        ? { rev: m.rev, fingerprint: m.fingerprint, hashes: m.hashes ?? {}, at: typeof m.at === "string" ? m.at : undefined }
+        ? {
+            rev: m.rev, fingerprint: m.fingerprint, hashes: m.hashes ?? {},
+            at: typeof m.at === "string" ? m.at : undefined,
+            cleanAt: typeof m.cleanAt === "string" ? m.cleanAt : undefined
+          }
         : null;
     } catch { return null; }
   }
-  private saveMeta(meta: SyncMeta) {
-    this.store.setItem(SYNC_META_KEY, JSON.stringify({ ...meta, at: new Date().toISOString() }));
+  /** `clean`: this device holds exactly the server's copy at this moment — nothing of its own unsent */
+  private saveMeta(meta: SyncMeta, clean: boolean) {
+    const now = new Date().toISOString();
+    const cleanAt = clean ? now : meta.cleanAt ?? this.loadMeta()?.cleanAt;
+    this.store.setItem(SYNC_META_KEY, JSON.stringify({ ...meta, at: now, ...(cleanAt ? { cleanAt } : {}) }));
+  }
+
+  // ── THE LAST-AGREED COPIES (syncBase.ts) ──
+  // Each is kept under the store's name and its own hash, and asked for by the hash the sync
+  // bookkeeping holds. A copy written just before the device was cut off can therefore never be
+  // taken for the one the bookkeeping describes, and a missing one is known to be missing — the
+  // merge is then told it has no base, instead of being handed the wrong one (2026-12-17: an older
+  // copy merged as if it were the agreed one puts old schedules back over new ones).
+  private async baseFor(key: string, hash: string | undefined): Promise<string | null> {
+    if (!hash) return null;
+    try {
+      const exact = await this.base.get(key + "#" + hash);
+      if (exact !== null && storeHash(exact) === hash) return exact;
+      const old = await this.base.get(key); // kept by the app before 2026-12-17, under the name alone
+      return old !== null && storeHash(old) === hash ? old : null;
+    } catch { return null; }
+  }
+  private async keepBase(key: string, content: string): Promise<void> {
+    try { await this.base.set(key + "#" + storeHash(content), content); } catch { /* merged without one */ }
+  }
+  /** let go of every copy the bookkeeping no longer points at */
+  private async pruneBase(hashes: Record<string, string>): Promise<void> {
+    try {
+      const names = await this.base.keys();
+      const held = new Set(names);
+      for (const name of names) {
+        const cut = name.lastIndexOf("#");
+        if (cut < 0) { if (hashes[name] && held.has(name + "#" + hashes[name])) await this.base.set(name, null); continue; }
+        if (hashes[name.slice(0, cut)] !== name.slice(cut + 1)) await this.base.set(name, null);
+      }
+    } catch { /* tidied next time */ }
   }
 
   /**
@@ -273,8 +314,8 @@ export class SyncEngine {
     if (!isGuarded(this.opts.role) || !meta) return false;
     const cur = stores[MAIN_STORE];
     if (cur === undefined) return false;
-    const base = await this.base.get(MAIN_STORE);
-    if (base === null || storeHash(base) !== meta.hashes[MAIN_STORE]) return false;
+    const base = await this.baseFor(MAIN_STORE, meta.hashes[MAIN_STORE]);
+    if (base === null) return false;
     const g = guardMainStore(cur, base);
     if (g.content === cur) return false;
     // ── nothing waits from here: no edit can land between the check and the write ──
@@ -302,6 +343,18 @@ export class SyncEngine {
       let localFp = snapshotFingerprint(local.stores);
       let meta = this.loadMeta();
 
+      // While this device holds exactly what it last synced, that IS the last-agreed copy: make
+      // sure it is kept before anything changes. No connection is needed for this, and it heals a
+      // copy the device lost (a tablet that synced with an older app, storage the tablet cleared).
+      if (meta && localFp === meta.fingerprint) {
+        const kept = new Set(await this.base.keys().catch(() => [] as string[]));
+        for (const k of Object.keys(local.stores)) {
+          const hash = storeHash(local.stores[k]);
+          if (meta.hashes[k] !== hash || !mayPush(this.opts.role, k) || kept.has(k + "#" + hash)) continue;
+          await this.keepBase(k, local.stores[k]);
+        }
+      }
+
       if (await this.guard(local.stores, meta)) {
         local = this.collect();
         localFp = snapshotFingerprint(local.stores);
@@ -322,24 +375,18 @@ export class SyncEngine {
       const serverHasData = (probe.data ?? []).length > 0;
 
       const decision = decideSync({ meta, serverRev, serverHasData, localFingerprint: localFp });
-      // a tablet that synced with the older app has no last-agreed copy yet: while it holds
-      // exactly what it last synced, that IS the copy — keep it before anything changes
-      if (meta && localFp === meta.fingerprint && !this.baseSeeded) {
-        // (also heals a copy left behind by a save that was cut off before it could be written)
-        for (const k of Object.keys(local.stores)) {
-          if (meta.hashes[k] !== storeHash(local.stores[k]) || !mayPush(this.opts.role, k)) continue;
-          const kept = await this.base.get(k);
-          if (kept === null || storeHash(kept) !== meta.hashes[k]) await this.base.set(k, local.stores[k]);
-        }
-        this.baseSeeded = true;
+      if (decision === "in-sync") {
+        // nothing unsent, nothing new: this is a moment the device holds exactly the server's copy
+        if (meta && !meta.cleanAt) this.saveMeta(meta, true);
+        this.setState("synced");
+        return;
       }
-      if (decision === "in-sync") { this.setState("synced"); return; }
 
       if (decision === "apply-server" || decision === "first-pull" || decision === "conflict") {
         // the server moved on (or this device is new to the organization): take its copy in —
         // combined with this device's own unsaved changes when it has some
         this.setState("syncing", "downloading");
-        const took = await this.absorb(local.stores, serverRev, decision === "conflict");
+        const took = await this.absorb(local.stores, serverRev, decision === "conflict", meta);
         if (!took) { this.soon(); return; }
         local = this.collect();
         localFp = snapshotFingerprint(local.stores);
@@ -367,7 +414,7 @@ export class SyncEngine {
    * merged with the server's against the last-agreed copy; otherwise the server's replaces it.
    * False = something moved while it was being fetched; nothing was written, try again.
    */
-  private async absorb(localStores: Record<string, string>, serverRev: number, combine: boolean): Promise<boolean> {
+  private async absorb(localStores: Record<string, string>, serverRev: number, combine: boolean, meta: SyncMeta | null): Promise<boolean> {
     const sb = this.opts.sb;
     const rows = await sb.from("workspaces").select("key, content");
     if (rows.error) throw new Error(rows.error.message);
@@ -386,8 +433,17 @@ export class SyncEngine {
       const s = server[key] ?? null;
       if (s === null) { next[key] = l; continue; }           // the server has no such store: this device's stays
       // a store this login may not change is the organization's, whatever this device holds
-      next[key] = combine && mayPush(this.opts.role, key) ? mergeStore(await this.base.get(key), l, s) : s;
+      if (!combine || !mayPush(this.opts.role, key)) { next[key] = s; continue; }
+      const agreed = meta?.hashes[key];
+      // this device has not touched this store since the two last agreed: the organization's, as it is
+      if (l !== null && agreed !== undefined && storeHash(l) === agreed) { next[key] = s; continue; }
+      next[key] = mergeStore(await this.baseFor(key, agreed), l, s, { main: key === MAIN_STORE, since: meta?.cleanAt ?? meta?.at });
     }
+    // The server's copies are kept as last-agreed copies FIRST, each under its own hash: until the
+    // bookkeeping below names them they are only spare, and if the device is cut off anywhere from
+    // here on, the copy the bookkeeping names is still there.
+    const kept = new Set(await this.base.keys().catch(() => [] as string[]));
+    for (const k of Object.keys(server)) if (!kept.has(k + "#" + storeHash(server[k]))) await this.keepBase(k, server[k]);
 
     // ── from here to the end of the writes nothing waits: no edit can land in between ──
     const now = this.collect().stores;
@@ -404,16 +460,18 @@ export class SyncEngine {
     // which the fingerprint below — the SERVER's — leaves showing as "still to save")
     const hashes: Record<string, string> = {};
     for (const k of Object.keys(server)) hashes[k] = storeHash(server[k]);
-    this.saveMeta({ rev: serverRev, fingerprint: snapshotFingerprint(server), hashes });
+    // "clean": nothing of this device's own is left unsent (a store this login never sends does not count)
+    const held = this.collect().stores;
+    const clean = WORKSPACE_KEYS.every((k) => !mayPush(this.opts.role, k) ||
+      (held[k] === undefined ? server[k] === undefined : server[k] !== undefined && storeHash(held[k]) === hashes[k]));
+    this.saveMeta({ rev: serverRev, fingerprint: snapshotFingerprint(server), hashes, cleanAt: meta?.cleanAt }, clean);
     if (written.length) {
       // the page shows the new data itself, or is reloaded to read it fresh
       let shown: boolean | void = false;
       try { shown = this.opts.onApplied?.(written); } catch { shown = false; }
       if (shown !== true) reloadWhenSaved();
     }
-    // ── the base follows LAST: an older base than the device's data only ever merges cautiously;
-    // a newer one would make the server's changes look like this device's deletions ──
-    for (const k of Object.keys(server)) await this.base.set(k, server[k]);
+    await this.pruneBase(hashes);
     return true;
   }
 
@@ -432,7 +490,7 @@ export class SyncEngine {
       // re-baseline the meta without touching the server
       const hashes: Record<string, string> = {};
       for (const k of Object.keys(stores)) hashes[k] = storeHash(stores[k]);
-      this.saveMeta({ rev: serverRev, fingerprint: localFp, hashes });
+      this.saveMeta({ rev: serverRev, fingerprint: localFp, hashes, cleanAt: meta?.cleanAt }, true);
       this.setState("synced");
       return;
     }
@@ -472,8 +530,10 @@ export class SyncEngine {
     for (const k of Object.keys(stores)) {
       if (dirty.includes(k) || !mayPush(this.opts.role, k)) hashes[k] = storeHash(stores[k]);
     }
-    this.saveMeta({ rev: newRev, fingerprint: localFp, hashes });
-    for (const k of dirty) await this.base.set(k, stores[k]);
+    // what was sent is the new last-agreed copy — kept before the bookkeeping names it
+    for (const k of dirty) await this.keepBase(k, stores[k]);
+    this.saveMeta({ rev: newRev, fingerprint: localFp, hashes, cleanAt: meta?.cleanAt }, true);
+    await this.pruneBase(hashes);
     await sb.from("audit_log").insert({
       organization_id: this.opts.orgId,
       user_id: this.opts.userId,
