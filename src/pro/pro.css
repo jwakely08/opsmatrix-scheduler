@@ -2058,3 +2058,24 @@ input[type="checkbox"], input[type="radio"] {
 .colorany label { display: inline-flex; align-items: center; gap: 8px; }
 .colorany input[type=color] { width: 40px; height: 30px; padding: 0; border: 1px solid rgba(148,163,184,.4); border-radius: 7px; background: none; }
 .colorany small { color: #94a3b8; flex-basis: 100%; }
+
+/* ── Exporting: the client's own values (2026-12-17) — what a thing is here → what it is sent as ── */
+.cvgroup { border: 1px solid rgba(148,163,184,.18); border-radius: 10px; margin: 8px 0; background: rgba(15,23,42,.35); }
+.cvhead {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%;
+  background: none; border: 0; color: #e2e8f0; padding: 12px 14px; font-size: 14px; text-align: left; cursor: pointer;
+}
+.cvhead span { font-size: 12.5px; }
+.cvneeds { color: #fbbf24; }
+.cvok { color: #34d399; }
+.cvbody { padding: 2px 14px 12px; }
+.cvrow { display: flex; align-items: center; gap: 10px; padding: 6px 0; flex-wrap: wrap; }
+.cvrow.campus { padding: 10px 14px; border: 1px solid rgba(148,163,184,.18); border-radius: 10px; margin: 8px 0; background: rgba(15,23,42,.35); }
+.cvours { flex: 1 1 220px; min-width: 0; font-size: 13.5px; color: #e2e8f0; overflow-wrap: anywhere; }
+.cvarrow { color: #64748b; flex: none; }
+.cvrow select {
+  flex: 1 1 280px; min-width: 0; max-width: 460px; min-height: 40px; padding: 6px 10px; font-size: 13.5px;
+  background: #1a2740; color: #e2e8f0; border: 1px solid rgba(148,163,184,.3); border-radius: 8px;
+}
+.cvrow.miss select { border-color: #f59e0b; }
+.cvrow.guess select { border-color: rgba(251,191,36,.55); }

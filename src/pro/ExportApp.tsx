@@ -12,7 +12,11 @@ import {
   reimportRows, dataExportRows, schedulesWorkbookSheets,
   type ExportScope, type Cell
 } from "./exportData";
-import { loadSheetJs } from "./sheetFile";
+import { loadSheetJs, fileToSheets } from "./sheetFile";
+import {
+  parseClientValues, loadClientValues, writeClientValues, carryPicks, resolverFor, setClientPick, clientTaskKeys, HOW_WORDS,
+  type ClientValues, type How
+} from "./clientValues";
 import { loadApiKey, type ClassicData, type ClassicSpace } from "./classicStore";
 import type { Rules } from "./rules";
 import { aiProxy } from "./aiTransport";
@@ -132,6 +136,164 @@ function TemplatesSection({ data, commit }: {
 }
 
 const txt = (v: unknown) => String(v ?? "").trim();
+
+/**
+ * THE CLIENT'S OWN VALUES (Josh, 2026-12-17). The client's project team sends a workbook of the
+ * values THEIR system uses — campuses, buildings, area types, floor types, priorities, activities.
+ * It is loaded here once and kept with the workspace; each thing OpsMatrix has is then shown beside
+ * what it will be sent as, with a picker to change it. The exports add those values in their own
+ * columns (exportData.ts) — the columns that were always there are untouched.
+ */
+function ClientValuesSection({ data, rules, commit }: {
+  data: ClassicData;
+  rules: Rules;
+  commit: (mut: (d: ClassicData) => void) => void;
+}) {
+  const values = loadClientValues(data);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [note, setNote] = useState("");
+  const [open, setOpen] = useState<string>("");
+  const [allTypes, setAllTypes] = useState(false);
+  const cv = useMemo(() => (values ? resolverFor(values) : null), [values]);
+  const spaces = data.v7.spaces ?? [];
+  const inUse = (get: (sp: ClassicSpace) => unknown) => [...new Set(spaces.map((sp) => txt(get(sp))).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const save = (next: ClientValues) => commit((d) => writeClientValues(d, next));
+
+  async function readUpload(file: File) {
+    setNote("");
+    try {
+      const fresh = carryPicks(parseClientValues(await fileToSheets(file), file.name), loadClientValues(data));
+      commit((d) => writeClientValues(d, fresh));
+      const kinds = Object.keys(fresh.lookups).length;
+      setNote(`✓ ${file.name} loaded — ${fresh.campuses.length} campuses, ${fresh.buildings.length} buildings, ${fresh.activities.length} activities, ${kinds} kind${kinds === 1 ? "" : "s"} of lookup value. Check the matches below.`);
+    } catch (e) {
+      setNote("⚠ " + String((e as Error)?.message ?? e));
+    } finally {
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  const upload = (
+    <>
+      <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" style={{ display: "none" }}
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) void readUpload(f); }} />
+      <button className="pbtn small primary" onClick={() => fileRef.current?.click()}>
+        {values ? "⬆ Load a newer list" : "⬆ Load the client's value list"}
+      </button>
+    </>
+  );
+
+  if (!values || !cv) {
+    return (
+      <>
+        <h3>The client's own values</h3>
+        <p className="pnote">
+          When a client sends the list of values their system uses — campuses, buildings, area types, floor types,
+          priorities, activities — load it here. The schedule exports then say each thing the way the client says it,
+          in extra columns beside your own. Nothing you export today changes.
+        </p>
+        <div className="prule add">{upload}</div>
+        {note && <p className={note.startsWith("⚠") ? "warntext" : "pnote keysaved"}>{note}</p>}
+      </>
+    );
+  }
+
+  // one row of the match table: what it is here, what it goes out as, a picker to change that
+  const row = (key: string, ours: string, sent: string, how: How, options: [string, string][], onPick: (v: string) => void, picked: string) => (
+    <div key={key} className={"cvrow" + (how === "other" || how === "none" ? " miss" : how === "guess" ? " guess" : "")}>
+      <span className="cvours">{ours}</span>
+      <span className="cvarrow" aria-hidden="true">→</span>
+      <select value={picked} aria-label={`What the client calls ${ours}`} onChange={(e) => onPick(e.target.value)}>
+        <option value="">{how === "picked" ? "— go back to automatic —" : sent ? `${sent} — ${HOW_WORDS[how]}` : `(blank) — ${HOW_WORDS[how]}`}</option>
+        {options.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+      </select>
+    </div>
+  );
+  const lookupOptions = (type: string): [string, string][] => (values.lookups[type] ?? []).map((l) => [l.value, l.title === l.value ? l.title : `${l.title} (${l.value})`]);
+
+  const buildings = inUse((sp) => sp.building).map((b) => ({ ours: b, m: cv.building(b) }));
+  const floors = inUse((sp) => sp.floorType).map((f) => ({ ours: f, m: cv.floorType(f) }));
+  const types = inUse((sp) => sp.roomType).map((t) => ({ ours: t, m: cv.areaType(t) }));
+  const tasks = clientTaskKeys(rules).map((k) => ({ ours: k, m: cv.activity(k) }));
+  const needs = (how: How) => how === "other" || how === "none" || how === "guess";
+  const count = (list: { m: { how: How } }[]) => list.filter((x) => needs(x.m.how)).length;
+  const group = (id: string, title: string, list: { m: { how: How } }[], body: () => React.ReactNode) => {
+    const n = count(list);
+    return (
+      <div className="cvgroup" key={id}>
+        <button className="cvhead" aria-expanded={open === id} onClick={() => setOpen(open === id ? "" : id)}>
+          <b>{open === id ? "▾" : "▸"} {title}</b>
+          <span className={n ? "cvneeds" : "cvok"}>{n ? `${n} of ${list.length} to check` : `all ${list.length} matched`}</span>
+        </button>
+        {open === id && <div className="cvbody">{body()}</div>}
+      </div>
+    );
+  };
+  const shownTypes = allTypes ? types : types.filter((x) => needs(x.m.how) || x.m.how === "picked");
+
+  return (
+    <>
+      <h3>The client's own values</h3>
+      <p className="pnote">
+        Loaded from <b>{values.fileName || "the client's list"}</b> on {new Date(values.loadedAt).toLocaleDateString()}:{" "}
+        {values.campuses.length} campuses · {values.buildings.length} buildings · {(values.lookups.area_type ?? []).length} area types ·{" "}
+        {(values.lookups.floor_type ?? []).length} floor types · {values.activities.length} activities.
+        The <b>Schedules export</b> above and the <b>Client schedule export</b> on each schedule now add the client's own
+        words in extra columns. Your own columns are unchanged.
+      </p>
+      <div className="prule add">
+        {upload}
+        <button className="pbtn small danger" onClick={() => {
+          if (!confirm("Take the client's value list off? The exports go back to your own columns only. Your picks are forgotten.")) return;
+          commit((d) => writeClientValues(d, null));
+          setNote("The client's value list was taken off.");
+        }}>✕ Take the list off</button>
+      </div>
+      {note && <p className={note.startsWith("⚠") ? "warntext" : "pnote keysaved"}>{note}</p>}
+
+      <div className="cvrow campus">
+        <span className="cvours">Campus — every room in this workspace</span>
+        <span className="cvarrow" aria-hidden="true">→</span>
+        <select value={values.map.campus ?? ""} aria-label="The client's campus" onChange={(e) => save({ ...values, map: { ...values.map, campus: e.target.value || undefined } })}>
+          <option value="">— pick the campus —</option>
+          {values.campuses.map((c) => <option key={c}>{c}</option>)}
+        </select>
+      </div>
+
+      {group("b", "Buildings", buildings, () => buildings.map((x) => row("b" + x.ours, x.ours, x.m.name, x.m.how,
+        values.buildings.map((b) => [b.name, b.name]), (v) => save(setClientPick(values, "buildings", x.ours, v)), values.map.buildings?.[x.ours] ?? "")))}
+      {group("f", "Floor types", floors, () => floors.map((x) => row("f" + x.ours, x.ours, x.m.value, x.m.how,
+        lookupOptions("floor_type"), (v) => save(setClientPick(values, "floorTypes", x.ours, v)), values.map.floorTypes?.[x.ours] ?? "")))}
+      {group("a", "Room types", types, () => (
+        <>
+          {shownTypes.length === 0 && <p className="pnote">Every room type in this workspace has the same name on the client's list.</p>}
+          {shownTypes.map((x) => row("a" + x.ours, x.ours, x.m.title || x.m.value, x.m.how,
+            lookupOptions("area_type"), (v) => save(setClientPick(values, "roomTypes", x.ours, v)), values.map.roomTypes?.[x.ours] ?? ""))}
+          <button className="plink" onClick={() => setAllTypes(!allTypes)}>
+            {allTypes ? "show only the ones to check" : `show all ${types.length} room types`}
+          </button>
+        </>
+      ))}
+      {group("t", "Tasks → the client's activities", tasks, () => tasks.map((x) => row("t" + x.ours, x.ours, x.m.value, x.m.how,
+        values.activities.map((a) => [a, a]), (v) => save(setClientPick(values, "tasks", x.ours, v)), values.map.tasks?.[x.ours] ?? "")))}
+
+      <div className="cvrow campus">
+        <span className="cvours">Task priority — sent with every task</span>
+        <span className="cvarrow" aria-hidden="true">→</span>
+        <select value={values.map.taskPriority ?? ""} aria-label="The client's task priority" onChange={(e) => save({ ...values, map: { ...values.map, taskPriority: e.target.value || undefined } })}>
+          <option value="">{cv.taskPriority ? `${cv.taskPriority} — automatic` : "— pick one —"}</option>
+          {lookupOptions("task_priority").map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </select>
+      </div>
+      <p className="pnote">
+        Room priority goes out as the client's own words (1 → High, 2 → Medium, 3 → Low). A room type or floor type the client's list
+        has no name for is sent as "Other" until you pick one. The Schedules export has a sheet, <b>Client Values</b>, that lists
+        every match so the client can check it too.
+      </p>
+    </>
+  );
+}
 
 /** column widths that fit the content — the "neat" part of a neat export */
 function fitColumns(rows: Cell[][]): { wch: number }[] {
@@ -280,6 +442,8 @@ export function ExportApp({ data, rules, commit }: {
         Scope wherever the file is imported. For a full same-device backup (plans, schedules,
         floor care and all), use Scope → Data backup.
       </p>
+
+      <ClientValuesSection data={data} rules={rules} commit={commit} />
 
       <TemplatesSection data={data} commit={commit} />
     </div>
