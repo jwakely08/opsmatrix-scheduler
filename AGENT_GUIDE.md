@@ -134,7 +134,7 @@ Tap the pill to see who is signed in and as what, "Last in step with your organi
 
 ### 3.6 The Agent Console — many changes in one go, no clicking
 
-**Use this instead of clicking whenever you are building, reordering or checking schedules, or changing room details on more than a room or two.** It is the same data and the same rules as the screens — the minutes, the duties and the days follow exactly as they do after a tap — sent as one list.
+**Use this instead of clicking whenever you are building, reordering or checking schedules, changing room details or tasks, adding or merging rooms, or undoing a change.** It is the same data and the same rules as the screens — the minutes, the duties and the days follow exactly as they do after a tap — sent as one list.
 
 - **Where:** the left menu → **Agent Console** (address `maps.html#console`). Admin and Scheduler logins have it; a view-only login does not.
 - **How:** put a JSON list of commands in the **Commands** box (`textarea.ac-in`), press **▶ Run** (`button.ac-run`), read the **Answer** box (`textarea.ac-out`). **Check only — don't save** (`button.ac-check`) works everything out and saves nothing. **Show every command** prints the full list with examples.
@@ -150,11 +150,16 @@ Tap the pill to see who is signed in and as what, "Last in step with your organi
 |---|---|
 | `{"do":"summary"}` | number of rooms, schedules, cleaned rooms, cleaned rooms on no schedule |
 | `{"do":"schedules"}` | every schedule: `name`, `id`, `shift`, `worker`, `days`, `rooms`, `where`, `hours` **of** `of` (the paid clock, same as the Schedules tab), `over`, `dayMinutes` per day when planned by day, `note` |
-| `{"do":"schedule","schedule":"102"}` | the same, plus `roomList`: its rooms IN ORDER (`stop`, `number`, `name`, `type`, `minutes`, `floor`, `department`, `id`) |
+| `{"do":"schedule","schedule":"102"}` | the same (with `color`, `weekendSame`, `duties`), plus `roomList`: its rooms IN ORDER (`stop`, `number`, `name`, `type`, `minutes`, `floor`, `department`, `id`, and what THIS schedule does there: `generalClean`, `tasks`) |
+| `{"do":"sheet","schedule":"102","day":"Mon"}` | that day's printed running order with clock times: `starts`, `ends`, `stops` (`at`, `what` = room / break / duty / round, room `number`, `tasks`, `minutes`), `totals` (`paidMinutes` of `paidShiftMinutes`, `over`). Leave `day` out for everything on one sheet |
+| `{"do":"week","schedule":"102"}` | a day-planned schedule's week: `minutes` and `rooms` per day, and `canMove` — ONLY the rooms / tasks that are not done every running day, each with the `days` it is on, the days it `couldBe` on, and `pickedByHand` |
 | `{"do":"rooms","where":{…},"limit":500}` | rooms matching a filter. `where` takes any of `building`, `floor`, `department`, `type`, `floorType`, `schedule` (a schedule's name, or `"none"`), `search` |
 | `{"do":"unassigned","where":{"floor":"3"}}` | rooms EVS cleans that are on no schedule |
-| `{"do":"room","room":"N-101"}` | one room, every detail, and the schedules it is on |
+| `{"do":"room","room":"N-101"}` | one room, every detail: the schedules it is on, `onFloorMap`, its extra `tasks`, `doneBy` (each schedule: `generalClean`, `tasks`) and `nobodyDoes` |
 | `{"do":"roomtypes"}` | the room types and floor types that `room.set` accepts |
+| `{"do":"tasks"}` | every task a room can have (`id`, `name`, `floorCare`) and every duty a schedule can have (`name`, `minutesEach`, `when`) |
+| `{"do":"shifts"}` · `{"do":"workers"}` | the shifts with their hours · the workers on file |
+| `{"do":"history","limit":30}` | the saved changes, newest first: `id`, `at`, `who`, `what`, `detail`, `canUndo` (and `why` not) |
 
 **Changing:**
 
@@ -164,17 +169,32 @@ Tap the pill to see who is signed in and as what, "Last in step with your organi
 | `{"do":"schedule.rename","schedule":"118","name":"118 East"}` | |
 | `{"do":"schedule.delete","schedule":"118"}` | its rooms are on no schedule afterwards |
 | `{"do":"schedule.days","schedule":"102","days":["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]}` | the days it runs |
+| `{"do":"schedule.weekend","schedule":"102","same":true}` | the weekend switch on a 6- or 7-day schedule: `true` = Saturday and Sunday like a weekday, `false` = the lighter weekend |
+| `{"do":"schedule.evenout","schedule":"102"}` | ⚖ Even out the days (days picked by hand stay) |
+| `{"do":"schedule.shift","schedule":"102","shift":"2nd Shift"}` | its shift — the hours and breaks follow (`shifts` lists them) |
+| `{"do":"schedule.worker","schedule":"102","worker":"…"}` | the worker named on it (`workers` lists them; empty clears) |
+| `{"do":"schedule.color","schedule":"102","color":"#1f77b4"}` | its color; the answer says if another schedule has the same one |
 | `{"do":"schedule.note","schedule":"102","text":"…"}` | the schedule's note (empty text clears it) |
 | `{"do":"schedule.add","schedule":"102","rooms":["N-101"],"after":"N-100"}` | puts rooms on. At the end, or `after` / `before` a room, or `"first":true`. A room another schedule already cleans is LEFT OUT and listed in `leftOut` — add `"move":true` to move it |
 | `{"do":"schedule.move","rooms":["N-101"],"to":"103","after":"N-200"}` | moves rooms onto a schedule from wherever they are |
 | `{"do":"schedule.remove","schedule":"102","rooms":["N-101"]}` | takes rooms off |
 | `{"do":"schedule.order","schedule":"102","rooms":["N-103","N-102"]}` | reorders: the rooms listed go FIRST in that order, the rest keep their order after them (or `after` / `before` a room, or `"end":true`). Rooms must already be on it |
 | `{"do":"schedule.set","schedule":"102","rooms":[…],"move":true}` | makes the schedule EXACTLY these rooms in this order: others come off, missing ones go on. The quickest way to lay out a whole schedule |
+| `{"do":"schedule.tasks","schedule":"102","rooms":["N-101"],"generalClean":true,"add":["High Dusting"]}` | what THIS schedule does in a room: `generalClean` true / false, and `tasks` (the whole list) or `add` / `remove`. The task must be one the room has. Only one schedule does a room's General Clean — giving it here takes it from the other. A room not on the schedule yet is put on it for just what is named: that is how a second schedule helps in a room |
+| `{"do":"room.days","schedule":"102","rooms":["N-101"],"days":["Mon","Wed","Fri"]}` | the days a room is done on a day-planned schedule; with `"task":"High Dusting"` the days of that one task. `"auto":true` hands the choice back to the app. Only for what `week` lists under `canMove` |
+| `{"do":"duty.add","schedule":"102","duty":"Discharges","count":2}` | a schedule's non-room work. Also `duty.count` (change how many) and `duty.remove`. History does not record duties — take one off with `duty.remove` |
+| `{"do":"room.tasks","rooms":["N-101"],"add":["High Dusting"]}` | the EXTRA tasks a room needs: `set` (the whole list), `add`, `remove`, or `"auto":true` (what its room type and floor give it). Takes `room`, `rooms` or `where`. A task the room type's General Clean already includes is left out and listed. Schedules that have the room follow |
+| `{"do":"room.add","roomNumber":"N-150","roomName":"…","building":"…","floor":"…","department":"…","roomType":"Office","floorType":"Carpet","squareFeet":120,"fixtureCount":0}` | a new room, the same as ＋ Add Room (no shape on a floor map). The same list can then `schedule.add` it. A number already on that floor is refused |
+| `{"do":"room.copy","room":"N-101","roomNumber":"N-151"}` | a copy of a room's details under a new number (on no schedule, no shape) |
+| `{"do":"room.merge","keep":"C401","rooms":["C402","C403"]}` | several rooms become ONE, as the Room List's ⧉ Merge does: same floor map, and each must touch the room that stays, directly or through the others. Refused otherwise (then nothing in the list is saved). Slower than other commands — a few tenths of a second each |
+| `{"do":"history.undo","id":"<id from history>"}` | takes ONE saved change back, exactly as ↶ Undo on the History page does. Must be the only change in its list (reads may go with it) |
 | `{"do":"room.set","rooms":["N-101"],"set":{"roomType":"Exam Room","fixtureCount":2}}` | room details. Takes `room`, `rooms`, or `where` (the filter above — every room it finds). `set` takes `roomName`, `roomNumber`, `roomType`, `floorType`, `department`, `squareFeet`, `fixtureCount`, `priority` (1 / 2 / 3), `cleanable` (true / false) |
 
 **A good way to work:** `schedules` → `schedule` for the ones you are changing → build the list of changes → **Check only** → **Run** → `schedule` again to confirm. A whole building's schedules can go in one list.
 
-**Not in the console (use the screens):** merging / splitting / deleting rooms, adding a room, floor plans, a room's individual tasks, breaks and shift hours, Scope, printing and exports, undo (History page).
+**Not in the console yet (use the screens):** Scope (rates, the task list, how often, breaks, shift hours), Max Floor Care / Sanitation / Policing schedules, splitting a room, drawing or calibrating floor plans, Rover, printing paper and downloading files (the `sheet` command gives the same day as text). **Never in the console:** deleting rooms, floors or buildings.
+
+**It still needs the app open** in your browser, signed in — it is a faster way to drive the same page, not a separate connection.
 
 ### 3.5a The app comes back where you were
 
