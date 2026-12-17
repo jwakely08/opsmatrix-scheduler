@@ -3,7 +3,7 @@
 // screen per change — and plain enough for a person to try. The same thing is on every hub page as
 // `window.opsmatrix.run(commands, { check })` for an agent that can run script in the page.
 import { useState } from "react";
-import { CONSOLE_HELP, type ConsoleResult } from "./agentConsole";
+import { consoleHelp, type ConsoleResult } from "./agentConsole";
 
 const EXAMPLE = JSON.stringify([{ do: "summary" }, { do: "schedules" }], null, 2);
 
@@ -32,7 +32,7 @@ export function AgentConsole({ run }: { run: (input: unknown, check: boolean) =>
       <div className="ac-bar">
         <button type="button" className="pbtn primary ac-run" onClick={() => go(false)}>▶ Run</button>
         <button type="button" className="pbtn ac-check" onClick={() => go(true)}>Check only — don't save</button>
-        <button type="button" className="pbtn ac-help" onClick={() => { setAnswer(JSON.stringify(CONSOLE_HELP, null, 2)); setState(""); }}>Show every command</button>
+        <button type="button" className="pbtn ac-help" onClick={() => { setAnswer(JSON.stringify(consoleHelp(), null, 2)); setState(""); }}>Show every command</button>
         <button type="button" className="pbtn ac-clear" onClick={() => { setText(""); setAnswer(""); setState(""); }}>Clear</button>
       </div>
       <label className="ac-label" htmlFor="ac-in">Commands</label>
