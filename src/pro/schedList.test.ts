@@ -1,10 +1,11 @@
 import { describe, it, expect } from "vitest";
 import {
-  schedInfo, scheduleKind, listSchedules, matchesSchedFilter, roomsMatching, schedFilterChoices, filterOn,
+  schedInfo, scheduleKind, listSchedules, matchesSchedFilter, roomsMatching, schedFilterChoices, filterOn, paidClock, hoursTone,
   SCHED_SHOWS, SCHED_SORTS, type SchedFilter, type SchedInfo
 } from "./schedList";
 import { setCoverage, type ClassicData, type ClassicSchedule } from "./classicStore";
 import { defaultRules, type Rules } from "./rules";
+import { scheduleCapacity } from "./scheduleDoc";
 
 /**
  * Two buildings. Tower floors 2 and 3, Annex floor 1.
@@ -172,5 +173,46 @@ describe("the Schedules tab — sorting and the pickers", () => {
     expect(c.floors).toEqual(["1", "2", "3"]);
     expect(c.kinds).toEqual(["cleaning", "floorcare"]);
     expect(schedFilterChoices(schedules, infos, "Annex").floors).toEqual(["1"]);
+  });
+});
+
+describe("the hours on a schedule's row — the paid clock", () => {
+  // Josh's first shift: 7:00 AM – 3:30 PM (510 min) with a 30-minute unpaid lunch and a 20-minute paid break
+  const cap = { paidMinutes: 480, paidBreakMinutes: 20 };
+
+  it("rooms + the paid break, out of the eight paid hours — the unpaid lunch is in neither", () => {
+    expect(paidClock(446, cap)).toEqual({ minutes: 466, of: 480 });
+    expect(paidClock(0, cap)).toEqual({ minutes: 20, of: 480 });
+    expect(paidClock(460, cap)).toEqual({ minutes: 480, of: 480 });
+  });
+  it("a day of 446 minutes of rooms is NOT over (it used to read 8.3h, red)", () => {
+    const c = paidClock(446, cap);
+    expect((c.minutes / 60).toFixed(1)).toBe("7.8");
+    expect(hoursTone(c.minutes, c.of)).toBe("full");
+  });
+  it("goes red exactly when the rooms no longer fit — the same moment 'Xm of 460m' does", () => {
+    const tone = (rooms: number) => { const c = paidClock(rooms, cap); return hoursTone(c.minutes, c.of); };
+    expect(tone(460)).toBe("full");
+    expect(tone(461)).toBe("over");
+    expect(tone(430)).toBe("full");
+    expect(tone(429)).toBe("filling");
+    expect(tone(0)).toBe("filling");
+  });
+  it("with the real shift record and breaks: 510-minute shift, lunch unpaid, break paid", () => {
+    const { data, rules: r0 } = fixture();
+    const rules: Rules = { ...r0, breaks: [
+      { id: "lunch", label: "Lunch", minutes: 30, start: "11:00 AM", unpaid: true },
+      { id: "brk", label: "Break", minutes: 20, start: "9:00 AM" }
+    ] };
+    const c = scheduleCapacity(data, rules, data.v7.schedules![0]);
+    expect(c.shiftMinutes).toBe(510);
+    expect(c.workMinutes).toBe(460);
+    expect(paidClock(446, c)).toEqual({ minutes: 466, of: 480 });
+  });
+  it("the other apps' plain 8-hour bar is as it was", () => {
+    expect(hoursTone(449)).toBe("filling");
+    expect(hoursTone(450)).toBe("full");
+    expect(hoursTone(486)).toBe("full");
+    expect(hoursTone(487)).toBe("over");
   });
 });
