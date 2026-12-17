@@ -1,4 +1,9 @@
-import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { nextScheduleColor, sharedColorSchedules, spreadScheduleColors, isHexColor } from "./schedColors";
+import {
+  schedInfo, listSchedules, schedFilterChoices, filterOn, roomsMatching, SCHED_KINDS, SCHED_SHOWS, SCHED_SORTS,
+  type SchedFilter, type SchedKind, type SchedShow, type SchedSort
+} from "./schedList";
 import { createPortal } from "react-dom";
 import { reloadWhenSaved } from "./reloadWhenSaved";
 import {
@@ -1162,7 +1167,14 @@ export function MapsApp() {
             // the Schedules map labels EVS cleaning minutes — floor care is Max Floor Care's time, and
             // counting it here made a corridor read 23m when its schedule got 11 (Josh, 2026-11-02)
             minutesFor={tab === "map" ? (sp) => roomMinutes(rules, sp).cleaning : undefined}
-            labelFor={tab === "map" && roomLabel !== "number" ? (sp) => roomLabelText(sp, roomLabel) : undefined}
+            labelFor={tab === "map" && roomLabel !== "number" ? (sp) => {
+              if (roomLabel !== "schedule") return roomLabelText(sp, roomLabel);
+              // the schedule that has the room, by number and name — tells schedules apart where two colors look alike
+              const cov = coverageForSpace(data, sp.id);
+              const mine = cov.find((c) => c.primary) ?? cov[0];
+              const sc = mine ? schedules.find((x) => x.id === mine.scheduleId) : undefined;
+              return sc ? [sc.num, sc.name].filter(Boolean).join(" ") : "—";
+            } : undefined}
             fillFor={(sp) => {
               if (tab === "spaces") {
                 // ▦ Split: the room being split is squares (each its own color); the rest step back
@@ -1956,8 +1968,7 @@ function AddToScheduleBlock({ space, rules, schedules, cov, req, commit, addOpen
   const available = schedules.filter((s) => !s.floorCareId && !cov.some((c) => c.scheduleId === s.id));
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState(() => ({ name: "", shift: "1st Shift", color: "" }));
-  const usedColors = schedules.map((s) => String(s.color ?? ""));
-  const nextColor = SCHED_COLORS.find((c) => !usedColors.includes(c)) ?? SCHED_COLORS[0];
+  const nextColor = nextScheduleColor(schedules.map((s) => s.color));
 
   const addTo = (schedId: string) => {
     commit((d) => {
@@ -2000,14 +2011,8 @@ function AddToScheduleBlock({ space, rules, schedules, cov, req, commit, addOpen
               <select value={draft.shift} onChange={(e) => setDraft({ ...draft, shift: e.target.value })}>
                 <option>1st Shift</option><option>2nd Shift</option><option>3rd Shift</option>
               </select>
-              <div className="colorrow">
-                <span>Color:</span>
-                {SCHED_COLORS.map((c) => (
-                  <button key={c} className={"colordot" + (draft.color === c ? " on" : "")}
-                    style={{ background: c }} aria-label={"color " + c}
-                    onClick={() => setDraft({ ...draft, color: c })} />
-                ))}
-              </div>
+              <SchedColorPicker value={draft.color || nextColor} schedules={schedules}
+                onPick={(c) => setDraft({ ...draft, color: c })} />
               <button className="pbtn primary" disabled={!draft.name.trim()} onClick={() => {
                 let newId = "";
                 commit((d) => {
@@ -2244,7 +2249,7 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
   rules: Rules;
   schedules: ClassicSchedule[];
   employees: ClassicData["v7"]["employees"] & {};
-  commit: (mut: (d: ClassicData) => void) => void;
+  commit: (mut: (d: ClassicData) => void, note?: string) => void;
   onOpenOnMap: (id: string) => void;
   onPrint: (id: string) => void;
   /** the proprietary details (times, priority, minutes) go out when this is on */
@@ -2252,9 +2257,38 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
   onProprietary: (on: boolean) => void;
 }) {
   const [draft, setDraft] = useState({ name: "", shift: "1st Shift", employeeId: "", color: "" });
-  const spaces = data.v7.spaces ?? [];
-  const usedColors = schedules.map((s) => String(s.color ?? ""));
-  const nextColor = SCHED_COLORS.find((c) => !usedColors.includes(c)) ?? SCHED_COLORS[0];
+  const nextColor = nextScheduleColor(schedules.map((s) => s.color));
+  // the color picker that is open: a schedule's id, "new" for the one being made, or none
+  const [pickFor, setPickFor] = useState<string | null>(null);
+
+  // EACH SCHEDULE IS A SHORT ROW UNTIL IT IS OPENED, AND THE LIST CAN BE NARROWED (Josh, 2026-12-17:
+  // "I have to look at all these schedules at once and I have to scroll for like ever"). The
+  // filter, the sort and which rows are open are remembered, like the rest of where you were.
+  const [saved, setFilter] = usePlace<SchedFilter>("schedFilter", {});
+  const [openIds, setOpenIds] = usePlace<string[]>("schedOpen", [], (v) => Array.isArray(v));
+  const infos = useMemo(() => new Map(schedules.map((s) => [s.id, schedInfo(data, rules, s)])), [data, rules, schedules]);
+  const choices = useMemo(() => schedFilterChoices(schedules, infos, saved.building), [schedules, infos, saved.building]);
+  // a choice whose shift, building or floor is gone (the schedule was deleted, the room moved) no longer narrows anything
+  const filter: SchedFilter = {
+    ...saved,
+    shift: saved.shift && choices.shifts.includes(saved.shift) ? saved.shift : "",
+    building: saved.building && choices.buildings.includes(saved.building) ? saved.building : "",
+    kind: saved.kind && choices.kinds.includes(saved.kind) ? saved.kind : ""
+  };
+  filter.floor = saved.floor && choices.floors.includes(saved.floor) ? saved.floor : "";
+  const q = useDeferredValue(filter.q ?? "");
+  const shown = useMemo(() => listSchedules(schedules, infos, { ...filter, q }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [schedules, infos, q, filter.shift, filter.building, filter.floor, filter.kind, filter.show, filter.sort]);
+  const narrowed = filterOn(filter);
+  const openSet = new Set(openIds);
+  // a schedule listed alone is shown open — the only one there is, or the one a search was looking for
+  const isOpen = (id: string) => openSet.has(id) || shown.length === 1;
+  const toggle = (id: string) => setOpenIds(openSet.has(id) ? openIds.filter((x) => x !== id) : [...openIds, id]);
+  const anyOpen = shown.some((s) => openSet.has(s.id));
+  const allOpen = shown.every((s) => openSet.has(s.id));
+  const patch = (p: Partial<SchedFilter>) => setFilter({ ...saved, ...p });
+  const shared = sharedColorSchedules(schedules);
 
   // Client template exports: every named template uploaded in Admin
   // Settings → Exporting is a button here; with none saved, the bundled
@@ -2323,18 +2357,21 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
           <option value="">Worker — add later (optional)</option>
           {(employees ?? []).map((e) => <option key={e.id} value={e.id}>{String(e.displayName ?? "")}</option>)}
         </select>
-        <span className="colorrow" title="Schedule color — how it shows on the map">
-          {SCHED_COLORS.map((c) => (
-            <button key={c} className={"colordot" + ((draft.color || nextColor) === c ? " on" : "")}
-              style={{ background: c }} aria-label={"color " + c}
-              onClick={() => setDraft({ ...draft, color: c })} />
-          ))}
-        </span>
+        <button className="pbtn small colorbtn" aria-expanded={pickFor === "new"}
+          aria-label="Pick the new schedule's color — how it shows on the map"
+          onClick={() => setPickFor(pickFor === "new" ? null : "new")}>
+          <i className="colordot" style={{ background: draft.color || nextColor }} /> Color
+        </button>
         <button className="pbtn primary" disabled={!draft.name.trim()} onClick={() => {
           commit((d) => { createSchedule(d, draft.name.trim(), draft.shift, draft.employeeId, draft.color || nextColor); });
           setDraft({ name: "", shift: "1st Shift", employeeId: "", color: "" });
+          setPickFor(null);
         }}>Create schedule</button>
       </div>
+      {pickFor === "new" && (
+        <SchedColorPicker value={draft.color || nextColor} schedules={schedules}
+          onPick={(c) => { setDraft({ ...draft, color: c }); setPickFor(null); }} />
+      )}
 
       {/* Josh, 2026-11-02: "a check box that allows proprietary timing information to be exported; if it's
           not checked, it won't be — we don't change everything, we just give the option" */}
@@ -2345,59 +2382,163 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
         <small>{proprietary ? "on — the printed sheet and the client export carry them" : "off — kept back until a contract is signed"}</small>
       </label>
 
-      {schedules.map((s) => {
+      {schedules.length > 0 && (
+        <div className="schedfilter">
+          <input type="search" className="schedsearch" aria-label="Find a schedule"
+            placeholder="Find a schedule — its name, number, worker, or a room it has"
+            value={filter.q ?? ""} onChange={(e) => patch({ q: e.target.value })} />
+          {choices.shifts.length > 1 && (
+            <label className="psel"><span>Shift</span>
+              <select value={filter.shift} onChange={(e) => patch({ shift: e.target.value })}>
+                <option value="">All shifts</option>
+                {choices.shifts.map((x) => <option key={x}>{x}</option>)}
+              </select>
+            </label>
+          )}
+          {choices.buildings.length > 1 && (
+            <label className="psel"><span>Building</span>
+              <select value={filter.building} onChange={(e) => patch({ building: e.target.value, floor: "" })}>
+                <option value="">All buildings</option>
+                {choices.buildings.map((x) => <option key={x}>{x}</option>)}
+              </select>
+            </label>
+          )}
+          {(filter.building || choices.buildings.length <= 1) && choices.floors.length > 1 && (
+            <label className="psel"><span>Floor</span>
+              <select value={filter.floor} onChange={(e) => patch({ floor: e.target.value })}>
+                <option value="">All floors</option>
+                {choices.floors.map((x) => <option key={x}>{x}</option>)}
+              </select>
+            </label>
+          )}
+          {choices.kinds.length > 1 && (
+            <label className="psel"><span>Kind</span>
+              <select value={filter.kind} onChange={(e) => patch({ kind: e.target.value as SchedKind | "" })}>
+                <option value="">All kinds</option>
+                {SCHED_KINDS.filter((k) => choices.kinds.includes(k.id)).map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+              </select>
+            </label>
+          )}
+          <label className="psel"><span>Show</span>
+            <select value={filter.show ?? ""} onChange={(e) => patch({ show: e.target.value as SchedShow })}>
+              {SCHED_SHOWS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+            </select>
+          </label>
+          <label className="psel"><span>Sort by</span>
+            <select value={filter.sort ?? "num"} onChange={(e) => patch({ sort: e.target.value as SchedSort })}>
+              {SCHED_SORTS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+            </select>
+          </label>
+          <span className="schedcount">
+            {narrowed ? `Showing ${shown.length} of ${schedules.length}` : `${schedules.length} schedule${schedules.length === 1 ? "" : "s"}`}
+          </span>
+          {narrowed && <button className="pbtn small" onClick={() => setFilter({ sort: saved.sort })}>Clear filters</button>}
+          {shown.length > 1 && !allOpen && (
+            <button className="pbtn small" onClick={() => setOpenIds([...new Set([...openIds, ...shown.map((s) => s.id)])])}>Open all</button>
+          )}
+          {shown.length > 1 && anyOpen && <button className="pbtn small" onClick={() => setOpenIds([])}>Close all</button>}
+        </div>
+      )}
+
+      {shared.length > 0 && (
+        <p className="schednotice">
+          🎨 {shared.length === 1 ? "1 schedule has" : `${shared.length} schedules have`} the same color as another schedule.{" "}
+          <button className="pbtn small" onClick={() => {
+            if (!confirm(`Give ${shared.length === 1 ? "that schedule" : `those ${shared.length} schedules`} a color of ${shared.length === 1 ? "its" : "their"} own?\n\nOnly the color changes. Schedules that already have their own color keep it.`)) return;
+            commit((d) => { spreadScheduleColors(d.v7.schedules ?? []); }, "Schedules that shared a color given a color of their own");
+          }}>Give each its own color</button>
+        </p>
+      )}
+
+      {schedules.length > 0 && !shown.length && (
+        <p className="pnote schednone">
+          No schedule matches. <button className="plink" onClick={() => setFilter({ sort: saved.sort })}>Clear filters</button>
+        </p>
+      )}
+
+      {shown.map((s) => {
+        const info = infos.get(s.id)!;
+        const open = isOpen(s.id);
         // planned by day: the fullest day is the one that has to fit the shift
-        const week = planDays(data, rules, s);
-        const busy = week ? busiestDay(week) : null;
-        const mins = busy ? busy.minutes : Math.round(scheduleMinutes(data, rules, s));
+        const week = open ? planDays(data, rules, s) : null;
+        const mins = info.minutes;
         // paid shift less paid breaks; the bar shows paid hours (work + paid breaks)
         const cap = scheduleCapacity(data, rules, s);
         const target = cap.workMinutes;
-        const members = (s.spaceOrder ?? [])
-          .map((id) => spaces.find((sp) => sp.id === id))
-          .filter(Boolean) as ClassicSpace[];
-        const ns = data.nonSpace.filter((t) => t.scheduleId === s.id);
+        const members = info.members;
+        const ns = open ? data.nonSpace.filter((t) => t.scheduleId === s.id) : [];
+        // a search that found this schedule by a room it holds says which room
+        const hits = q.trim() && !q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => info.head.includes(w)) ? roomsMatching(info, q) : [];
         return (
-          <div key={s.id} className="schedcard" style={{ borderLeftColor: String(s.color) }}>
-            <div className="schedhead">
-              <SchedColorDot sched={s} commit={commit} />
+          <div key={s.id} className={"schedcard" + (open ? " open" : "")} style={{ borderLeftColor: String(s.color) }}>
+            <div className="schedhead" role="button" tabIndex={0} aria-expanded={open}
+              aria-label={`${s.num} ${s.name} — ${open ? "close" : "open"}`}
+              onClick={() => toggle(s.id)}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(s.id); } }}>
+              <button className="colordot big" style={{ background: String(s.color) }}
+                aria-label="Change this schedule's color" aria-expanded={pickFor === s.id}
+                onClick={(e) => { e.stopPropagation(); setPickFor(pickFor === s.id ? null : s.id); }} />
               {String(s.notes ?? "").trim() && <NoteBang label="This schedule has a note" />}
-              <b>{s.num} · {s.name}</b>
-              <span>{s.shift} · {s.employee || "unassigned"}</span>
-              <em className={mins > target ? "over" : ""}
-                title={`${cap.shiftMinutes} min shift − ${cap.paidBreakMinutes + cap.unpaidBreakMinutes} min breaks${cap.unpaidBreakMinutes ? ` (${cap.unpaidBreakMinutes} unpaid — still inside the shift)` : ""} = ${target} min for rooms`}>
-                {busy ? `fullest day ${DAY_SHORT[busy.day]} · ` : ""}{mins}m of {target}m
+              <span className="schedtitle">
+                <b>{s.num} · {s.name}</b>
+                <small>
+                  {s.shift} · {s.employee || "unassigned"} · {members.length} room{members.length === 1 ? "" : "s"}
+                  {info.where ? ` · ${info.where}` : ""}
+                </small>
+              </span>
+              <em className={mins > target ? "over" : ""}>
+                {info.busyDay !== null ? `fullest day ${DAY_SHORT[info.busyDay]} · ` : ""}{mins}m of {target}m
               </em>
               <HoursBar minutes={mins + cap.paidBreakMinutes + cap.unpaidBreakMinutes} />
-              <span className="schedacts">
-                <button className="pbtn small primary" onClick={() => onPrint(s.id)}>🖨 Print schedule</button>
-                <button className="pbtn small"
-                  title="A plain Excel sheet: the rooms in cleaning order with their tasks, priority, schedule, shift, hours, unit and building"
-                  onClick={() => { void exportClient(s); }}>⬇ Client schedule export</button>
-                {templates.length ? templates.map((t) => (
-                  <button key={t.id} className="pbtn small"
-                    title={`Fill the "${t.label}" template with this schedule`}
-                    onClick={() => exportViaTemplate(t, s, members)}>⬇ {t.label}</button>
-                )) : (
-                  <button className="pbtn small ghost" title="Fill the sample client template with this schedule"
-                    onClick={() => exportSampleTemplate(s, members)}>⬇ Fill sample template</button>
-                )}
-                {s.floorCareId ? (
-                  <a className="pbtn small" href={"./maps.html#floorcare?fc=" + s.floorCareId}>Edit in Floor Care</a>
-                ) : s.sanitationId ? (
-                  <a className="pbtn small" href={"./maps.html#sanitation?sr=" + s.sanitationId}>Edit in Max Sanitation</a>
-                ) : s.policingId ? (
-                  <a className="pbtn small" href={"./maps.html#policing?pr=" + s.policingId}>Edit in Max Policing</a>
-                ) : (
-                  <button className="pbtn small" onClick={() => onOpenOnMap(s.id)}>🗺 Edit on map</button>
-                )}
-                <button className="pbtn small danger" onClick={() => {
-                  if (confirm(`Delete schedule "${s.name}"? Rooms stay, just unscheduled.`)) {
-                    commit((d) => deleteSchedule(d, s.id));
-                  }
-                }}>✕</button>
-              </span>
+              <i className="schedchev" aria-hidden="true">{open ? "▾" : "▸"}</i>
             </div>
+            {hits.length > 0 && (
+              <p className="schedhit">
+                has {hits.slice(0, 4).map((sp) => [sp.roomNumber, sp.roomName].filter(Boolean).join(" ")).join(" · ")}
+                {hits.length > 4 ? ` · and ${hits.length - 4} more` : ""}
+              </p>
+            )}
+            {pickFor === s.id && (
+              <SchedColorPicker value={String(s.color ?? "")} schedules={schedules.filter((x) => x.id !== s.id)}
+                onPick={(c) => {
+                  commit((d) => {
+                    const t = (d.v7.schedules ?? []).find((x) => x.id === s.id);
+                    if (t) t.color = c;
+                  });
+                  setPickFor(null);
+                }} />
+            )}
+            {open && (<>
+            <div className="schedacts">
+              <button className="pbtn small primary" onClick={() => onPrint(s.id)}>🖨 Print schedule</button>
+              <button className="pbtn small"
+                onClick={() => { void exportClient(s); }}>⬇ Client schedule export</button>
+              {templates.length ? templates.map((t) => (
+                <button key={t.id} className="pbtn small"
+                  onClick={() => exportViaTemplate(t, s, members)}>⬇ {t.label}</button>
+              )) : (
+                <button className="pbtn small ghost"
+                  onClick={() => exportSampleTemplate(s, members)}>⬇ Fill sample template</button>
+              )}
+              {s.floorCareId ? (
+                <a className="pbtn small" href={"./maps.html#floorcare?fc=" + s.floorCareId}>Edit in Floor Care</a>
+              ) : s.sanitationId ? (
+                <a className="pbtn small" href={"./maps.html#sanitation?sr=" + s.sanitationId}>Edit in Max Sanitation</a>
+              ) : s.policingId ? (
+                <a className="pbtn small" href={"./maps.html#policing?pr=" + s.policingId}>Edit in Max Policing</a>
+              ) : (
+                <button className="pbtn small" onClick={() => onOpenOnMap(s.id)}>🗺 Edit on map</button>
+              )}
+              <button className="pbtn small danger" onClick={() => {
+                if (confirm(`Delete schedule "${s.name}"? Rooms stay, just unscheduled.`)) {
+                  commit((d) => deleteSchedule(d, s.id));
+                }
+              }}>✕</button>
+            </div>
+            <p className="pnote schedcap">
+              {cap.shiftMinutes} min shift − {cap.paidBreakMinutes + cap.unpaidBreakMinutes} min breaks
+              {cap.unpaidBreakMinutes ? ` (${cap.unpaidBreakMinutes} unpaid — still inside the shift)` : ""} = {target} min for rooms
+            </p>
             {!s.projectNoteId && <ScheduleDays sched={s} data={data} rules={rules} commit={commit} />}
             <BreakRow sched={s} rules={rules} commit={commit} />
             <ClientRow sched={s} rules={rules} commit={commit} />
@@ -2529,6 +2670,7 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
               )}
               {!members.length && !ns.length && <p className="pnote">Empty — click "Edit on map" and tap rooms to add them.</p>}
             </div>
+            </>)}
           </div>
         );
       })}
@@ -2536,32 +2678,43 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
   );
 }
 
-/** the schedule's color, changeable in place — tap the dot, pick a new one */
-function SchedColorDot({ sched, commit }: {
-  sched: ClassicSchedule;
-  commit: (mut: (d: ClassicData) => void) => void;
+/**
+ * Pick a schedule's color (Josh, 2026-12-17: "way more color options"): the 32 palette colors — a
+ * dot on the ones another schedule already has, so a free one is plain to see — or any other
+ * color from the device's own color picker. `schedules` are the OTHER schedules.
+ */
+function SchedColorPicker({ value, schedules, onPick }: {
+  value: string;
+  schedules: ClassicSchedule[];
+  onPick: (color: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const cur = String(value ?? "").trim().toLowerCase();
+  const [own, setOwn] = useState(isHexColor(cur) ? cur : SCHED_COLORS[0]);
+  const takenBy = (c: string) => schedules.filter((x) => String(x.color ?? "").trim().toLowerCase() === c)
+    .map((x) => [x.num, x.name].filter(Boolean).join(" "));
+  const anyTaken = SCHED_COLORS.some((c) => takenBy(c).length);
   return (
-    <span className="colordot-wrap">
-      <button className="colordot big" style={{ background: String(sched.color) }}
-        title="Change this schedule's color" onClick={() => setOpen(!open)} />
-      {open && (
-        <span className="colorpop">
-          {SCHED_COLORS.map((c) => (
-            <button key={c} className={"colordot" + (c === sched.color ? " on" : "")} style={{ background: c }}
-              aria-label={"color " + c}
-              onClick={() => {
-                commit((d) => {
-                  const t = (d.v7.schedules ?? []).find((x) => x.id === sched.id);
-                  if (t) t.color = c;
-                });
-                setOpen(false);
-              }} />
-          ))}
-        </span>
-      )}
-    </span>
+    <div className="colorpick" onClick={(e) => e.stopPropagation()}>
+      <div className="colorgrid">
+        {SCHED_COLORS.map((c, i) => {
+          const by = takenBy(c);
+          return (
+            <button key={c} className={"colorsw" + (c === cur ? " on" : "") + (by.length ? " used" : "")} style={{ background: c }}
+              aria-label={`Color ${i + 1}${c === cur ? ", picked" : ""}${by.length ? `, already used by ${by.join(", ")}` : ", free"}`}
+              onClick={() => onPick(c)}>{by.length ? "●" : ""}</button>
+          );
+        })}
+      </div>
+      <div className="colorany">
+        <label>Any other color
+          <input type="color" value={own} aria-label="Any other color" onChange={(e) => setOwn(e.target.value.toLowerCase())} />
+        </label>
+        <button className="pbtn small" onClick={() => onPick(own)}>
+          <i className="colordot" style={{ background: own }} /> Use this color
+        </button>
+        {anyTaken && <small>● = another schedule already has that color</small>}
+      </div>
+    </div>
   );
 }
 

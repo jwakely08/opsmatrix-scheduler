@@ -17,6 +17,7 @@ import {
   isFloorCareTask, ISSA_HELPER_TASK, renamedTypeLabel, spaceCleanability, autoTasksForSpace,
   elevatorLobbyType, isElevatorLobbyName, type Rules
 } from "./rules";
+import { SCHED_COLORS, nextScheduleColor } from "./schedColors";
 import { resolvePendingRoomTypes, loadAliases } from "./roomListImport";
 import { keepHistory, shortenLog, type HistoryOpts } from "./history";
 import { cloudConfigured } from "./cloudConfig";
@@ -851,7 +852,7 @@ export function nonSpaceTaskMinutes(t: NonSpaceTask): number {
 
 // ── schedule CRUD ────────────────────────────────────────────────────────────
 
-export const SCHED_COLORS = ["#22c55e", "#3b82f6", "#eab308", "#ec4899", "#8b5cf6", "#14b8a6", "#f97316", "#06b6d4"];
+export { SCHED_COLORS };
 
 export function createSchedule(data: ClassicData, name: string, shift: string, employeeId: string, color?: string): ClassicSchedule {
   const scheds = data.v7.schedules ?? (data.v7.schedules = []);
@@ -863,7 +864,8 @@ export function createSchedule(data: ClassicData, name: string, shift: string, e
     name, shift,
     employeeId: employeeId || "",
     employee: emp ? String(emp.displayName ?? "") : "",
-    color: color || (SCHED_COLORS.find((c) => !used.includes(c)) ?? SCHED_COLORS[scheds.length % SCHED_COLORS.length]),
+    // a color nobody has yet: the palette's next, then (past 32 schedules) the brightest one farthest from the rest
+    color: color || nextScheduleColor(used),
     targetHours: 8,
     spaceOrder: [], roomTasks: {}, tasks: [], notes: "",
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()

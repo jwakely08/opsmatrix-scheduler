@@ -519,13 +519,13 @@ Menu → **Max Schedules**. Tabs: **Map · Rooms · Schedules**, plus **⚠ Unas
 
 ### 9.1 Make a schedule
 
-Schedules tab, top row: type a name ("East Wing — Daily"), pick the **shift**, optionally a **worker** ("Worker — add later (optional)" is fine — printed sheets never show a name), pick a **color**, tap **Create schedule**. Schedules are numbered 101, 102, … in the order they are made.
+Schedules tab, top row: type a name ("East Wing — Daily"), pick the **shift**, optionally a **worker** ("Worker — add later (optional)" is fine — printed sheets never show a name), tap **Create schedule**. Schedules are numbered 101, 102, … in the order they are made. A new schedule takes a color no other schedule has; to choose one yourself tap **Color** first (9.6b).
 
 You can also make one from a room's panel on the map: **＋ Add to schedule** → **＋ Make a new schedule…**.
 
 ### 9.2 Put rooms on it — on the map (the usual way)
 
-- Schedules tab → **🗺 Edit on map** on the schedule's card; or on the Map tab, tap the schedule in the legend.
+- Schedules tab → tap the schedule's row to open it → **🗺 Edit on map**; or on the Map tab, tap the schedule in the legend.
 - The bar reads **✏ Editing <schedule> — tap a room to add/remove it, or drag across several to add them · two fingers move the map · other schedules show lighter in their colors**, with the live total (`20m of 460m`), a bar, and the **▭ Drag to select — on** switch.
 - **Tap a room to add it; tap it again to take it off.** Rooms are cleaned in the order they were tapped.
 - **Drag a box across several rooms to add them all at once** (Drag to select starts on; tap the switch to turn it off and move the map with one finger again). A box only ever **adds**, and only rooms nobody is cleaning yet: a room **already on another schedule stays there** (tap it to move it), a room **EVS does not clean** is left out, and rooms faded by the filters above the map are left out. The bar then says what happened — e.g. "✓ 14 rooms added · left out: 3 already on another schedule (tap one to move it)" — with **↶ Undo**, which takes exactly those rooms back off. Boxed rooms go on in floor-plan order, not walking order, so check the route order on the schedule's card afterwards. Schedules built in Max Floor Care / Sanitation / Policing cannot be boxed (or tapped) here.
@@ -539,7 +539,7 @@ Build a route a person can walk: start at one end of a wing and tap neighbours i
 - **🔎 Find a room** — the same box as Max Space's map (6.3): type a room number, tap the match, the map goes to it and marks it with a 📍. When no schedule is being edited its panel opens too; while one is being edited the room only gets the pin (it is not put on the schedule — tap it for that).
 - Filters: **Schedule**, **Coverage** (*Unscheduled rooms · Has unscheduled tasks · Fully scheduled*), **Shift**, **Room type**, **Task**, and **🏛 Dept outlines**.
 - Room colors: the schedule's color; grey-blue = **Unscheduled**; a solid dark-grey block = **Not cleaned by EVS** (5.2); stripes = on two schedules; **⚠** = something this room needs is not scheduled.
-- **Rooms show** (a picker): what each room says on this map — **Room number** (as always), **Room type**, or **Room name**. The device remembers it. Words are fitted to the room: smaller letters, then two lines, then cut short with "…". A room with no type (or no name) shows its number. Max Space's map always shows room numbers. If the map shows words where you expect numbers, look at this picker.
+- **Rooms show** (a picker): what each room says on this map — **Room number** (as always), **Room type**, **Room name**, or **Schedule** (the number and name of the schedule that has the room, e.g. "124 East Wing"; "—" when no schedule has it — use this when there are too many schedules to tell apart by color). Room labels only appear once the map is zoomed in far enough. The device remembers it. Words are fitted to the room: smaller letters, then two lines, then cut short with "…". A room with no type (or no name) shows its number. Max Space's map always shows room numbers. If the map shows words where you expect numbers, look at this picker.
 - **▤ Room details — on / off**: the same switch as Max Space's map (6.3), kept separately for this map. Off, tapping a room opens no panel — while a schedule is being edited the tap still puts the room on or takes it off, which is the quick way to assign a whole wing without the panel covering the map.
 - **Tap a room** (when not editing a schedule) for its panel:
   - The header line (type · size · floor · how often) and **edit room details →** (jumps to Max Space with the room open).
@@ -556,9 +556,24 @@ Filters (Building, Floor, search, **Only rooms nobody cleans yet**), **＋ New s
 
 Lists every room with work nobody is scheduled to do (rooms EVS does not clean are never listed). Tap one to open it on the map. Floor-care items here are fixed in Max Floor Care, not here.
 
-### 9.6 A schedule's card (Schedules tab)
+### 9.6 The Schedules tab — a short list; tap a schedule to open it
 
-- **Title line** — number · name, shift · worker, `Xm of Ym`, hours. The color dot changes the color.
+**Every schedule is one short row.** The row reads: color dot · number · name, then "shift · worker · how many rooms · where its rooms are" (building and floors), `Xm of Ym`, a bar, hours, and **▸**. **Tap the row to open it** (▾) — everything below in this section is INSIDE an opened row. Tap the row again to close it. The app remembers which rows are open. If only one schedule is listed, it is shown open.
+
+**The bar above the list** narrows it:
+
+- **Find a schedule** — type part of its number, name, shift, worker or note — **or a room number / room name it holds**. A schedule found by a room says so ("has 1301 Exam Room").
+- **Shift · Building · Floor · Kind** pickers (a picker is only there when there is more than one to pick from). Kind = Cleaning schedules, Floor Care, Sanitation routes, Policing routes, Projects.
+- **Show** — All · **Over their hours** · **With time left** · **No rooms yet** · **No worker yet**.
+- **Sort by** — Schedule number · Name, A to Z · Fullest first · Lightest first · Most rooms first.
+- The count reads "36 schedules" or "Showing 12 of 36". **Clear filters** puts the whole list back. **Open all** / **Close all** open or close every listed row.
+- The filter is remembered. **If a schedule seems to be missing, look for "Showing X of N" and tap Clear filters.** "No schedule matches" means the filter, not that schedules were lost.
+
+To do something to a schedule (print, export, edit on the map, delete, days, breaks, note, room order): **find it, tap its row to open it**, then use the buttons inside.
+
+Inside an opened row:
+
+- A line such as "510 min shift − 50 min breaks = 460 min for rooms" — the minutes this schedule has.
 - **🖨 Print schedule · ⬇ Client schedule export · ⬇ Fill sample template** (or one button per saved client template) **· 🗺 Edit on map · ✕** (delete the schedule — ask first).
 - **▸ Breaks — …** opens this schedule's own breaks: switch one off, move its start, change its length. Changes here touch only this schedule; standard times are set in Scope. A break outside the shift's hours is skipped.
 - **Days it runs** — `5-day · Mon–Fri`, `7-day · every day`, and a button for each day (Mon … Sun). See 9.6a: the days now decide a sheet and a time bar for each day.
@@ -567,6 +582,13 @@ Lists every room with work nobody is scheduled to do (rooms EVS does not clean a
 - **Cleaned in this order** — the numbered rooms with their tasks and minutes; **↑ ↓** fix a mis-tap.
 - **＋ Add non-space task (discharges…)** — pick the task, then how many. Time multiplies out, qualifiers included (5 discharges × (40 + 5 travel) = 225 minutes).
 - Each **↻ round** the schedule makes appears as its own block under the rooms — "↻ Start-of-shift round · 7:00 AM – 7:04 AM · 4 min", "↻ 1:00 PM round …", "↻ End-of-day round …" — listing each room it visits, the task and its minutes. A round at a set time never cuts a room short: if the room before it runs past the time, the block says "set for 1:00 PM. The stop before it runs 3 min past that, so the round starts at 1:03 PM", and the rooms after it move later by the same amount. A room row that says **"rounds only — see below"** is visited only on rounds. If a block says the time is **outside the schedule's shift hours**, the round is done straight after the rooms: change the time in Scope, or the shift on the schedule.
+
+### 9.6b Schedule colors
+
+- **Tap a schedule's color dot** (on its row) to open the color picker under the row: **32 colors**. A **●** on a color means another schedule already has it. Tap a color to use it. **Any other color**: tap the color box, choose, then **Use this color**.
+- A new schedule automatically takes a color no other schedule has (also past 32 schedules).
+- **"🎨 N schedules have the same color as another schedule." → Give each its own color** (shown above the list when colors are shared — older workspaces had only 8 colors). It asks first, changes only colors, and schedules that already have a color of their own keep it. An admin can undo it in History. **Ask Josh before pressing it** — people may know their schedules by color.
+- When colors are still hard to tell apart on the map, use **Rooms show → Schedule** (9.3) or the map's **Schedule** filter.
 
 ### 9.6a Day-by-day schedules — 5-day, 7-day, a sheet for each day
 
@@ -791,8 +813,8 @@ Map View → **🏷 Departments** → tap the rooms → name and color → **✓
 ### E. Build the schedules for a floor
 
 1. Make sure the floor is validated (playbook B) — schedules built on blank rooms have wrong minutes.
-2. Max Schedules → Schedules → create one schedule per worker-shift (name, shift, color).
-3. **🗺 Edit on map** → tap rooms in walking order until the card is nearly full (`Xm of Ym`) → **Done**.
+2. Max Schedules → Schedules → create one schedule per worker-shift (name, shift — each takes its own color).
+3. Tap the schedule's row to open it → **🗺 Edit on map** → tap rooms in walking order until the card is nearly full (`Xm of Ym`) → **Done**.
 4. Repeat for the next schedule.
 5. Map tab → Coverage → **Unscheduled rooms**: nothing that should be cleaned daily should be left grey.
 6. **⚠ Unassigned Tasks**: clear what belongs to cleaning schedules; floor-care items go to Max Floor Care.
@@ -802,7 +824,7 @@ Map View → **🏷 Departments** → tap the rooms → name and color → **✓
 ### E3. Make a schedule 5-day or 7-day
 
 1. In Scope, make sure the room types say how often they are cleaned (`7x / week`, `5x / week`…) and any task that is not done at every clean has its own "how often" (`1x / week`). Scope is Admin only.
-2. Max Schedules → Schedules → on the card tap **5-day · Mon–Fri** or **7-day · every day** (Josh decides which).
+2. Max Schedules → Schedules → tap the schedule's row to open it → tap **5-day · Mon–Fri** or **7-day · every day** (Josh decides which).
 3. On a 7-day schedule, ask Josh whether the weekend is **exactly the same** as a weekday; tick or leave the box to match his answer.
 4. Read the day bars. A red day is over: move something off it (**▸ What is done on which days** → tap another day), tap **⚖ Even out the days**, or take a room off the schedule.
 5. If the ⚠ weekend line shows, tell Josh which schedule and how many rooms.
@@ -815,16 +837,16 @@ Map View → **🏷 Departments** → tap the rooms → name and color → **✓
 2. On the **↻ Rounds** line tap **Start of shift** and/or **End of day**, and/or enter a time and tap **＋ Add a time**. The line underneath says what was picked.
 3. **Create space task**, then **Save changes** under the section.
 4. Put the task on the rooms the usual way: make it automatic for a room type in Scope → Room types (**＋ extra…**), or add it to single rooms in the room's side panel; then make sure a schedule covers it (Max Schedules → Map).
-5. Check the schedule card (Max Schedules → Schedules): the round appears as its own ↻ block with its start and end time, and the card's minutes include it. Report the card's "N m of M m" before and after.
+5. Check the schedule (Max Schedules → Schedules → tap its row to open it): the round appears as its own ↻ block with its start and end time, and the card's minutes include it. Report the card's "N m of M m" before and after.
 
 ### F. Print or save schedules
 
-Schedules tab → **🖨 Print schedule** → check the proprietary box is as Josh wants → **⬇ Save as PDF** → **📤 Print or save the PDF** / **⬇ Download the PDF**. Repeat per schedule. Report the file names.
+Schedules tab → tap the schedule's row to open it → **🖨 Print schedule** → check the proprietary box is as Josh wants → **⬇ Save as PDF** → **📤 Print or save the PDF** / **⬇ Download the PDF**. Repeat per schedule. Report the file names.
 
 ### G. Hand data to someone else
 
 - Rooms: Exporting → narrow the selection → **📄 Data export**.
-- One schedule for a client: the card's **⬇ Client schedule export**.
+- One schedule for a client: open its row on the Schedules tab → **⬇ Client schedule export**.
 - Every schedule for another system: Exporting → **🗓 Schedules export**.
 
 ### H. Back up, and restore
