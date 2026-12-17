@@ -16,7 +16,8 @@
 import React, { useMemo } from "react";
 import {
   rectifyForDisplay, pathFrom, centroidOf, boundsOf,
-  type ClassicPlan, type ClassicSpace
+  type ClassicPlan, type ClassicSpace,
+  schedName
 } from "./classicStore";
 import { shiftDutyPhrase, type ScheduleDoc, type DocDuty, type DocRow } from "./scheduleDoc";
 
@@ -70,9 +71,10 @@ function PageOne({ doc, page, pages }: { doc: ScheduleDoc; page: number; pages: 
           <h1>DAILY HOUSEKEEPING SCHEDULE{doc.dayName ? ` — ${doc.dayName.toUpperCase()}` : ""}</h1>
           <p>Environmental Services · {doc.name}{doc.dayName ? ` · ${doc.dayName}'s sheet` : ""}</p>
         </div>
-        {/* no product branding on the printed sheet (Josh, 2026-11-02) — the schedule number stands here */}
+        {/* no product branding on the printed sheet (Josh, 2026-11-02) — the schedule's name stands here
+            (2026-12-17: its name only, never the number it was made under) */}
         <div className="pbrand">
-          <b>Schedule #{doc.num}</b>
+          <b>{schedName(doc)}</b>
           <span>{doc.date}</span>
         </div>
       </header>
@@ -187,7 +189,7 @@ function PageOne({ doc, page, pages }: { doc: ScheduleDoc; page: number; pages: 
       <footer className="pfoot">
         <span>For Internal Use Only</span>
         <span>{pages > 2 ? "Your area on the floor plan is the last page" : pages === 2 ? "See reverse for your area on the floor plan" : ""}</span>
-        <span>Page {page} of {pages} · Schedule #{doc.num} · {doc.shift}{doc.dayName ? ` · ${doc.dayName}` : ""}</span>
+        <span>Page {page} of {pages} · {schedName(doc)} · {doc.shift}{doc.dayName ? ` · ${doc.dayName}` : ""}</span>
       </footer>
     </section>
   );
@@ -341,9 +343,9 @@ function PageTwo({ doc, plan, spaces, page, pages, stack }: {
       <header className="pbar">
         <div>
           <h1>YOUR AREA — {doc.name.toUpperCase()}</h1>
-          <p>Clean the rooms in the numbered order · Schedule #{doc.num} · {doc.shift}{doc.dayName ? ` · ${doc.dayName}` : ""}</p>
+          <p>Clean the rooms in the numbered order · {doc.shift}{doc.dayName ? ` · ${doc.dayName}` : ""}</p>
         </div>
-        <div className="pbrand"><b>Schedule #{doc.num}</b><span>{doc.date}</span></div>
+        <div className="pbrand"><b>{schedName(doc)}</b><span>{doc.date}</span></div>
       </header>
 
       <div className="pmapbox">
@@ -385,7 +387,7 @@ function PageTwo({ doc, plan, spaces, page, pages, stack }: {
 
       <footer className="pfoot">
         <span>For Internal Use Only</span>
-        <span>Page {page} of {pages} · Schedule #{doc.num}</span>
+        <span>Page {page} of {pages} · {schedName(doc)}</span>
       </footer>
     </section>
   );

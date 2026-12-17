@@ -32,7 +32,8 @@
 }
 .pbar h1 { font-size: 15.5pt; font-weight: 700; letter-spacing: .02em; line-height: 1.1; }
 .pbar p { font-size: 9pt; opacity: .88; margin-top: 3px; }
-.pbrand { text-align: right; }
+/* the corner holds the schedule's NAME (2026-12-17) — a long one wraps inside its corner, it never pushes the title */
+.pbrand { text-align: right; flex: none; max-width: 42%; overflow-wrap: anywhere; }
 .pbrand b { display: block; font-size: 12pt; letter-spacing: .04em; }
 .pbrand span { font-size: 9pt; opacity: .9; }
 

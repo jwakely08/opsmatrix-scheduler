@@ -3,7 +3,7 @@ import {
   schedInfo, scheduleKind, listSchedules, matchesSchedFilter, roomsMatching, schedFilterChoices, filterOn, paidClock, hoursTone,
   SCHED_SHOWS, SCHED_SORTS, type SchedFilter, type SchedInfo
 } from "./schedList";
-import { setCoverage, type ClassicData, type ClassicSchedule } from "./classicStore";
+import { setCoverage, schedName, type ClassicData, type ClassicSchedule } from "./classicStore";
 import { defaultRules, type Rules } from "./rules";
 import { scheduleCapacity } from "./scheduleDoc";
 
@@ -121,9 +121,10 @@ describe("the Schedules tab — filters", () => {
     expect(nums({ show: "noworker" })).toEqual(["102", "104", "F1"]);
     expect(SCHED_SHOWS.map((x) => x.id)).toEqual(["", "over", "room", "empty", "noworker"]);
   });
-  it("search: by number, name, shift, worker, note — every word must be found", () => {
+  it("search: by name, shift, worker, note — every word must be found", () => {
     const { nums } = setup();
-    expect(nums({ q: "102" })).toEqual(["102"]);
+    // the number a schedule was made under is not shown anywhere, so it is not something to search by…
+    expect(nums({ q: "102" })).toEqual([]);
     expect(nums({ q: "tower" })).toEqual(["101", "102"]);
     expect(nums({ q: "TOWER west" })).toEqual(["102"]);
     expect(nums({ q: "maria" })).toEqual(["101"]);
@@ -214,5 +215,31 @@ describe("the hours on a schedule's row — the paid clock", () => {
     expect(hoursTone(450)).toBe("full");
     expect(hoursTone(486)).toBe("full");
     expect(hoursTone(487)).toBe("over");
+  });
+});
+
+describe("a schedule is called by its name — never by the number it was made under", () => {
+  it("the name as typed, and nothing in front of it", () => {
+    expect(schedName({ num: "101", name: "104" })).toBe("104");
+    expect(schedName({ num: "103", name: "  East Wing —  Daily " })).toBe("East Wing — Daily");
+  });
+  it("only a schedule with no name falls back to its number", () => {
+    expect(schedName({ num: "107", name: "" })).toBe("Schedule 107");
+    expect(schedName({ num: "107" })).toBe("Schedule 107");
+    expect(schedName({})).toBe("Schedule");
+    expect(schedName(null)).toBe("Schedule");
+  });
+  it("a search finds a schedule named with a number by that number — not by the hidden one", () => {
+    const { data, rules, schedules } = setup();
+    schedules[0].name = "204";            // made first (kept as 101), named 204
+    const infos = new Map<string, SchedInfo>(schedules.map((s) => [s.id, schedInfo(data, rules, s)]));
+    expect(listSchedules(schedules, infos, { q: "204" }).map((s) => s.id)).toEqual(["s1"]);
+    // "302" is s2's room 302 — name s4 "302" and it is listed first, the schedule holding the room after it
+    schedules[3].name = "302";
+    const again = new Map<string, SchedInfo>(schedules.map((s) => [s.id, schedInfo(data, rules, s)]));
+    expect(listSchedules(schedules, again, { q: "302" }).map((s) => s.id)).toEqual(["s4", "s2"]);
+    expect(listSchedules(schedules, again, { q: "302", sort: "light" }).map((s) => s.id)).toEqual(["s4", "s2"]);
+    expect(infos.get("s1")!.head).not.toContain("101");
+    expect(listSchedules(schedules, infos, { q: "101" }).map((s) => s.id)).not.toContain("s1");   // (s2 holds room A101)
   });
 });

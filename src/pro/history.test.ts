@@ -61,7 +61,7 @@ describe("what a save changed", () => {
       store([], [sched("101", { spaceOrder: ["a", "b"], roomTasks: { a: ["general-cleaning"], b: ["general-cleaning"] } })]));
     expect(d).toHaveLength(1);
     expect(Object.keys(d[0].f!)).toEqual(["spaceOrder", "roomTasks.b"]);
-    expect(d[0].label).toBe("Schedule 101 East");
+    expect(d[0].label).toBe("Schedule East");
   });
   it("leaves out the schedules Max Notes makes for cleaning projects", () => {
     expect(diffWorkspace(store([], []), store([], [sched("p1", { projectNoteId: "n1" })]))).toEqual([]);
@@ -184,9 +184,9 @@ describe("in plain words", () => {
   it("says what happened to a schedule", () => {
     const a = store([room("1"), room("2")], [sched("101", { spaceOrder: ["1"], roomTasks: { 1: ["general-cleaning"] } })]);
     const b = store([room("1"), room("2")], [sched("101", { name: "West", spaceOrder: ["2"], roomTasks: { 2: ["general-cleaning"] } })]);
-    expect(summary(one(a, b))).toBe("Schedule 101 West — 1 room put on, 1 room taken off, Name: East → West");
-    expect(summary(one(store([], []), store([], [sched("102")])))).toBe("Schedule 102 East created");
-    expect(summary(one(store([], [sched("102")]), store([], [])))).toBe("Schedule 102 East deleted");
+    expect(summary(one(a, b))).toBe("Schedule West — 1 room put on, 1 room taken off, Name: East → West");
+    expect(summary(one(store([], []), store([], [sched("102")])))).toBe("Schedule East created");
+    expect(summary(one(store([], [sched("102")]), store([], [])))).toBe("Schedule East deleted");
   });
   it("never shows the app's own stamps as somebody's change", () => {
     const e = one(store([room("1")]), store([room("1", { sysFix: "x", department: "Mechanical" })]));
@@ -198,7 +198,7 @@ describe("in plain words", () => {
     const b = store([room("1", { floorType: "Tile" }), room("2")], [sched("101", { spaceOrder: ["1", "2"] })]);
     expect(detailLines(one(a, b), (id) => "#" + id)).toEqual([
       "Room 1 — Floor type: Carpet → Tile",
-      "Schedule 101 East — put on: #2"
+      "Schedule East — put on: #2"
     ]);
   });
 });
@@ -242,13 +242,13 @@ describe("undoing ONE change", () => {
     const before = data(store([room("1"), room("2")], [sched("101", { spaceOrder: ["1", "2"], roomTasks: { 1: ["general-cleaning"], 2: ["general-cleaning"] } })]));
     const after = copy(before); deleteSpace(after, "2");
     const mistake = entryOf(before.v7, after.v7);
-    expect(summary(mistake)).toBe("Room 2 deleted · Schedule 101 East — 1 room taken off");
+    expect(summary(mistake)).toBe("Room 2 deleted · Schedule East — 1 room taken off");
     // since then: room 3 was added to the schedule
     const now = copy(after);
     now.v7.spaces!.push(room("3")); now.v7.schedules![0].spaceOrder!.push("3");
     const rep = undoEntry(now, mistake, rules);
     expect(rep.done).toBe(2);
-    expect(undoWords(rep).text).toBe("Undone — Room 2 and Schedule 101 East are back the way they were.");
+    expect(undoWords(rep).text).toBe("Undone — Room 2 and Schedule East are back the way they were.");
     expect(now.v7.spaces!.map((s) => s.id)).toEqual(["1", "3", "2"]);
     expect(now.v7.schedules![0].spaceOrder).toEqual(["1", "3", "2"]);
     expect(now.v7.schedules![0].roomTasks!["2"]).toEqual(["general-cleaning"]);

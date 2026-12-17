@@ -292,7 +292,7 @@ describe("splitting a room in the data", () => {
     if (!res.ok) throw new Error();
     keepHistory(before.v7 as LoggedStore, d.v7 as LoggedStore, { note: "Split Room 501 into 2 rooms", now: new Date(NOW) });
     const entry = readLog(d.v7 as LoggedStore)[0];
-    expect(summary(entry)).toBe("Room 501A added · Room 501 — Square feet: 600 → 400; Shape on the map: shape → shape · Schedule 101 East — 1 room put on · and 1 more");
+    expect(summary(entry)).toBe("Room 501A added · Room 501 — Square feet: 600 → 400; Shape on the map: shape → shape · Schedule East — 1 room put on · and 1 more");
     expect(cantUndo(entry)).toBe("");
     undoEntry(d, entry, rules);
     expect(d.v7.spaces!.map((s) => s.id)).toEqual(["a", "b"]);
