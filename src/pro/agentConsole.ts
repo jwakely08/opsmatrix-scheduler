@@ -35,6 +35,9 @@ import { undoEntry, undoWords } from "./historyUndo";
 import type { RouteStore } from "./routes";
 import type { FcStore } from "./floorcare";
 import type { StudioSet } from "./studioSets";
+import { syncPlansToRooms } from "./planFollow";
+import { Refused, list, low, no, oneOf, round1, word } from "./consoleKit";
+import { MORE_HELP, MORE_READS, moreCommands } from "./agentConsoleMore";
 
 type Cmd = Record<string, unknown> & { do?: unknown };
 export interface StepResult { n: number; do: string; ok: boolean; said?: string; data?: unknown; error?: string }
@@ -66,6 +69,8 @@ export interface ConsoleEffects {
   side: ConsoleSide | null;
   /** the run was ONE undo from History: save it as that */
   undo: { id: string; note: string; rooms: string[] } | null;
+  /** Scope was changed: the rulebook to save (the rooms and schedules in `data` already follow it) */
+  rules: Rules | null;
 }
 export interface ConsoleOpts {
   check?: boolean;
@@ -73,18 +78,18 @@ export interface ConsoleOpts {
   side?: () => ConsoleSide;
   /** filled in by the run */
   effects?: ConsoleEffects;
+  /** may this login do that? (accountRole.can) — left out, everything is allowed */
+  may?: (what: "settings" | "rooms" | "schedules" | "merge-spaces") => boolean;
+  /** Scope changed: test the rooms still waiting for a room type again (roomListImport.resolvePendingRoomTypes) */
+  pending?: (spaces: ClassicSpace[], next: Rules) => void;
 }
-export const noEffects = (): ConsoleEffects => ({ plans: false, routes: false, floorCare: false, sets: [], side: null, undo: null });
+export const noEffects = (): ConsoleEffects => ({ plans: false, routes: false, floorCare: false, sets: [], side: null, undo: null, rules: null });
+export type ConsoleWorld = ReturnType<typeof world>;
+export type ConsoleCmd = Cmd;
 
 /** commands that only read — anything else changes the workspace */
-const READS = new Set(["help", "summary", "schedules", "schedule", "rooms", "unassigned", "room", "roomtypes", "sheet", "week", "tasks", "shifts", "workers", "history"]);
+const READS = new Set(["help", "summary", "schedules", "schedule", "rooms", "unassigned", "room", "roomtypes", "sheet", "week", "tasks", "shifts", "workers", "history", ...MORE_READS]);
 
-class Refused extends Error {}
-const no = (why: string): never => { throw new Refused(why); };
-const word = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim();
-const low = (v: unknown) => word(v).toLowerCase();
-const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : v === undefined || v === null || v === "" ? [] : [v]);
-const round1 = (n: number) => Math.round(n * 10) / 10;
 
 export const CONSOLE_HELP = {
   how: [
@@ -130,7 +135,7 @@ export const CONSOLE_HELP = {
     "duty.add": { schedule: "102", duty: "Discharges", count: 2 },
     "duty.count": { schedule: "102", duty: "Discharges", count: 3 },
     "duty.remove": { schedule: "102", duty: "Discharges" },
-    "room.set": { rooms: ["N-101"], set: { roomName: "", roomNumber: "", roomType: "", floorType: "", department: "", squareFeet: 0, fixtureCount: 0, priority: "1 | 2 | 3", cleanable: true } },
+    "room.set": { rooms: ["N-101"], set: { roomName: "", roomNumber: "", roomType: "", floorType: "", department: "", squareFeet: 0, fixtureCount: 0, priority: "1 | 2 | 3", cleanable: true, notes: "" } },
     "room.tasks": { rooms: ["N-101"], set: ["High Dusting"], add: [], remove: [], auto: false },
     "room.add": { roomNumber: "N-150", roomName: "", building: "", floor: "", department: "", roomType: "", floorType: "", squareFeet: 0, fixtureCount: 0 },
     "room.copy": { room: "N-101", roomNumber: "N-151" },
@@ -153,6 +158,16 @@ export const CONSOLE_HELP = {
     "Not here yet: Scope (rates, tasks, breaks, shift hours), floor-care / sanitation / policing schedules, floor plans, printing and file exports."
   ]
 };
+
+/** the whole command list: this file's and agentConsoleMore.ts's */
+export function consoleHelp() {
+  return {
+    how: CONSOLE_HELP.how,
+    read: { ...CONSOLE_HELP.read, ...MORE_HELP.read },
+    change: { ...CONSOLE_HELP.change, ...MORE_HELP.change },
+    notes: [...CONSOLE_HELP.notes.filter((n) => !n.startsWith("Not here yet")), ...MORE_HELP.notes]
+  };
+}
 
 const PRIORITY: Record<string, string> = { "1": "High", "2": "Medium", "3": "Low", high: "High", medium: "Medium", low: "Low" };
 const DAYS: Record<string, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
@@ -229,16 +244,8 @@ function world(data: ClassicData, rules: Rules) {
       (!sched || (on ? on.has(sp.id) : coverageForSpace(data, sp.id).length === 0)));
   }
 
-  const one = <T extends { id: string; label: string }>(all: T[], ref: unknown, what: string, where: string): T => {
-    const raw = word(ref);
-    if (!raw) no(`${what} is missing`);
-    const hits = all.filter((t) => t.id === raw);
-    const found = hits.length ? hits : all.filter((t) => low(t.label) === raw.toLowerCase());
-    if (found.length === 1) return found[0];
-    return no(found.length ? `${found.length} ${what}s are called ${raw} — use the id (${found.map((t) => t.id).join(", ")})` : `"${raw}" is not ${what} (send {"do":"${where}"} for the list)`);
-  };
-  const task = (ref: unknown) => one(rules.tasks, ref, "a task", "tasks");
-  const duty = (ref: unknown) => one(rules.nonSpaceDefs, ref, "a duty", "tasks");
+  const task = (ref: unknown) => oneOf(rules.tasks, ref, "a task", "tasks");
+  const duty = (ref: unknown) => oneOf(rules.nonSpaceDefs, ref, "a duty", "tasks");
   const taskName = (id: string) => rules.tasks.find((t) => t.id === id)?.label ?? id;
   const shiftNames = () => [...new Set([...SHIFT_NAMES,
     ...((data.v7 as { shifts?: { name?: unknown; active?: boolean }[] }).shifts ?? []).filter((x) => x.active !== false).map((x) => word(x.name)).filter(Boolean)])];
@@ -308,8 +315,10 @@ function place(s: ClassicSchedule, ids: string[], where: { after?: string; befor
  * says, for every command, what it did or why it could not. When `ok` is false the copy must be
  * thrown away.
  */
-export function runConsole(data: ClassicData, rules: Rules, input: unknown, opts: ConsoleOpts = {}): ConsoleResult {
+export function runConsole(data: ClassicData, rulesIn: Rules, input: unknown, opts: ConsoleOpts = {}): ConsoleResult {
   const fx = opts.effects ?? noEffects();
+  // Scope can change part-way down a list: every command after that reads the new rulebook
+  let rules = rulesIn;
   const out: ConsoleResult = { ok: true, changes: 0, saved: false, checkOnly: !!opts.check, results: [] };
   let cmds: Cmd[];
   try {
@@ -322,7 +331,7 @@ export function runConsole(data: ClassicData, rules: Rules, input: unknown, opts
     return { ...out, ok: false, error: "That is not JSON: " + String((e as Error).message) + ' — send a list like [{"do":"schedules"}], or [{"do":"help"}] to see every command.' };
   }
   if (!cmds.length) return { ...out, ok: false, error: 'Nothing to run. Send [{"do":"help"}] to see every command.' };
-  const w = world(data, rules);
+  let w = world(data, rules);
 
   cmds.forEach((c, i) => {
     const name = word(c && typeof c === "object" ? c.do : "");
@@ -332,7 +341,7 @@ export function runConsole(data: ClassicData, rules: Rules, input: unknown, opts
       if (!c || typeof c !== "object" || !name) no('each command needs "do" (send {"do":"help"} for the list)');
       const changed = (said: string) => { step.said = said; out.changes++; w.stale(); };
       switch (name) {
-        case "help": step.data = CONSOLE_HELP; break;
+        case "help": step.data = consoleHelp(); break;
         case "summary": {
           const cleaned = w.spaces().filter((sp) => !notCleaned(rules, sp));
           step.data = {
@@ -775,6 +784,8 @@ export function runConsole(data: ClassicData, rules: Rules, input: unknown, opts
           const said = undoWords(undoEntry(data, e, rules));
           if (!said.ok) no(said.text);
           fx.undo = { id: e.id, note: `Undid: ${headline(e).title}`, rooms: e.changes.filter((x) => x.k === "room").map((x) => x.id) };
+          // the floor maps follow the rooms that came back, went, or changed shape (planFollow.ts)
+          if (fx.undo.rooms.length && syncPlansToRooms(data.plans, data.v7.spaces ?? [], fx.undo.rooms)) fx.plans = true;
           changed(said.text);
           break;
         }
@@ -794,8 +805,9 @@ export function runConsole(data: ClassicData, rules: Rules, input: unknown, opts
               const n = Number(v);
               patch[k] = Number.isFinite(n) && n >= 0 && word(v) !== "" ? n : no(`${k} must be a number, 0 or more`);
             } else if (k === "priority") patch.priority = (PRIORITY[low(v)] ?? no("priority is 1, 2 or 3")) as ClassicSpace["priority"];
+            else if (k === "notes") patch.notes = String(v ?? "").trim();
             else if (k === "cleanable") patch.cleanability = v === true || low(v) === "true" || low(v) === "yes" ? "Cleanable" : "Non-cleanable";
-            else no(`"${k}" cannot be set here (roomName, roomNumber, roomType, floorType, department, squareFeet, fixtureCount, priority, cleanable)`);
+            else no(`"${k}" cannot be set here (roomName, roomNumber, roomType, floorType, department, squareFeet, fixtureCount, priority, cleanable, notes)`);
           }
           if (!Object.keys(patch).length) no("nothing to set");
           if (patch.roomNumber !== undefined && targets.length > 1) no("one room number cannot be given to several rooms");
@@ -809,7 +821,13 @@ export function runConsole(data: ClassicData, rules: Rules, input: unknown, opts
           if (n) changed(`${n} room${n === 1 ? "" : "s"} changed`); else step.said = "already so";
           break;
         }
-        default: no(`"${name}" is not a command (send {"do":"help"} for the list)`);
+        default: {
+          const done = moreCommands({
+            data, rules, c, name, step, w, fx, opts, changed,
+            setRules: (next) => { rules = next; fx.rules = next; w = world(data, rules); }
+          });
+          if (!done) no(`"${name}" is not a command (send {"do":"help"} for the list)`);
+        }
       }
     } catch (e) {
       step.ok = false;

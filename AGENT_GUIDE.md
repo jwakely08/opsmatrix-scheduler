@@ -134,7 +134,7 @@ Tap the pill to see who is signed in and as what, "Last in step with your organi
 
 ### 3.6 The Agent Console — many changes in one go, no clicking
 
-**Use this instead of clicking whenever you are building, reordering or checking schedules, changing room details or tasks, adding or merging rooms, or undoing a change.** It is the same data and the same rules as the screens — the minutes, the duties and the days follow exactly as they do after a tap — sent as one list.
+**Use this instead of clicking for almost everything: building, reordering or checking schedules, room details and tasks, adding / merging / splitting rooms, Scope (the rulebook), shift hours, workers, floor-care / sanitation / porter schedules, reading the exports, and undoing a change.** It is the same data and the same rules as the screens — the minutes, the duties and the days follow exactly as they do after a tap — sent as one list.
 
 - **Where:** the left menu → **Agent Console** (address `maps.html#console`). Admin and Scheduler logins have it; a view-only login does not.
 - **How:** put a JSON list of commands in the **Commands** box (`textarea.ac-in`), press **▶ Run** (`button.ac-run`), read the **Answer** box (`textarea.ac-out`). **Check only — don't save** (`button.ac-check`) works everything out and saves nothing. **Show every command** prints the full list with examples.
@@ -192,7 +192,61 @@ Tap the pill to see who is signed in and as what, "Last in step with your organi
 
 **A good way to work:** `schedules` → `schedule` for the ones you are changing → build the list of changes → **Check only** → **Run** → `schedule` again to confirm. A whole building's schedules can go in one list.
 
-**Not in the console yet (use the screens):** Scope (rates, the task list, how often, breaks, shift hours), Max Floor Care / Sanitation / Policing schedules, splitting a room, drawing or calibrating floor plans, Rover, printing paper and downloading files (the `sheet` command gives the same day as text). **Never in the console:** deleting rooms, floors or buildings.
+**More reading:**
+
+| Command | What comes back |
+|---|---|
+| `{"do":"scope"}` | the whole rulebook: `general` (productive minutes, the account's General Clean list), every room type (`method`, `rate` in sq ft per hour, `fixedMinutes`, `fixtureMinutes`, `frequency`, `cleanable`, `generalClean`, `autoTasks`, `taskFrequency`), `tasks` (with `rounds`), `duties`, `breaks`, the `procedure`, and the `howOften` and `categories` lists it accepts |
+| `{"do":"departments"}` | every department: `color`, whether it was `picked` or is automatic, how many `rooms` |
+| `{"do":"workload","by":"floor"}` | Workload Intelligence's figures: rooms, square feet, weekly and daily hours, full-time workers — for everything (`all`) and per `building` / `floor` / `department` (`groups`) |
+| `{"do":"export","what":"schedules"}` | the SAME rows the Exporting page puts in its files, as data: `what` is `schedules` (every sheet of the schedules workbook; `sheet` picks one), `rooms`, `reimport`, `client` (one schedule's daily list for the client — `schedule` required) or `client-values`. `building` / `floor` / `department` narrow the room exports; `limit` caps the rows shown per sheet (`count` is the real total) |
+| `{"do":"room.squares","room":"N-101","across":12}` | the room on its floor map as a grid of squares (`"row:column"`), for `room.split` with `pieces` |
+| `{"do":"floorcare"}` · `{"do":"routes"}` | the Max Floor Care schedules (technicians, stops, minutes) · the sanitation runs and porter rounds (stops in order, minutes) |
+
+**Scope — the rulebook (Admin login only).** Every one of these saves the rulebook and brings every room's minutes and every schedule up to date, exactly as Scope's own Save does. **Always Check only first**, and read `scope` before and after. The rest of the same list already sees the change — a list can add a task and then put it on rooms.
+
+| Command | What it does |
+|---|---|
+| `{"do":"scope.roomtype.set","type":"Office","set":{"rate":4250,"frequency":"5x / week"}}` | one room type. `set` takes `name` (rooms of the type are renamed with it), `method` (`size` = by square feet, `fixed` = minutes per room, `both`, `tasks` = the sum of its General Clean steps, `none`), `rate`, `fixedMinutes`, `fixtureMinutes`, `frequency` (one of `scope`'s `howOften`), `cleanable`, `generalClean` (the type's own list of steps, or `"account"` to follow the account's list), `autoTasks` (extra tasks every room of the type gets), `taskFrequency` (`{"High Dusting":"1x / week"}`) |
+| `{"do":"scope.roomtype.add","name":"Sleep Lab","frequency":"7x / week","category":"clinical","set":{…}}` | a new room type (`set` as above) |
+| `{"do":"scope.roomtype.remove","type":"Sleep Lab"}` | refused while rooms are still that type, unless `"evenIfUsed":true` — then those rooms keep the name and read **Needs review** |
+| `{"do":"scope.task.add","name":"Glass Cleaning","flatMinutes":4}` | a new task: `flatMinutes` per room or `sqftPerMin`, `floorCare` true / false, `frequency`, `rounds` |
+| `{"do":"scope.task.set","task":"High Dusting","set":{"sqftPerMin":120,"rounds":["start","13:00","end"]}}` | a task's `name`, `sqftPerMin`, `flatMinutes`, `frequency`, `addable`, `rounds` (`"start"`, `"end"` or a clock time — the task is then done on those rounds; `[]` puts it back with the room) |
+| `{"do":"scope.task.remove","task":"Glass Cleaning"}` | refused while a room has it, unless `"evenIfUsed":true` — then it comes off every room and schedule |
+| `{"do":"scope.duty.add","name":"Linen Run","minutes":20,"when":"anytime"}` | a non-room duty schedules can be given (`duty.add` puts it on one). Also `scope.duty.set` (`name`, `minutes`, `when` = `start` / `end` / `anytime`) and `scope.duty.remove` |
+| `{"do":"scope.break.add","name":"Break","start":"9:00 AM","minutes":15,"unpaid":false,"shift":"1st Shift"}` | a break (leave `shift` out for every shift). Also `scope.break.set` (`break`, and `shift` when two shifts have a break of that name; `set` takes `name`, `start`, `minutes`, `unpaid`, `shift`) and `scope.break.remove` |
+| `{"do":"scope.general","set":{"productiveMinutes":420,"generalClean":["Trash Pull","Mopping","Vacuuming"]}}` | the account-wide settings: productive minutes in a shift, shifts a week per full-time worker, the account's General Clean list |
+| `{"do":"scope.procedure","show":true,"steps":[{"title":"Empty trash","detail":""}]}` | the cleaning procedure printed on schedules |
+
+**Shifts, workers, department colors:**
+
+| Command | What it does |
+|---|---|
+| `{"do":"shift.set","shift":"2nd Shift","starts":"3:00 PM","ends":"11:30 PM"}` | a shift's hours (Admin only) — every schedule on that shift follows |
+| `{"do":"worker.add","name":"…","shift":"1st Shift","role":"EVS Worker"}` | a worker on Max Team's list; `schedule.worker` can then name them |
+| `{"do":"worker.set","worker":"…","set":{"name":"…","shift":"…","role":"…"}}` | a schedule that names the worker follows a rename |
+| `{"do":"department.color","department":"4 East","color":"#1f77b4"}` | a department's color on the maps |
+
+**A room's shape (needs the room to be on a floor map):**
+
+| Command | What it does |
+|---|---|
+| `{"do":"room.split","room":"N-101","into":2,"numbers":["N-101A"]}` | one room becomes that many equal pieces along its long side. The first keeps the room's number; the others get yours, or 101A, 101B…. The new rooms have the same type, floor, department and tasks, and are on the same schedules |
+| `{"do":"room.split","room":"N-101","across":12,"pieces":[{"roomNumber":"N-101A","roomName":"…","squareFeet":80,"squares":["0:8","0:9"]}]}` | for any other shape: get the squares from `room.squares`, give each new room its squares; the room keeps whatever nobody picked |
+| `{"do":"room.unmerge","room":"C401"}` | puts back the rooms a merged room was made from, as they were before the merge |
+
+**Max Floor Care, Max Sanitation, Max Policing schedules** (each is made or REPLACED by name and shows in Max Schedules, as the page's Confirm does):
+
+| Command | What it does |
+|---|---|
+| `{"do":"floorcare.save","name":"Floor crew — nights","shift":"3rd Shift","techs":2,"stops":[{"room":"C401","task":"Machine Scrubbing","tech":"T1"}]}` | `techs` is how many (1–4) or a list of worker names; a stop is a room, one floor-care task that applies to its floor, and the technician. `equipment` (`{"Machine Scrubbing":{"label":"…","sqftPerHour":20000}}`) sets a machine's rate. A pass already on another floor-care schedule is refused |
+| `{"do":"sanitation.save","name":"Soiled utility run","shift":"1st Shift","dock":{"room":"N-100"},"stops":["N-120","DOCK","N-220"]}` | soiled-utility rooms on ONE floor map, in order, with `"DOCK"` wherever the cart goes back to unload; `dock` is a room on that map or a point `{"x":…,"y":…}` |
+| `{"do":"policing.save","name":"Porter round","shift":"1st Shift","stops":[{"room":"N-101","task":"Trash Pull"}]}` | a lobby / restroom / waiting room / corridor and one task each |
+| `{"do":"floorcare.delete","name":"…"}` · `sanitation.delete` · `policing.delete` | removes it, and its schedule in Max Schedules |
+
+**What History's undo does NOT take back:** a Scope change itself (the rooms and schedules go back, the rate / task / break stays as changed — send the old value instead), shift hours, workers, department colors, duties, and the floor-care / route lists. Read `scope` first and keep the old values in your report.
+
+**Never in the console (use the screens, and only with Josh's yes where the guide says so):** deleting rooms, floors or buildings; uploading, tracing or calibrating a floor plan; Rover's voice walk-through; printing on paper and saving a file to the device (`sheet` and `export` give the same content as data); backup and restore; adding a teammate's login; Scope's Reset to healthcare standards; taking a worker off the list.
 
 **It still needs the app open** in your browser, signed in — it is a faster way to drive the same page, not a separate connection.
 
