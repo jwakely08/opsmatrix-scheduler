@@ -10,6 +10,7 @@ import { healMissingPlans } from "./planHeal";
 import { followMergesOnDevice } from "./mergeRooms";
 import { followRoomsOnDevice } from "./planFollow";
 import { initMonitoring } from "../lib/logger";
+import { WORKSPACE_APPLIED_EVENT, LIVE_STORES } from "./syncEvents";
 import "./pro.css";
 import "../motion.css"; // the motion system — must load after pro.css to win the cascade
 import "./print.css";
@@ -66,6 +67,16 @@ healMissingPlans();
 followMergesOnDevice();
 // …and so is a room split or unmerged there (planFollow.ts)
 followRoomsOnDevice();
+
+// ANOTHER OPEN PAGE OF THE APP ON THIS DEVICE SAVED (a second tab, the installed app beside the
+// browser): this page's storage already holds it (public/storage-room.js) — its screens, which
+// each hold a copy in memory, are told the same way they are told of another tablet's changes, so
+// nobody goes on working on (and later saving) the copy from before.
+window.addEventListener("opsmatrix:storage-elsewhere", (e) => {
+  const key = (e as CustomEvent<{ key?: string }>).detail?.key;
+  if (!key || !LIVE_STORES.includes(key)) return;
+  window.dispatchEvent(new CustomEvent(WORKSPACE_APPLIED_EVENT, { detail: { keys: [key] }, cancelable: true }));
+});
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

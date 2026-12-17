@@ -20,6 +20,7 @@ import {
 import { SCHED_COLORS, nextScheduleColor } from "./schedColors";
 import { resolvePendingRoomTypes, loadAliases } from "./roomListImport";
 import { keepHistory, shortenLog, type HistoryOpts } from "./history";
+import { mergeStore, scheduleTouched } from "./workspaceMerge";
 import { cloudConfigured } from "./cloudConfig";
 import { keptProfile } from "./deviceSession";
 
@@ -180,6 +181,8 @@ export function spaceIn(list: ClassicSpace[] | undefined, id: string | null | un
  */
 export function draftOf(data: ClassicData): ClassicData {
   const next = { v7: JSON.parse(JSON.stringify(data.v7)), nonSpace: JSON.parse(JSON.stringify(data.nonSpace)) } as ClassicData;
+  const from = READ_FROM.get(data.v7);
+  if (from !== undefined) READ_FROM.set(next.v7, from);
   let own: ClassicPlan[] | null = null;
   Object.defineProperty(next, "plans", {
     configurable: true, enumerable: true,
@@ -199,11 +202,60 @@ export function sealDraft(next: ClassicData): ClassicData {
   return next;
 }
 
+// A COPY IN MEMORY NEVER SAVES OVER NEWER STORAGE (Josh, 2026-12-17 — "old schedules… delete new
+// ones just because the whole thing was updated"). A save writes the whole main store from the
+// copy a page holds in memory. If the device's storage has moved on since that copy was read —
+// another open page of the app saved, or took in another tablet's changes — saving the copy as it
+// is would put every schedule and room back the way this page last saw them, and the sync would
+// send that to everyone as this person's edits. So each copy remembers the exact text it was read
+// from (or last written as); a save that finds different text in storage COMBINES its own changes
+// with what is there (workspaceMerge.ts, the remembered text as the base) and saves that.
+// What this page itself last wrote is never "newer storage": saving an earlier copy over it is how
+// a change that could not be finished is taken back.
+const READ_FROM = new WeakMap<object, string>();
+/** for a copy made some other way: the text this page last read or wrote */
+let lastSeen: string | null = null;
+/** the text this page last wrote */
+let lastWrote: string | null = null;
+function noteRead(v7: object, raw: string | null) {
+  if (raw === null) return;
+  READ_FROM.set(v7, raw);
+  lastSeen = raw;
+}
+/** storage moved on under this copy: fold what is there now into it. True = the copy was changed. */
+function catchUp(data: ClassicData, raw: string | null): boolean {
+  const from = READ_FROM.get(data.v7) ?? lastSeen;
+  if (raw === null || from === null || raw === from || raw === lastWrote) return false;
+  try {
+    const merged = mergeStore(from, JSON.stringify(data.v7), raw, { main: true });
+    if (!merged) return false;
+    const next = JSON.parse(merged);
+    if (!next || typeof next !== "object") return false;
+    const v7 = data.v7 as Record<string, unknown>;
+    for (const k of Object.keys(v7)) delete v7[k];
+    Object.assign(v7, next);
+    tidyOnRead({ v7: data.v7, plans: [], nonSpace: [] });
+    return true;
+  } catch { return false; }
+}
+
+/** a schedule somebody changed in this save carries the time (what the app re-works on it by itself does not count) */
+function stampSchedules(before: ClassicData["v7"], now: ClassicData["v7"]) {
+  const was = new Map((before.schedules ?? []).map((s) => [s.id, s] as const));
+  const at = new Date().toISOString();
+  for (const s of now.schedules ?? []) {
+    const b = was.get(s.id);
+    if (!b || scheduleTouched(s, b)) s.updatedAt = at;
+  }
+}
+
 export function loadClassic(): ClassicData {
   let v7: ClassicData["v7"] = {};
   let plans: ClassicPlan[] = [];
   let nonSpace: NonSpaceTask[] = [];
-  try { v7 = JSON.parse(localStorage.getItem(V7) ?? "{}") ?? {}; } catch { v7 = {}; }
+  let raw: string | null = null;
+  try { raw = localStorage.getItem(V7); v7 = JSON.parse(raw ?? "{}") ?? {}; } catch { v7 = {}; }
+  noteRead(v7, raw);
   try { plans = JSON.parse(localStorage.getItem(PLANS) ?? "[]") ?? []; } catch { plans = []; }
   try { nonSpace = JSON.parse(localStorage.getItem(NONSPACE) ?? "[]") ?? []; } catch { nonSpace = []; }
   const data = { v7, plans, nonSpace };
@@ -294,19 +346,26 @@ export function saveClassic(data: ClassicData, history: HistoryOpts = {}) {
   // history — nothing in here may stop it.
   try {
     const raw = localStorage.getItem(V7);
+    // storage moved on since this copy was read: this save's changes join what is there
+    catchUp(data, raw);
     if (raw !== null) {
       const before: ClassicData = { v7: JSON.parse(raw) ?? {}, plans: [], nonSpace: [] };
       tidyOnRead(before);
+      try { stampSchedules(before.v7, data.v7); } catch { /* saved without the stamps */ }
       keepHistory(before.v7, data.v7, { author: historyAuthor(), ...history });
     }
   } catch { /* saved without an entry */ }
+  let text = JSON.stringify(data.v7);
   try {
-    localStorage.setItem(V7, JSON.stringify(data.v7));
+    localStorage.setItem(V7, text);
   } catch (e) {
     // out of room: the log gives way before the work does
     if (!shortenLog(data.v7)) throw e;
-    localStorage.setItem(V7, JSON.stringify(data.v7));
+    text = JSON.stringify(data.v7);
+    localStorage.setItem(V7, text);
   }
+  noteRead(data.v7, text);
+  lastWrote = text;
   localStorage.setItem(NONSPACE, JSON.stringify(data.nonSpace));
 }
 
