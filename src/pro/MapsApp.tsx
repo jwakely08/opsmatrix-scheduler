@@ -355,29 +355,34 @@ export function MapsApp() {
     // a room merge also reaches the route and floor-care schedules and the traced floor maps: read only when asked for
     let sideWas: ConsoleSide | null = null;
     const side = () => (sideWas = { routes: loadRoutes(), floorCare: loadFloorCare(), sets: loadStudioSets() });
-    const trial = runConsole(sealDraft(draftOf(dataNow.current)), rulesNow.current, input, { check, side });
+    const may = (what: "settings" | "rooms" | "schedules" | "merge-spaces") => can(roleNow.current, what);
+    const pending = (list: ClassicSpace[], next: Rules) => { resolvePendingRoomTypes(list as never, next, loadAliases()); };
+    // worked out first on a throwaway copy (its floor maps are copied only if a command reaches for them)
+    const trial = runConsole(draftOf(dataNow.current), rulesNow.current, input, { check, side, may, pending });
     if (!trial.ok || trial.checkOnly || !trial.changes) return trial;
     const before = dataNow.current;
+    const rulesBefore = rulesNow.current;
     const fx = noEffects();
     const next = draftOf(before);
-    const done = runConsole(next, rulesNow.current, input, { side, effects: fx });
+    const done = runConsole(next, rulesBefore, input, { side, effects: fx, may, pending });
     if (!done.ok) return done;
-    let plansSaved = false;
+    const after = fx.rules ?? rulesBefore;
+    let plansSaved = false, rulesSaved = false;
     try {
-      // an undo is saved the way the History page saves one (the floor maps follow the rooms that came
-      // back); everything else the way every tap is saved (commit)
-      if (fx.undo) void next.plans;
+      // a changed rulebook first, as Scope's Save does; an undo is saved the way the History page saves
+      // one; everything else the way every tap is saved (commit)
+      if (fx.rules) { saveRules(fx.rules); rulesSaved = true; }
       sealDraft(next);
-      if (!fx.undo) settleAllDayPlans(next, rulesNow.current);
+      if (!fx.undo) settleAllDayPlans(next, after);
       saveClassic(next, fx.undo
         ? { undoOf: fx.undo.id, note: fx.undo.note }
         : { note: `Agent console: ${done.changes} change${done.changes === 1 ? "" : "s"}` });
-      const plansDue = fx.plans || (fx.undo !== null && syncPlansToRooms(next.plans, next.v7.spaces ?? [], fx.undo.rooms));
-      if (plansDue) { plansSaved = true; localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(next.plans)); }
+      if (fx.plans) { plansSaved = true; localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(next.plans)); }
       if (fx.side && fx.routes) saveRoutes(fx.side.routes);
       if (fx.side && fx.floorCare) saveFloorCare(fx.side.floorCare);
     } catch {
       try {
+        if (rulesSaved) saveRules(rulesBefore);
         saveClassic(before);
         if (plansSaved) localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(before.plans));
         const was = sideWas as ConsoleSide | null;
@@ -387,6 +392,7 @@ export function MapsApp() {
       return { ...done, ok: false, saved: false, error: "This device couldn't save the changes (it's out of storage space), so nothing changed." };
     }
     for (const s of fx.sets) saveStudioSet(s);
+    if (fx.rules) { rulesNow.current = fx.rules; setRules(fx.rules); }
     setData(next);
     return { ...done, saved: true };
   }, [setData]);
