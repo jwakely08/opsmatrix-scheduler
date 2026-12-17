@@ -21,7 +21,8 @@ import {
 } from "./classicStore";
 import { buildScheduleDoc, parseClock, formatClock } from "./scheduleDoc";
 import { computeMinutes, splitRounds, type Rules } from "./rules";
-import { planDays, daysWords, type DayPlan } from "./dayPlan";
+import { planDays, daysWords, weekWords, WEEK, DAY_SHORT, type DayPlan } from "./dayPlan";
+import { clientResolver, clientTaskKeys, HOW_WORDS, type ClientResolver } from "./clientValues";
 
 const txt = (v: unknown) => String(v ?? "").trim();
 export type Cell = string | number;
@@ -221,6 +222,64 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
  * Everything comes from buildScheduleDoc + computeMinutes — the same
  * engine as the map and the printed sheet, so the file matches the screen.
  */
+// ── THE WEEK, AND THE CLIENT'S OWN VALUES (Josh, 2026-12-17) ────────────────────────────────────────
+// "We have moved to a seven-day week model or a five-day week model for the schedules, so that needs
+// to reflect in the spreadsheet and how that would work for them to ingest it." Every schedule, stop
+// and task row carries SEVEN COLUMNS, Mon … Sun: "Y" on a day it is done, "N" on a day it is not —
+// nothing to read out of words like "Mon–Fri". All seven are blank for a schedule that has no days
+// picked. The older "Days" / "Not Every Day" columns stay exactly as they were.
+// And when the client's value list is loaded (clientValues.ts), each row also says what THEY call
+// the campus, building, area type, floor type, priority and activity — in columns named the way
+// their lookups are, added after the columns that were always there.
+
+/** Mon, Tue, Wed, Thu, Fri, Sat, Sun */
+export const DAY_HEADERS: string[] = WEEK.map((d) => DAY_SHORT[d]);
+const dayCells = (days: number[] | null): Cell[] => WEEK.map((d) => (days ? (days.includes(d) ? "Y" : "N") : ""));
+
+/** the client's values for one room — named as their lookups are */
+export const CLIENT_ROOM_HEADERS = [
+  "campus", "building", "building_code", "area_type", "area_type_title",
+  "room_occupancy_type", "area_cleaning_priority", "floor_type"
+] as const;
+function clientRoomCells(cv: ClientResolver, sp: ClassicSpace | undefined, roomType: string, fallbackBuilding: string): Cell[] {
+  const b = cv.building(txt(sp?.building) || fallbackBuilding);
+  const a = cv.areaType(roomType);
+  return [
+    cv.campus, b.name, b.code, a.value, a.title,
+    cv.occupancy(roomType), cv.areaPriority(sp ? spacePriority(sp) : "Medium"), cv.floorType(sp?.floorType).value
+  ];
+}
+/** the client's activities for a visit's tasks, each once, in the order the tasks are done */
+function clientActivities(cv: ClientResolver, tasks: string[], roomType: string, generalClean: boolean): string {
+  const out: string[] = [];
+  // the visit's General Clean is the client's room clean (restroom clean, stair clean) — first, then its tasks
+  if (generalClean) { const v = cv.activity("General Clean", roomType).value; if (v) out.push(v); }
+  for (const t of tasks) { const v = cv.activity(lineTaskName(t), roomType).value; if (v && !out.includes(v)) out.push(v); }
+  return out.join(" + ");
+}
+
+/**
+ * What was sent as what — one row for every building, floor type, room type and task in the
+ * workspace, with how it was matched, so the client (and Josh) can see at a glance what still
+ * needs a pick. Its own sheet in the Schedules export.
+ */
+export function clientValueRows(data: ClassicData, rules: Rules): Cell[][] {
+  const cv = clientResolver(data);
+  const rows: Cell[][] = [["What", "In OpsMatrix", "Sent As", "How It Was Matched"]];
+  if (!cv) return rows;
+  const spaces = data.v7.spaces ?? [];
+  const uniq = (get: (sp: ClassicSpace) => unknown) => [...new Set(spaces.map((sp) => txt(get(sp))).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  rows.push(["campus", "", cv.campus, cv.campus ? HOW_WORDS.picked : HOW_WORDS.none]);
+  for (const b of uniq((sp) => sp.building)) { const m = cv.building(b); rows.push(["building", b, m.name ? `${m.name}${m.code ? ` (${m.code})` : ""}` : "", HOW_WORDS[m.how]]); }
+  for (const t of uniq((sp) => sp.roomType)) { const m = cv.areaType(t); rows.push(["area_type", t, m.value, HOW_WORDS[m.how]]); }
+  for (const f of uniq((sp) => sp.floorType)) { const m = cv.floorType(f); rows.push(["floor_type", f, m.value, HOW_WORDS[m.how]]); }
+  for (const p of ["High", "Medium", "Low"] as const) rows.push(["area_cleaning_priority", PRIORITY_NUM[p] + " — " + p, cv.areaPriority(p), cv.areaPriority(p) ? HOW_WORDS.name : HOW_WORDS.none]);
+  for (const k of clientTaskKeys(rules)) { const m = cv.activity(k); rows.push(["activity", k, m.value, HOW_WORDS[m.how]]); }
+  rows.push(["task_priority", "every task", cv.taskPriority, cv.taskPriority ? "" : HOW_WORDS.none]);
+  return rows;
+}
+
 /**
  * The client's plain schedule sheet (Josh, 2026-11-02): "room number, room name, room type, the cleaning
  * tasks, priority, schedule name, shift, hours, unit, building — all in order of the schedule". The
@@ -240,7 +299,9 @@ export function clientScheduleRows(
   const doc = buildScheduleDoc(data, rules, sched);
   const week = planDays(data, rules, sched);
   const byId = new Map((data.v7.spaces ?? []).map((sp) => [sp.id, sp]));
-  const rows: Cell[][] = [[...CLIENT_SCHEDULE_HEADERS]];
+  // after the columns that were always there: the week (Mon … Sun), then the client's own values
+  const cv = clientResolver(data);
+  const rows: Cell[][] = [[...CLIENT_SCHEDULE_HEADERS, ...DAY_HEADERS, ...(cv ? [...CLIENT_ROOM_HEADERS, "activities", "task_priority"] : [])]];
   const hours = `${doc.shiftStart} – ${doc.shiftEnd}`;
   // every stop in the order the day happens — the rooms, and each round's visits where the round falls
   // (↻ with the room's own stop number). Building, floor and department are the ROOM's own (Josh:
@@ -253,10 +314,24 @@ export function clientScheduleRows(
       r.tasks.join(" + "), r.priority, opts?.includeMinutes ? r.minutes : UNREPORTED,
       txt(doc.num), txt(doc.name), txt(doc.shift), hours,
       txt(sp?.building) || txt(doc.building), txt(sp?.floor) || txt(doc.floor), txt(sp?.department),
-      ...stopDays(data, rules, sched.id, week, r)
+      ...stopDays(data, rules, sched.id, week, r),
+      ...dayCells(stopDayList(data, rules, sched.id, week, r)),
+      ...(cv ? [...clientRoomCells(cv, sp, r.roomType, txt(doc.building)), clientActivities(cv, r.tasks, r.roomType, Boolean(r.generalClean)), cv.taskPriority] : [])
     ]);
   }
   return rows;
+}
+
+/** the days one stop is made, as day numbers — null when the schedule is not planned by day */
+function stopDayList(
+  data: ClassicData, rules: Rules, scheduleId: string, week: DayPlan | null,
+  r: { spaceId: string; round?: boolean; taskIds?: string[] }
+): number[] | null {
+  if (!week) return null;
+  if (week.fixed) return week.days;
+  if (!r.round) return week.daysOf(r.spaceId);
+  const ids = r.taskIds ?? [];
+  return week.days.filter((d) => ids.some((t) => week.daysOf(r.spaceId, t).includes(d)));
 }
 
 /**
@@ -286,10 +361,12 @@ function dayStops(doc: ReturnType<typeof buildScheduleDoc>) {
 export function schedulesWorkbookSheets(data: ClassicData, rules: Rules): NamedSheet[] {
   const spaces = data.v7.spaces ?? [];
   const byId = new Map(spaces.map((sp) => [sp.id, sp]));
-  const schedRows: Cell[][] = [[...SCHEDULES_SHEET_HEADERS]];
-  const stopRows: Cell[][] = [[...STOPS_SHEET_HEADERS]];
-  const taskRows: Cell[][] = [[...TASK_MINUTES_HEADERS]];
-  const nsRows: Cell[][] = [[...SCHEDULE_TASKS_HEADERS]];
+  // each sheet: the columns it always had, then the week (Mon … Sun), then the client's own values
+  const cv = clientResolver(data);
+  const schedRows: Cell[][] = [[...SCHEDULES_SHEET_HEADERS, "Week", ...DAY_HEADERS, ...(cv ? ["campus"] : [])]];
+  const stopRows: Cell[][] = [[...STOPS_SHEET_HEADERS, ...DAY_HEADERS, ...(cv ? [...CLIENT_ROOM_HEADERS] : [])]];
+  const taskRows: Cell[][] = [[...TASK_MINUTES_HEADERS, ...DAY_HEADERS, ...(cv ? ["activity", "task_priority"] : [])]];
+  const nsRows: Cell[][] = [[...SCHEDULE_TASKS_HEADERS, ...(cv ? ["activity"] : [])]];
   const breakRows: Cell[][] = [[...BREAKS_HEADERS]];
 
   for (const sched of data.v7.schedules ?? []) {
@@ -299,7 +376,10 @@ export function schedulesWorkbookSheets(data: ClassicData, rules: Rules): NamedS
       txt(doc.num), txt(doc.name), txt(doc.shift), txt(doc.shiftStart),
       txt(doc.shiftEnd), daysText(sched.days), txt(sched.employee),
       Number(sched.targetHours) || 8, doc.totals.rooms, doc.totals.roomMinutes,
-      doc.totals.nonSpaceMinutes, doc.totals.breakMinutes, doc.totals.totalMinutes
+      doc.totals.nonSpaceMinutes, doc.totals.breakMinutes, doc.totals.totalMinutes,
+      // "5-day" / "7-day" (or "3-day", "weekend") and a Y / N for each day the schedule runs
+      week ? weekWords(week.days) : "", ...dayCells(week ? week.days : null),
+      ...(cv ? [cv.campus] : [])
     ]);
 
     // every stop in the order the day happens: the rooms, and each round's visits where the round
@@ -314,7 +394,9 @@ export function schedulesWorkbookSheets(data: ClassicData, rules: Rules): NamedS
         txt(sp?.department), txt(r.roomType), Number(sp?.squareFeet) || "",
         PRIORITY_NUM[r.priority], r.tasks.join(" + "), r.minutes,
         r.round ? (r.roundLabel ?? "Round") : "Clean",
-        ...stopDays(data, rules, sched.id, week, r)
+        ...stopDays(data, rules, sched.id, week, r),
+        ...dayCells(stopDayList(data, rules, sched.id, week, r)),
+        ...(cv ? clientRoomCells(cv, sp, r.roomType, txt(doc.building)) : [])
       ]);
       // per-task minutes: the engine's own itemized lines for this visit
       if (sp) {
@@ -326,14 +408,27 @@ export function schedulesWorkbookSheets(data: ClassicData, rules: Rules): NamedS
             ? { tasks: r.taskIds ?? [], includeBase: false, perVisit: true }
             : { tasks: now, includeBase: cov.primary });
           let sum = 0;
+          // a task's own days where the schedule is planned by day (High Dusting: Mon only); the
+          // General Clean and anything without days of its own goes with the visit
+          const visitDays = stopDayList(data, rules, sched.id, week, r);
+          const taskDays = (name: string): number[] | null => {
+            if (!week || !visitDays || week.fixed) return visitDays;
+            // only a task this schedule was GIVEN in the room has days of its own — a step of the
+            // General Clean (Trash Pull, Mopping…) is done whenever the room is
+            const id = rules.tasks.find((t) => t.label === name)?.id;
+            const given = r.round ? (r.taskIds ?? []) : now;
+            return id && given.includes(id) ? week.daysOf(sp.id, id).filter((d) => visitDays.includes(d)) : visitDays;
+          };
+          const clientTask = (name: string): Cell[] => (cv ? [cv.activity(name, r.roomType).value, cv.taskPriority] : []);
           for (const l of lines) {
-            taskRows.push([txt(doc.num), r.order, txt(r.roomNumber), lineTaskName(l.label), r1(l.minutes)]);
+            const name = lineTaskName(l.label);
+            taskRows.push([txt(doc.num), r.order, txt(r.roomNumber), name, r1(l.minutes), ...dayCells(taskDays(name)), ...clientTask(name)]);
             sum += l.minutes;
           }
           // the per-room minimum can top the raw lines up — say so, so the
           // task rows always sum to the stop's minutes
           if (r.minutes - sum >= 0.5) {
-            taskRows.push([txt(doc.num), r.order, txt(r.roomNumber), "Room minimum top-up", r1(r.minutes - sum)]);
+            taskRows.push([txt(doc.num), r.order, txt(r.roomNumber), "Room minimum top-up", r1(r.minutes - sum), ...dayCells(visitDays), ...clientTask("Room minimum top-up")]);
           }
         }
       }
@@ -343,7 +438,8 @@ export function schedulesWorkbookSheets(data: ClassicData, rules: Rules): NamedS
       const raw = data.nonSpace.find((x) => x.id === t.id);
       nsRows.push([
         txt(doc.num), txt(raw?.name ?? t.name), Number(raw?.count) || "",
-        t.minutes, t.linkedRooms.join(", ")
+        t.minutes, t.linkedRooms.join(", "),
+        ...(cv ? [cv.activity(txt(raw?.name ?? t.name)).value] : [])
       ]);
     }
 
@@ -357,6 +453,8 @@ export function schedulesWorkbookSheets(data: ClassicData, rules: Rules): NamedS
     { name: "Room Stops", rows: stopRows },
     { name: "Task Minutes", rows: taskRows },
     { name: "Schedule Tasks", rows: nsRows },
-    { name: "Breaks", rows: breakRows }
+    { name: "Breaks", rows: breakRows },
+    // with the client's value list loaded: what was sent as what, and what still needs a pick
+    ...(cv ? [{ name: "Client Values", rows: clientValueRows(data, rules) }] : [])
   ];
 }
