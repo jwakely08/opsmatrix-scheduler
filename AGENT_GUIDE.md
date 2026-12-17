@@ -250,6 +250,7 @@ Menu → **Max Space**. Tabs: **Explorer · Room List · Map View · Calibration
   - There is no Save button: a change is saved the moment it is made.
   - A row you are working on **stays where it is** — it does not jump to a new place in the sort, and it stays listed even once it no longer matches the filter. Change a filter (or the sort) to refresh the list.
   - A long list shows the first 200 rooms, then **Show 200 more** / **Show all** at the bottom.
+  - **A room added or removed — by you or on the other tablet — does not move the list either:** a new room slots in where it belongs, a removed one leaves, and the row you are in stays under your finger with your typing in it. The list does not go back to its first 200 rows.
   - On a narrow screen the table slides sideways; the row's buttons stay pinned at the right.
 - **📍 Where** (a switch on the line under the filters; it starts on) adds a **Where** column that says where each room is on its floor map, in words:
   - **Its map square** — the floor is ruled like a street map, **letters across (A, B, C…) and numbers down (1, 2, 3…)**, ten squares along the floor's longer side. A room reads `C3`; a block of squares `A1–B3`; a corridor `A3–F3`; an L-shaped one `A3–F3, F4–F6`. A1 is the top-left corner of the floor **as drawn** (before any compass turn).
