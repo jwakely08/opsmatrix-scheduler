@@ -124,6 +124,9 @@ Tap the pill to see who is signed in and as what, "Last in step with your organi
 ### 3.5 Two tablets at once, and offline
 
 - Both people can edit at the same time. Changes are combined **room by room and field by field** roughly every 8 seconds — nobody is asked "mine or theirs". If both change the very same field, the device that is syncing keeps its own value.
+- **Schedules are not undone by the other person's room work** (since 2026-12-17). Editing a room's details in Max Space changes its times on the schedules it is on and nothing else — it does not move the room, change a schedule's order, or bring back a schedule the other person deleted. A room **merge** takes the merged room off its schedules (the room that stays takes its place) and leaves the order of the rest alone. If you reorder a schedule while the other person merges a room on it, the result is your order without the merged room. A deleted schedule comes back only if the other person was working on that schedule itself (renamed it, added rooms, reordered it) before they heard of the delete.
+- **Reload each device once after an app update** before two people work at the same time; a page left open from before the update still runs the old rules.
+- Two pages of the app open on one device (two tabs, or the installed app beside the browser) show the same data — a save in one appears in the other by itself.
 - A tablet with no signal keeps working for as long as needed and uploads by itself when it reconnects.
 - **Do not sign out while the pill says anything other than "Saved to your organization".** Signing out removes the workspace from the device; unsent work would be lost (the app shows a hard "STOP — … NOT been uploaded" warning first — treat it as a no).
 - Floor maps, Scope and the Calibration Editor's drawings travel only from an Admin device. When a Scheduler merges rooms, the rooms travel and every device redraws its own floor map to match.
