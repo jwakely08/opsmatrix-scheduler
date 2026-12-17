@@ -6,7 +6,8 @@
 // lives in Max Schedules, full stop). Writes go through classicStore on this
 // separate document, so Classic's save effect can never clobber them.
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { usePlace } from "./usePlace";
+import { usePlace, useRowStaysPut } from "./usePlace";
+import { holdIds, holdOrder, type Held } from "./heldList";
 import {
   syncSpaceMinutes, refreshScheduleCoverage, spaceIncomplete, spacePriority, deleteSpace, duplicateSpace,
   deleteBuilding, buildingFootprint, applyRoomPatch, fixtureChoices, notCleaned,
@@ -385,10 +386,12 @@ interface MergePick {
   apart: Set<string>;
 }
 
-function RoomTable({ data, rules, rows, showDept, commit, onEdit, where, pick }: {
+function RoomTable({ data, rules, rows, listKey, showDept, commit, onEdit, where, pick }: {
   data: ClassicData;
   rules: Rules;
   rows: ClassicSpace[];
+  /** WHAT THE PERSON ASKED FOR (the filters, the search, the folder): while it is the same, the list stays put */
+  listKey: string;
   showDept: boolean;
   /** 📍 each room's map square and neighbours — given, the table shows a "Where" column */
   where?: Map<string, RoomWhere> | null;
@@ -405,9 +408,13 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit, where, pick }:
   const [nearOpen, setNearOpen] = useState<Set<string>>(new Set());
   const allById = useMemo(() => new Map((data.v7.spaces ?? []).map((s) => [s.id, s] as const)), [data.v7.spaces]);
 
-  // The ORDER is worked out when the list or the sort changes — not on every edit — so a row does
-  // not jump away from under the finger the moment its name or type is changed.
+  // The ORDER is worked out when the person asks for another list or another sort — not on every
+  // edit, so a row does not jump away from under the finger the moment its name or type is changed;
+  // and not when a room is added or taken away (on this tablet or the other one): the rows that are
+  // there keep their places, and a new room slots in where the sort puts it (heldList.ts).
   const idsKey = rows.map((r) => r.id).join("|");
+  const question = listKey + "|" + sortF + "|" + sortD;
+  const orderHeld = useRef<{ question: string; order: string[] } | null>(null);
   const order = useMemo(() => {
     const val = (sp: ClassicSpace): string | number => {
       if (sortF === "priority") return PRIORITIES.indexOf(spacePriority(sp));
@@ -415,21 +422,29 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit, where, pick }:
       if (sortF === "fixtureCount" || sortF === "squareFeet") return Number(sp[sortF]) || 0;
       return String(sp[sortF] ?? "");
     };
-    return [...rows].sort((a, b) => {
+    const fresh = [...rows].sort((a, b) => {
       const av = val(a), bv = val(b);
       if (typeof av === "number" && typeof bv === "number") return (av - bv) * sortD;
       return String(av).localeCompare(String(bv), undefined, { numeric: true }) * sortD;
     }).map((r) => r.id);
+    const was = orderHeld.current;
+    const next = holdOrder(was && was.question === question ? was.order : null, fresh);
+    orderHeld.current = { question, order: next };
+    return next;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idsKey, sortF, sortD]);
-  // a new list or a new order starts at the top again — but not the list the page opened with
+  }, [idsKey, question]);
+  // another list or another order starts at the top again — but not the list the page opened with,
+  // and NOT a list that only gained or lost a room (2026-12-17: that cut a list the person was far
+  // down back to its first rows, and took the row they were typing in with it)
   const listSeen = useRef("");
   useEffect(() => {
-    const now = idsKey + "|" + sortF + "|" + sortD;
-    if (listSeen.current && listSeen.current !== now) setShowing(ROWS_AT_A_TIME);
-    listSeen.current = now;
+    if (listSeen.current && listSeen.current !== question) setShowing(ROWS_AT_A_TIME);
+    listSeen.current = question;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idsKey, sortF, sortD]);
+  }, [question]);
+  // rows that come or go ABOVE the one being worked on do not push it up or down the screen
+  const wrapRef = useRef<HTMLDivElement>(null);
+  useRowStaysPut(wrapRef, ".pro-list", question);
   const byId = new Map(rows.map((r) => [r.id, r]));
   const sorted = order.map((id) => byId.get(id)).filter((r): r is ClassicSpace => Boolean(r));
   const page = sorted.slice(0, showing);
@@ -459,7 +474,7 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit, where, pick }:
 
   return (
     <>
-      <div className="wi-tablewrap">
+      <div className="wi-tablewrap" ref={wrapRef}>
         <table className={"wi-table rooms" + (mayEdit ? " editable" : "")}>
           <thead>
             <tr>
@@ -497,7 +512,7 @@ function RoomTable({ data, rules, rows, showDept, commit, onEdit, where, pick }:
               const word = String(sp.roomNumber ?? "").trim() || String(sp.roomName ?? "").trim() || "this room";
               return (
                 <React.Fragment key={sp.id}>
-                <tr className={(issues.length ? "warn" : "") + (at >= 0 ? " picked" : "") + (pick?.apart.has(sp.id) ? " apart" : "") + (noted ? " noted" : "")}>
+                <tr data-room={sp.id} className={(issues.length ? "warn" : "") + (at >= 0 ? " picked" : "") + (pick?.apart.has(sp.id) ? " apart" : "") + (noted ? " noted" : "")}>
                   {pick && (
                     <td className="c-pick">
                       {noPick ? <em className="dim" aria-label={`${word} can't be merged from the list: ${noPick}`}>no map</em> : (
@@ -751,22 +766,25 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
   // WHICH rooms are listed is worked out when a filter (or the search) changes — not on every
   // edit: a room being fixed stays in front of you until you change the filter, even once it no
   // longer matches (filter "Needs attention", pick the floor type, and the row is still there for
-  // its fixtures).
+  // its fixtures). A room added or taken away — here or on the other tablet — is not a new question
+  // either: the list keeps its rooms, loses the ones that are gone, gains the new one (heldList.ts).
   const fKey = JSON.stringify(f);
-  const ids = useMemo(() => spaces.filter((sp) => {
-    if (!roomMatchesFilters(sp, f, rules)) return false;
-    if (q) {
-      const hay = `${sp.roomNumber} ${sp.roomName} ${sp.department} ${sp.roomType}`.toLowerCase();
-      if (!hay.includes(q.toLowerCase())) return false;
-    }
-    return true;
-  }).map((sp) => sp.id),
+  const listKey = fKey + "|" + q;
+  const allIds = useMemo(() => spaces.map((sp) => sp.id).join("|"), [spaces]);
+  const held = useRef<Held | null>(null);
+  const ids = useMemo(() => {
+    const ql = q.toLowerCase();
+    held.current = holdIds(held.current, listKey, spaces, (sp) => {
+      if (!roomMatchesFilters(sp, f, rules)) return false;
+      return !ql || `${sp.roomNumber} ${sp.roomName} ${sp.department} ${sp.roomType}`.toLowerCase().includes(ql);
+    });
+    return held.current.ids;
+  },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [fKey, q, spaces.length]);
+    [listKey, allIds]);
   const byId = new Map(spaces.map((sp) => [sp.id, sp]));
   const rows = ids.map((id) => byId.get(id)).filter((sp): sp is ClassicSpace => Boolean(sp));
   const sqft = rows.reduce((a, sp) => a + (Number(sp.squareFeet) || 0), 0);
-  const listKey = fKey + "|" + q;
   // a new list is a new question: the last change's message goes (↶ Undo stays while it can)
   useEffect(() => {
     if (doneKey !== null && doneKey !== listKey) { setDoneKey(null); setRetypeSaid(null); }
@@ -948,7 +966,7 @@ export function RoomListView({ data, rules, commit, onEdit, preset, onPresetTake
           shows with <b>📍 Grid</b> — and the rooms it shares a wall with. Rooms of its own type come first, in bold.
         </p>
       )}
-      <RoomTable data={data} rules={rules} rows={rows} showDept commit={commit} onEdit={onEdit} where={where}
+      <RoomTable data={data} rules={rules} rows={rows} listKey={listKey} showDept commit={commit} onEdit={onEdit} where={where}
         pick={merge && mergeOn ? {
           ids: ticked, apart,
           toggle: (sp) => {
@@ -1001,6 +1019,15 @@ export function SpaceExplorerView({ data, rules, commit, onEdit }: {
       `${s.roomNumber} ${s.roomName} ${s.department} ${s.building} ${s.floor} ${s.roomType}`
         .toLowerCase().includes(q.toLowerCase()))
     : [];
+
+  // The table's rows stay put while the person is in the same folder (or the same search): a room
+  // whose department was just changed here stays in front of them until they leave (heldList.ts)
+  const tableKey = q ? "q|" + q : "p|" + JSON.stringify(path);
+  const tableHeld = useRef<Held | null>(null);
+  const inTable = new Set(q ? searched.map((s) => s.id) : level === "rooms" ? scoped.map((s) => s.id) : []);
+  tableHeld.current = holdIds(tableHeld.current, tableKey, spaces, (s) => inTable.has(s.id));
+  const spaceById = new Map(spaces.map((s) => [s.id, s]));
+  const tableRows = tableHeld.current.ids.map((id) => spaceById.get(id)).filter((s): s is ClassicSpace => Boolean(s));
 
   const tileData = (get: (sp: ClassicSpace) => string) => {
     const names = [...new Set(scoped.map((sp) => String(get(sp) ?? "").trim()))]
@@ -1081,13 +1108,13 @@ export function SpaceExplorerView({ data, rules, commit, onEdit }: {
 
       {q ? (
         <>
-          <p className="pnote counts">{searched.length} room{searched.length === 1 ? "" : "s"} match “{q}”</p>
-          <RoomTable data={data} rules={rules} rows={searched} showDept commit={commit} onEdit={onEdit} />
+          <p className="pnote counts">{tableRows.length} room{tableRows.length === 1 ? "" : "s"} match “{q}”</p>
+          <RoomTable data={data} rules={rules} rows={tableRows} listKey={tableKey} showDept commit={commit} onEdit={onEdit} />
         </>
       ) : level === "rooms" ? (
         <>
-          <p className="pnote counts">{scoped.length} room{scoped.length === 1 ? "" : "s"}</p>
-          <RoomTable data={data} rules={rules} rows={scoped} showDept={false} commit={commit} onEdit={onEdit} />
+          <p className="pnote counts">{tableRows.length} room{tableRows.length === 1 ? "" : "s"}</p>
+          <RoomTable data={data} rules={rules} rows={tableRows} listKey={tableKey} showDept={false} commit={commit} onEdit={onEdit} />
         </>
       ) : level === "buildings" ? (
         <>
