@@ -54,7 +54,7 @@ import { readDragSelect, writeDragSelect } from "./boxSelect";
 import { buildingSystemsPlan, fileBuildingSystems, NOT_CLEANED_GRAY } from "./buildingSystems";
 import { HistoryApp } from "./HistoryApp";
 import { AgentConsole } from "./AgentConsole";
-import { runConsole, type ConsoleResult } from "./agentConsole";
+import { noEffects, runConsole, type ConsoleResult, type ConsoleSide } from "./agentConsole";
 import { useSplitMode, SplitBar, roomWord } from "./SplitMode";
 import { gridForPlan, readWhereMap, writeWhere, WHERE_MAP_KEY } from "./whereOnFloor";
 import { readRoomPanel, writeRoomPanel } from "./roomPanelSwitch";
@@ -352,12 +352,44 @@ export function MapsApp() {
   roleNow.current = role;
   const runBatch = useCallback((input: unknown, check = false): ConsoleResult => {
     if (!can(roleNow.current, "schedules")) return { ok: false, changes: 0, saved: false, checkOnly: check, results: [], error: "This login can only look — it cannot change schedules or rooms." };
-    const trial = runConsole(sealDraft(draftOf(dataNow.current)), rulesNow.current, input, { check });
+    // a room merge also reaches the route and floor-care schedules and the traced floor maps: read only when asked for
+    let sideWas: ConsoleSide | null = null;
+    const side = () => (sideWas = { routes: loadRoutes(), floorCare: loadFloorCare(), sets: loadStudioSets() });
+    const trial = runConsole(sealDraft(draftOf(dataNow.current)), rulesNow.current, input, { check, side });
     if (!trial.ok || trial.checkOnly || !trial.changes) return trial;
-    let done: ConsoleResult = trial;
-    commit((d) => { done = runConsole(d, rulesNow.current, input); }, `Agent console: ${trial.changes} change${trial.changes === 1 ? "" : "s"}`);
-    return { ...done, saved: done.ok };
-  }, [commit]);
+    const before = dataNow.current;
+    const fx = noEffects();
+    const next = draftOf(before);
+    const done = runConsole(next, rulesNow.current, input, { side, effects: fx });
+    if (!done.ok) return done;
+    let plansSaved = false;
+    try {
+      // an undo is saved the way the History page saves one (the floor maps follow the rooms that came
+      // back); everything else the way every tap is saved (commit)
+      if (fx.undo) void next.plans;
+      sealDraft(next);
+      if (!fx.undo) settleAllDayPlans(next, rulesNow.current);
+      saveClassic(next, fx.undo
+        ? { undoOf: fx.undo.id, note: fx.undo.note }
+        : { note: `Agent console: ${done.changes} change${done.changes === 1 ? "" : "s"}` });
+      const plansDue = fx.plans || (fx.undo !== null && syncPlansToRooms(next.plans, next.v7.spaces ?? [], fx.undo.rooms));
+      if (plansDue) { plansSaved = true; localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(next.plans)); }
+      if (fx.side && fx.routes) saveRoutes(fx.side.routes);
+      if (fx.side && fx.floorCare) saveFloorCare(fx.side.floorCare);
+    } catch {
+      try {
+        saveClassic(before);
+        if (plansSaved) localStorage.setItem("opsmatrix_v7_plans", JSON.stringify(before.plans));
+        const was = sideWas as ConsoleSide | null;
+        if (was && fx.routes) saveRoutes(was.routes);
+        if (was && fx.floorCare) saveFloorCare(was.floorCare);
+      } catch { /* nothing more to do */ }
+      return { ...done, ok: false, saved: false, error: "This device couldn't save the changes (it's out of storage space), so nothing changed." };
+    }
+    for (const s of fx.sets) saveStudioSet(s);
+    setData(next);
+    return { ...done, saved: true };
+  }, [setData]);
   useEffect(() => {
     const w = window as unknown as { opsmatrix?: unknown };
     w.opsmatrix = {

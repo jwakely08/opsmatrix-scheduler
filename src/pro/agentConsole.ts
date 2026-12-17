@@ -16,14 +16,25 @@
 //
 // Pure: `runConsole` changes the copy it is given and returns the answer. agentConsole.test.ts.
 import {
-  addRoomsToSchedule, applyRoomPatch, coverageForSpace, createSchedule, deleteSchedule, notCleaned,
-  removeRoomsFromSchedule, schedName, setCoverage, setScheduleNote, uncovered, FLOOR_TYPES,
+  addRoomsToSchedule, applyRoomPatch, coverageForSpace, createSchedule, deleteSchedule, duplicateSpace, nonSpaceTaskMinutes,
+  notCleaned, refreshScheduleCoverage, removeRoomsFromSchedule, schedName, setCoverage, setScheduleNote, syncSpaceMinutes,
+  uncovered, FLOOR_TYPES,
   type ClassicData, type ClassicSchedule, type ClassicSpace
 } from "./classicStore";
-import { isFloorCareTask, spaceCleanability, typeIdFromLabelStrict, type Rules } from "./rules";
-import { DAY_SHORT, planDays, runningDays, setScheduleDays } from "./dayPlan";
-import { scheduleCapacity } from "./scheduleDoc";
+import {
+  autoTasksForSpace, includedTasksFor, isFloorCareTask, nonSpaceOccurrenceMinutes, rawSpaceTasks, requiredTasks,
+  spaceCleanability, typeIdFromLabel, typeIdFromLabelStrict, SHIFT_NAMES, type Rules
+} from "./rules";
+import { DAY_SHORT, evenOutDays, planDays, runningDays, setItemDays, setScheduleDays, setWeekendSame } from "./dayPlan";
+import { buildScheduleDoc, formatClock, scheduleCapacity, shiftFor } from "./scheduleDoc";
 import { paidClock, schedInfo } from "./schedList";
+import { isHexColor } from "./schedColors";
+import { mergeFromList } from "./listMerge";
+import { cantUndo, headline, readLog } from "./history";
+import { undoEntry, undoWords } from "./historyUndo";
+import type { RouteStore } from "./routes";
+import type { FcStore } from "./floorcare";
+import type { StudioSet } from "./studioSets";
 
 type Cmd = Record<string, unknown> & { do?: unknown };
 export interface StepResult { n: number; do: string; ok: boolean; said?: string; data?: unknown; error?: string }
@@ -37,6 +48,36 @@ export interface ConsoleResult {
   results: StepResult[];
   error?: string;
 }
+
+/**
+ * The stores a room merge reaches besides the rooms and schedules: route schedules, floor-care
+ * schedules and the floor maps' traced sets. The caller hands them over; a merge changes them here.
+ */
+export interface ConsoleSide { routes: RouteStore; floorCare: FcStore; sets: StudioSet[] }
+/** what a run changed OUTSIDE the main store — the caller saves these too */
+export interface ConsoleEffects {
+  /** the floor maps' own copy changed (data.plans) */
+  plans: boolean;
+  routes: boolean;
+  floorCare: boolean;
+  /** traced sets to save */
+  sets: StudioSet[];
+  /** the stores as they are now, when a merge touched them */
+  side: ConsoleSide | null;
+  /** the run was ONE undo from History: save it as that */
+  undo: { id: string; note: string; rooms: string[] } | null;
+}
+export interface ConsoleOpts {
+  check?: boolean;
+  /** asked for only when a merge needs them */
+  side?: () => ConsoleSide;
+  /** filled in by the run */
+  effects?: ConsoleEffects;
+}
+export const noEffects = (): ConsoleEffects => ({ plans: false, routes: false, floorCare: false, sets: [], side: null, undo: null });
+
+/** commands that only read — anything else changes the workspace */
+const READS = new Set(["help", "summary", "schedules", "schedule", "rooms", "unassigned", "room", "roomtypes", "sheet", "week", "tasks", "shifts", "workers", "history"]);
 
 class Refused extends Error {}
 const no = (why: string): never => { throw new Refused(why); };
@@ -57,29 +98,59 @@ export const CONSOLE_HELP = {
     "summary": {},
     "schedules": {},
     "schedule": { schedule: "102" },
+    "sheet": { schedule: "102", day: "Mon" },
+    "week": { schedule: "102" },
     "rooms": { where: { building: "", floor: "", department: "", type: "", floorType: "", schedule: "102 | none", search: "" }, limit: 500 },
     "room": { room: "N-101" },
     "unassigned": { where: { floor: "3" } },
-    "roomtypes": {}
+    "roomtypes": {},
+    "tasks": {},
+    "shifts": {},
+    "workers": {},
+    "history": { limit: 30 }
   },
   change: {
     "schedule.create": { name: "118", shift: "1st Shift", days: ["Mon", "Tue", "Wed", "Thu", "Fri"], rooms: [] },
     "schedule.rename": { schedule: "118", name: "118 East" },
     "schedule.delete": { schedule: "118" },
     "schedule.days": { schedule: "102", days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] },
+    "schedule.weekend": { schedule: "102", same: true },
+    "schedule.evenout": { schedule: "102" },
+    "schedule.shift": { schedule: "102", shift: "2nd Shift" },
+    "schedule.worker": { schedule: "102", worker: "" },
+    "schedule.color": { schedule: "102", color: "#1f77b4" },
     "schedule.note": { schedule: "102", text: "" },
     "schedule.add": { schedule: "102", rooms: ["N-101"], move: false, after: "N-100" },
     "schedule.remove": { schedule: "102", rooms: ["N-101"] },
     "schedule.move": { rooms: ["N-101"], to: "103", after: "N-200" },
     "schedule.order": { schedule: "102", rooms: ["N-103", "N-102", "N-101"] },
     "schedule.set": { schedule: "102", rooms: ["N-103", "N-102", "N-101"], move: false },
-    "room.set": { rooms: ["N-101"], set: { roomName: "", roomNumber: "", roomType: "", floorType: "", department: "", squareFeet: 0, fixtureCount: 0, priority: "1 | 2 | 3", cleanable: true } }
+    "schedule.tasks": { schedule: "102", rooms: ["N-101"], generalClean: true, tasks: ["High Dusting"], add: [], remove: [] },
+    "room.days": { schedule: "102", rooms: ["N-101"], task: "", days: ["Mon", "Wed", "Fri"], auto: false },
+    "duty.add": { schedule: "102", duty: "Discharges", count: 2 },
+    "duty.count": { schedule: "102", duty: "Discharges", count: 3 },
+    "duty.remove": { schedule: "102", duty: "Discharges" },
+    "room.set": { rooms: ["N-101"], set: { roomName: "", roomNumber: "", roomType: "", floorType: "", department: "", squareFeet: 0, fixtureCount: 0, priority: "1 | 2 | 3", cleanable: true } },
+    "room.tasks": { rooms: ["N-101"], set: ["High Dusting"], add: [], remove: [], auto: false },
+    "room.add": { roomNumber: "N-150", roomName: "", building: "", floor: "", department: "", roomType: "", floorType: "", squareFeet: 0, fixtureCount: 0 },
+    "room.copy": { room: "N-101", roomNumber: "N-151" },
+    "room.merge": { keep: "N-101", rooms: ["N-102", "N-103"] },
+    "history.undo": { id: "<an id from history>" }
   },
   notes: [
     "schedule.add leaves out a room another schedule already cleans, unless move:true (then it moves). It puts new rooms at the end, or after / before the room named.",
     "schedule.order puts the rooms listed first, in that order; rooms not listed keep their order after them. With after / before, the listed rooms go beside that room instead.",
     "schedule.set makes the schedule exactly these rooms in this order: others come off, missing ones go on.",
-    "room.set takes room, rooms, or where (the same filter as rooms). A room type must be one of roomtypes; a floor type one of: " + FLOOR_TYPES.join(" / ") + "."
+    "schedule.tasks says what THIS schedule does in a room it has: generalClean true/false, and tasks (the whole list) or add / remove. A task must be one the room has (room.tasks gives a room a task). Only one schedule does a room's General Clean: giving it here takes it from the other. A room not on the schedule yet is put on it for just what is named — that is how a second schedule helps in a room.",
+    "room.days puts a room (or, with task, one task in it) on the days named, on that schedule; auto:true hands the choice back to the app. It only applies to something not done every day the schedule runs — week lists them.",
+    "room.set takes room, rooms, or where (the same filter as rooms). A room type must be one of roomtypes; a floor type one of: " + FLOOR_TYPES.join(" / ") + ".",
+    "room.tasks changes the extra tasks a room needs (tasks lists them); auto:true puts back the ones its room type and floor give it. Schedules that have the room follow.",
+    "room.add makes a room with no shape on a floor map — the same as + Add Room. Rooms cannot be deleted from here.",
+    "room.merge joins rooms that touch on the same floor map into the one named in keep, as the Room List's merge does. It is slower than other commands.",
+    "duty.add / duty.count / duty.remove are a schedule's non-room work (Discharges, Cart Setup — tasks lists them under duties). History does not record duties: take one off with duty.remove.",
+    "history lists the saved changes, newest first. history.undo takes one back and must be sent on its own (reads may go with it).",
+    "sheet is one day's printed running order with clock times; leave day out for everything on one sheet.",
+    "Not here yet: Scope (rates, tasks, breaks, shift hours), floor-care / sanitation / policing schedules, floor plans, printing and file exports."
   ]
 };
 
@@ -158,6 +229,26 @@ function world(data: ClassicData, rules: Rules) {
       (!sched || (on ? on.has(sp.id) : coverageForSpace(data, sp.id).length === 0)));
   }
 
+  const one = <T extends { id: string; label: string }>(all: T[], ref: unknown, what: string, where: string): T => {
+    const raw = word(ref);
+    if (!raw) no(`${what} is missing`);
+    const hits = all.filter((t) => t.id === raw);
+    const found = hits.length ? hits : all.filter((t) => low(t.label) === raw.toLowerCase());
+    if (found.length === 1) return found[0];
+    return no(found.length ? `${found.length} ${what}s are called ${raw} — use the id (${found.map((t) => t.id).join(", ")})` : `"${raw}" is not ${what} (send {"do":"${where}"} for the list)`);
+  };
+  const task = (ref: unknown) => one(rules.tasks, ref, "a task", "tasks");
+  const duty = (ref: unknown) => one(rules.nonSpaceDefs, ref, "a duty", "tasks");
+  const taskName = (id: string) => rules.tasks.find((t) => t.id === id)?.label ?? id;
+  const shiftNames = () => [...new Set([...SHIFT_NAMES,
+    ...((data.v7 as { shifts?: { name?: unknown; active?: boolean }[] }).shifts ?? []).filter((x) => x.active !== false).map((x) => word(x.name)).filter(Boolean)])];
+  const dutiesOn = (s: ClassicSchedule) => (data.nonSpace ?? []).filter((t) => t.scheduleId === s.id);
+  /** what one schedule does in one room */
+  const does = (s: ClassicSchedule, sp: ClassicSpace) => {
+    const c = coverageForSpace(data, sp.id).find((x) => x.scheduleId === s.id);
+    return { generalClean: !!c?.primary, tasks: (c?.tasks ?? []).map(taskName) };
+  };
+
   const roomOut = (sp: ClassicSpace, full = true) => ({
     id: sp.id, number: word(sp.roomNumber), name: word(sp.roomName), type: word(sp.roomType),
     minutes: round1(Number(sp.estimatedCleaningMinutes) || 0),
@@ -169,21 +260,36 @@ function world(data: ClassicData, rules: Rules) {
       schedules: namesOn(sp)
     } : {})
   });
+  /** one room, with its tasks and who does each */
+  const roomFull = (sp: ClassicSpace) => {
+    const left = uncovered(data, rules, sp);
+    return {
+      ...roomOut(sp),
+      onFloorMap: Array.isArray(sp.visualPts) && sp.visualPts.length > 2,
+      tasks: requiredTasks(rules, sp).map(taskName),
+      doneBy: coverageForSpace(data, sp.id).map((c) => ({
+        schedule: schedName(schedules().find((s) => s.id === c.scheduleId)), generalClean: c.primary, tasks: c.tasks.map(taskName)
+      })),
+      nobodyDoes: { generalClean: left.baseUncovered, tasks: left.tasks.map(taskName) }
+    };
+  };
 
   function schedOut(s: ClassicSchedule) {
     const info = schedInfo(data, rules, s);
     const clock = paidClock(info.minutes, scheduleCapacity(data, rules, s));
     const week = planDays(data, rules, s);
     return {
-      id: s.id, name: schedName(s), shift: word(s.shift), worker: word(s.employee), kind: info.kind,
+      id: s.id, name: schedName(s), shift: word(s.shift), worker: word(s.employee), color: word(s.color), kind: info.kind,
       days: runningDays(s).map((d) => DAY_SHORT[d]),
+      ...(week?.canDiffer ? { weekendSame: week.weekendSame } : {}),
       rooms: info.members.length, where: info.where,
       hours: round1(clock.minutes / 60), of: round1(clock.of / 60), over: clock.minutes > clock.of,
       ...(week && !week.fixed ? { dayMinutes: Object.fromEntries(week.days.map((d) => [DAY_SHORT[d], Math.round(week.minutes[d])])) } : {}),
+      duties: dutiesOn(s).map((t) => ({ name: word(t.name), ...(Number(t.count) > 0 ? { count: Number(t.count) } : {}), minutes: Math.round(nonSpaceTaskMinutes(t)) })),
       note: word(s.notes)
     };
   }
-  return { spaces, schedules, room, rooms, schedule, matching, roomOut, schedOut, stale };
+  return { spaces, schedules, room, rooms, schedule, matching, roomOut, roomFull, schedOut, stale, task, duty, taskName, shiftNames, dutiesOn, does };
 }
 
 /** put `ids` (already on the schedule) beside `anchor`, or at the front / end */
@@ -202,7 +308,8 @@ function place(s: ClassicSchedule, ids: string[], where: { after?: string; befor
  * says, for every command, what it did or why it could not. When `ok` is false the copy must be
  * thrown away.
  */
-export function runConsole(data: ClassicData, rules: Rules, input: unknown, opts: { check?: boolean } = {}): ConsoleResult {
+export function runConsole(data: ClassicData, rules: Rules, input: unknown, opts: ConsoleOpts = {}): ConsoleResult {
+  const fx = opts.effects ?? noEffects();
   const out: ConsoleResult = { ok: true, changes: 0, saved: false, checkOnly: !!opts.check, results: [] };
   let cmds: Cmd[];
   try {
@@ -239,7 +346,7 @@ export function runConsole(data: ClassicData, rules: Rules, input: unknown, opts
         case "schedule": {
           const s = w.schedule(c.schedule);
           const members = (s.spaceOrder ?? []).map((id) => w.spaces().find((sp) => sp.id === id)).filter(Boolean) as ClassicSpace[];
-          step.data = { ...w.schedOut(s), roomList: members.map((sp, n) => ({ stop: n + 1, ...w.roomOut(sp, false), floor: word(sp.floor), department: word(sp.department) })) };
+          step.data = { ...w.schedOut(s), roomList: members.map((sp, n) => ({ stop: n + 1, ...w.roomOut(sp, false), floor: word(sp.floor), department: word(sp.department), ...w.does(s, sp) })) };
           break;
         }
         case "rooms": case "unassigned": {
@@ -250,8 +357,75 @@ export function runConsole(data: ClassicData, rules: Rules, input: unknown, opts
           step.data = { count: found.length, shown: Math.min(found.length, limit), rooms: found.slice(0, limit).map((sp) => w.roomOut(sp)) };
           break;
         }
-        case "room": step.data = w.roomOut(w.room(c.room, c)); break;
+        case "room": step.data = w.roomFull(w.room(c.room, c)); break;
         case "roomtypes": step.data = { roomTypes: rules.roomTypes.map((t) => t.label), floorTypes: FLOOR_TYPES }; break;
+        case "tasks": step.data = {
+          tasks: rules.tasks.map((t) => ({ id: t.id, name: t.label, floorCare: isFloorCareTask(rules, t.id) })),
+          duties: rules.nonSpaceDefs.map((d) => ({ id: d.id, name: d.label, minutesEach: nonSpaceOccurrenceMinutes(rules, d), when: d.position ?? "anytime" }))
+        }; break;
+        case "shifts": step.data = w.shiftNames().map((n) => {
+          const h = shiftFor(data, { shift: n } as ClassicSchedule);
+          return { name: n, starts: formatClock(h.start), ends: formatClock(h.end) };
+        }); break;
+        case "workers": step.data = (data.v7.employees ?? []).map((e) => ({ id: e.id, name: word(e.displayName), shift: word(e.shift) })); break;
+        case "history": {
+          const log = [...readLog(data.v7)].reverse();
+          const limit = Math.max(1, Number(c.limit) || 30);
+          step.data = {
+            count: log.length,
+            entries: log.slice(0, limit).map((e) => {
+              const h = headline(e), cant = cantUndo(e);
+              return { id: e.id, at: e.at, who: word(e.who), what: h.title, ...(h.sub ? { detail: h.sub } : {}), records: e.changes.length, canUndo: !cant, ...(cant ? { why: cant } : {}) };
+            })
+          };
+          break;
+        }
+        case "sheet": {
+          const s = w.schedule(c.schedule);
+          const day = c.day === undefined || word(c.day) === "" ? undefined : dayOf(c.day);
+          const runs = runningDays(s);
+          if (day !== undefined && !runs.length) no(`${schedName(s)} has no days picked, so it has one sheet — leave day out`);
+          if (day !== undefined && !runs.includes(day)) no(`${schedName(s)} does not run on ${DAY_SHORT[day]} (it runs ${runs.map((d) => DAY_SHORT[d]).join(" ")})`);
+          const doc = buildScheduleDoc(data, rules, s, day === undefined ? {} : { day });
+          step.data = {
+            schedule: schedName(s), ...(day !== undefined ? { day: DAY_SHORT[day] } : {}),
+            shift: doc.shift, starts: doc.shiftStart, ends: doc.shiftEnd, roomsEnd: doc.roomsEnd, dayEnd: doc.dayEnd,
+            stops: doc.timeline.map((t) =>
+              t.kind === "room" ? {
+                at: t.row.startTime, what: t.row.round ? "round stop" : "room", stop: t.row.order, id: t.row.spaceId,
+                number: t.row.roomNumber, name: t.row.roomName, type: t.row.roomType, tasks: t.row.tasks, minutes: round1(t.row.minutes)
+              }
+                : t.kind === "break" ? { at: t.brk.startTime, what: "break", name: t.brk.label, minutes: t.brk.minutes, unpaid: t.brk.unpaid }
+                  : t.kind === "duty" ? { at: t.duty.startTime, what: "duty", name: t.duty.name, minutes: round1(t.duty.minutes) }
+                    : { at: t.round.startTime, what: "round", name: t.round.label, minutes: round1(t.round.minutes) }),
+            anytimeDuties: doc.nonSpace.map((n) => ({ name: n.name, minutes: round1(n.minutes) })),
+            totals: {
+              rooms: doc.totals.rooms, roomMinutes: Math.round(doc.totals.roomMinutes), dutyMinutes: Math.round(doc.totals.nonSpaceMinutes),
+              breakMinutes: doc.totals.breakMinutes, paidMinutes: Math.round(doc.totals.paidMinutes), paidShiftMinutes: doc.totals.paidShiftMinutes,
+              over: doc.totals.overShift
+            }
+          };
+          break;
+        }
+        case "week": {
+          const s = w.schedule(c.schedule);
+          const plan = planDays(data, rules, s);
+          if (!plan) { step.data = { planned: false }; step.said = `${schedName(s)} has no days picked — every day is the same sheet`; break; }
+          const num = (id: string) => word(w.spaces().find((sp) => sp.id === id)?.roomNumber) || "id:" + id;
+          step.data = {
+            planned: true, days: plan.days.map((d) => DAY_SHORT[d]),
+            ...(plan.canDiffer ? { weekendSame: plan.weekendSame } : {}),
+            minutes: Object.fromEntries(plan.days.map((d) => [DAY_SHORT[d], Math.round(plan.minutes[d])])),
+            rooms: Object.fromEntries(plan.days.map((d) => [DAY_SHORT[d], plan.rooms[d]])),
+            // only what is NOT done every running day — everything else is on every sheet
+            canMove: plan.items.map((it) => ({
+              room: num(it.spaceId), ...(it.kind === "task" ? { task: it.what } : {}), howOften: it.freq,
+              days: it.days.map((d) => DAY_SHORT[d]), couldBe: it.cand.map((d) => DAY_SHORT[d]), pickedByHand: it.hand,
+              minutes: round1(it.minutes), ...(it.cadence ? { cadence: it.cadence } : {})
+            }))
+          };
+          break;
+        }
 
         case "schedule.create": {
           const nm = word(c.name) || no("the new schedule needs a name");
@@ -371,6 +545,237 @@ export function runConsole(data: ClassicData, rules: Rules, input: unknown, opts
           step.data = { added: r.added.length, moved, takenOff: off.length };
           if ((s.spaceOrder ?? []).join("|") !== before) { s.updatedAt = new Date().toISOString(); changed(`${schedName(s)}: ${picked.length} rooms, in the order given (${r.added.length} added, ${moved} moved, ${off.length} taken off)`); }
           else step.said = "already so";
+          break;
+        }
+        case "schedule.shift": {
+          const s = w.schedule(c.schedule);
+          const nm = w.shiftNames().find((n) => low(n) === low(c.shift)) ?? no(`"${word(c.shift)}" is not a shift (${w.shiftNames().join(" / ")})`);
+          if (word(s.shift) === nm) { step.said = "already so"; break; }
+          s.shift = nm; s.updatedAt = new Date().toISOString();
+          changed(`${schedName(s)} is on ${nm} — its hours and breaks follow`);
+          break;
+        }
+        case "schedule.worker": {
+          const s = w.schedule(c.schedule);
+          const raw = word(c.worker);
+          const all = data.v7.employees ?? [];
+          const hits = raw ? all.filter((e) => e.id === raw || low(e.displayName) === raw.toLowerCase()) : [];
+          if (raw && hits.length !== 1) no(hits.length ? `${hits.length} workers are called ${raw} — use the id (${hits.map((e) => e.id).join(", ")})` : `no worker is called ${raw} (send {"do":"workers"} for the list)`);
+          const id = raw ? hits[0].id : "", nm = raw ? word(hits[0].displayName) : "";
+          if (word(s.employeeId) === id && word(s.employee) === nm) { step.said = "already so"; break; }
+          s.employeeId = id; s.employee = nm; s.updatedAt = new Date().toISOString();
+          changed(nm ? `${schedName(s)} is ${nm}'s` : `${schedName(s)} has no worker named`);
+          break;
+        }
+        case "schedule.color": {
+          const s = w.schedule(c.schedule);
+          const col = low(c.color);
+          if (!isHexColor(col)) no('the color must be written like "#1f77b4"');
+          if (low(s.color) === col) { step.said = "already so"; break; }
+          const same = w.schedules().filter((x) => x.id !== s.id && low(x.color) === col).map((x) => schedName(x));
+          s.color = col; s.updatedAt = new Date().toISOString();
+          changed(`${schedName(s)} is ${col}` + (same.length ? ` — the same color as ${same.join(", ")}` : ""));
+          break;
+        }
+        case "schedule.weekend": {
+          const s = w.schedule(c.schedule);
+          if (typeof c.same !== "boolean") no("same must be true (Saturday and Sunday are like a weekday) or false (the app leaves off what is not needed at the weekend)");
+          const plan = planDays(data, rules, s);
+          if (!plan?.canDiffer) no(`${schedName(s)} does not run on both weekdays and a weekend day, so there is nothing to switch`);
+          if (setWeekendSame(data, rules, s.id, c.same as boolean)) changed(`${schedName(s)}: the weekend is ${c.same ? "the same as a weekday" : "its own, lighter day"}`);
+          else step.said = "already so";
+          break;
+        }
+        case "schedule.evenout": {
+          const s = w.schedule(c.schedule);
+          if (!planDays(data, rules, s)) no(`${schedName(s)} has no days picked — schedule.days first`);
+          if (evenOutDays(data, rules, s.id)) changed(`${schedName(s)}: days evened out (days picked by hand stayed)`);
+          else step.said = "already as even as the app makes it";
+          break;
+        }
+        case "schedule.tasks": {
+          const s = w.schedule(c.schedule);
+          if (s.routeOnly || s.floorCareId) no(`${schedName(s)} is a route / floor-care schedule — what it does is set on its own page`);
+          const picked = w.rooms(c.rooms ?? c.room, c);
+          if (!picked.length) no("no rooms were listed");
+          const ids = (v: unknown) => list(v).map((t) => w.task(t).id);
+          const whole = c.tasks !== undefined ? ids(c.tasks) : null, add = ids(c.add), off = new Set(ids(c.remove));
+          if (whole === null && !add.length && !off.size && c.generalClean === undefined) no("say what changes: generalClean, tasks, add or remove");
+          let n = 0;
+          // a room that is not on the schedule yet is put on it for just what is named here — a helper
+          const joined: string[] = [];
+          for (const sp of picked) {
+            if (!(s.spaceOrder ?? []).includes(sp.id)) joined.push(word(sp.roomNumber) || sp.id);
+            const num = word(sp.roomNumber) || sp.id;
+            const cur = coverageForSpace(data, sp.id).find((x) => x.scheduleId === s.id) ?? { primary: false, tasks: [] as string[] };
+            const primary = c.generalClean === undefined ? cur.primary : c.generalClean === true;
+            const has = new Set(requiredTasks(rules, sp));
+            const named = [...(whole ?? []), ...add].filter((t) => !has.has(t));
+            if (named.length) no(`room ${num} does not have ${named.map(w.taskName).join(", ")} (room.tasks gives a room a task)`);
+            const next = [...new Set([...(whole ?? cur.tasks), ...add])].filter((t) => !off.has(t));
+            if (!primary && !next.length) no(`that leaves ${schedName(s)} with nothing to do in room ${num} — schedule.remove takes a room off`);
+            if (primary === cur.primary && next.join("|") === cur.tasks.join("|")) continue;
+            setCoverage(data, sp.id, s.id, primary, next);
+            n++;
+          }
+          step.data = { rooms: picked.length, changed: n, ...(joined.length ? { putOn: joined } : {}) };
+          if (n) changed(`${schedName(s)}: what it does changed in ${n} room${n === 1 ? "" : "s"}` + (joined.length ? ` (${joined.length} put on it)` : "")); else step.said = "already so";
+          break;
+        }
+        case "room.days": {
+          const s = w.schedule(c.schedule);
+          const picked = w.rooms(c.rooms ?? c.room, c);
+          if (!picked.length) no("no rooms were listed");
+          const t = word(c.task) ? w.task(c.task) : null;
+          const auto = c.auto === true;
+          const days = auto ? [] : list(c.days).map(dayOf);
+          if (!auto && !days.length) no("name the days, or auto:true to let the app pick");
+          let n = 0;
+          for (const sp of picked) {
+            const num = word(sp.roomNumber) || sp.id;
+            const plan = planDays(data, rules, s) ?? no(`${schedName(s)} has no days picked — schedule.days first`);
+            const key = t ? `t:${sp.id}:${t.id}` : "r:" + sp.id;
+            const it = plan.items.find((x) => x.key === key)
+              ?? no(`${t ? t.label + " in room " + num : "room " + num} has no days to pick on ${schedName(s)}: it is done every day the schedule runs, or is not on it ({"do":"week"} lists what can be moved)`);
+            const bad = days.filter((d) => !it.cand.includes(d));
+            if (bad.length) no(`${t ? t.label + " in room " + num : "room " + num} cannot go on ${bad.map((d) => DAY_SHORT[d]).join(" ")} — it can be on ${it.cand.map((d) => DAY_SHORT[d]).join(" ")}`);
+            if (setItemDays(data, rules, s.id, key, auto ? null : days)) n++;
+          }
+          step.data = { rooms: picked.length, changed: n };
+          if (n) changed(`${schedName(s)}: ${n} ${t ? t.label + " task" : "room"}${n === 1 ? "" : "s"} ${auto ? "handed back to the app" : "put on " + days.map((d) => DAY_SHORT[d]).join(" ")}`);
+          else step.said = "already so";
+          break;
+        }
+        case "duty.add": case "duty.count": case "duty.remove": {
+          const s = w.schedule(c.schedule);
+          const def = w.duty(c.duty);
+          const rows = w.dutiesOn(s).filter((x) => x.defId === def.id || (!x.defId && low(x.name) === low(def.label)));
+          if (name === "duty.remove") {
+            if (!rows.length) no(`${def.label} is not on ${schedName(s)}`);
+            data.nonSpace = data.nonSpace.filter((x) => !rows.includes(x));
+            changed(`${def.label} taken off ${schedName(s)}`);
+            break;
+          }
+          const count = c.count === undefined && name === "duty.add" ? 1 : Number(c.count);
+          if (!Number.isInteger(count) || count < 1) no("count must be a whole number, 1 or more");
+          if (name === "duty.add") {
+            if (s.floorCareId) no(`${schedName(s)} is a floor-care schedule — duties are not added to those`);
+            if (rows.length) no(`${def.label} is already on ${schedName(s)} — duty.count changes how many`);
+            const per = nonSpaceOccurrenceMinutes(rules, def);
+            data.nonSpace.push({
+              id: "nst-" + Math.random().toString(36).slice(2, 9), name: def.label, defId: def.id, count, minutesPer: per,
+              hours: Math.round((count * per) / 60 * 100) / 100, scheduleId: s.id, roomIds: []
+            });
+            changed(`${def.label} × ${count} added to ${schedName(s)} (${Math.round(count * per)} min)`);
+            break;
+          }
+          const row = rows[0] ?? no(`${def.label} is not on ${schedName(s)} — duty.add puts it on`);
+          if (!(Number(row.count) > 0 && Number(row.minutesPer) > 0)) no(`${def.label} on ${schedName(s)} is a fixed block of hours, not a count`);
+          if (Number(row.count) === count) { step.said = "already so"; break; }
+          row.count = count;
+          row.hours = Math.round((count * (row.minutesPer ?? 0)) / 60 * 100) / 100;
+          changed(`${def.label} on ${schedName(s)} is × ${count}`);
+          break;
+        }
+        case "room.tasks": {
+          const targets = c.where !== undefined ? w.matching(c.where) : w.rooms(c.rooms ?? c.room, c);
+          if (!targets.length) no("no room fits");
+          const ids = (v: unknown) => list(v).map((t) => w.task(t).id);
+          const auto = c.auto === true;
+          const whole = c.set !== undefined ? ids(c.set) : null, add = ids(c.add), off = new Set(ids(c.remove));
+          if (!auto && whole === null && !add.length && !off.size) no("say what changes: set, add, remove, or auto:true");
+          let n = 0;
+          const inClean: string[] = [];
+          for (const sp of targets) {
+            const cur = rawSpaceTasks(rules, sp);
+            // a task the room type's General Clean already covers is never an extra
+            const included = new Set(includedTasksFor(rules, typeIdFromLabel(rules, sp.roomType ?? "")));
+            const asked = [...new Set([...(auto ? autoTasksForSpace(rules, sp) : whole ?? cur), ...add])].filter((t) => !off.has(t));
+            const next = asked.filter((t) => !included.has(t) || cur.includes(t));
+            for (const t of asked) if (!next.includes(t)) inClean.push(`${word(sp.roomNumber) || sp.id}: ${w.taskName(t)}`);
+            if (next.join("|") === cur.join("|") && Array.isArray(sp.spaceTasks)) continue;
+            applyRoomPatch(data, rules, sp.id, { spaceTasks: next });
+            n++;
+          }
+          step.data = { rooms: targets.length, changed: n, ...(inClean.length ? { alreadyPartOfGeneralClean: inClean.slice(0, 50) } : {}) };
+          if (n) changed(`tasks changed on ${n} room${n === 1 ? "" : "s"}`); else step.said = inClean.length ? "nothing changed — see alreadyPartOfGeneralClean" : "already so";
+          break;
+        }
+        case "room.add": {
+          const number = word(c.roomNumber), nm = word(c.roomName);
+          if (!number && !nm) no("the new room needs a roomNumber or a roomName");
+          let type = "";
+          if (word(c.roomType)) {
+            const rt = rules.roomTypes.find((t) => t.id === typeIdFromLabelStrict(rules, word(c.roomType)));
+            type = rt ? rt.label : no(`"${word(c.roomType)}" is not a room type (send {"do":"roomtypes"} for the list)`);
+          }
+          const floorType = word(c.floorType) ? FLOOR_TYPES.find((f) => low(f) === low(c.floorType)) ?? no(`"${word(c.floorType)}" is not a floor type (${FLOOR_TYPES.join(" / ")})`) : "";
+          const amount = (k: "squareFeet" | "fixtureCount") => {
+            if (c[k] === undefined || word(c[k]) === "") return 0;
+            const n = Number(c[k]);
+            return Number.isFinite(n) && n >= 0 ? n : no(`${k} must be a number, 0 or more`);
+          };
+          const building = word(c.building), floor = word(c.floor);
+          if (number && w.spaces().some((sp) => low(sp.roomNumber) === number.toLowerCase() && low(sp.building) === building.toLowerCase() && low(sp.floor) === floor.toLowerCase())) {
+            no(`a room numbered ${number} is already there (${[building, floor && "floor " + floor].filter(Boolean).join(", ") || "no building"}) — room.set changes it`);
+          }
+          const sp = {
+            id: "sp-" + Math.random().toString(36).slice(2, 9),
+            roomNumber: number, roomName: nm, building, floor, department: word(c.department),
+            roomType: type, floorType, squareFeet: amount("squareFeet"), fixtureCount: amount("fixtureCount"),
+            spaceTasks: [] as string[], updatedAt: new Date().toISOString()
+          } as ClassicSpace;
+          if (type) sp.spaceTasks = autoTasksForSpace(rules, sp);
+          syncSpaceMinutes(sp, rules);
+          (data.v7.spaces ?? (data.v7.spaces = [])).push(sp);
+          refreshScheduleCoverage(data, rules, [sp.id]);
+          step.data = { id: sp.id, minutes: round1(Number(sp.estimatedCleaningMinutes) || 0) };
+          changed(`room ${number || nm} added (it has no shape on a floor map)`);
+          break;
+        }
+        case "room.copy": {
+          const src = w.room(c.room, c);
+          const number = word(c.roomNumber);
+          if (number && w.spaces().some((sp) => low(sp.roomNumber) === number.toLowerCase() && low(sp.building) === low(src.building) && low(sp.floor) === low(src.floor))) {
+            no(`a room numbered ${number} is already on that floor`);
+          }
+          const copy = duplicateSpace(data, src.id) ?? no("that room is gone");
+          if (number) copy.roomNumber = number;
+          step.data = { id: copy.id, roomNumber: word(copy.roomNumber) };
+          changed(`room ${word(src.roomNumber) || src.id} copied as ${word(copy.roomNumber)} (on no schedule, no shape on a floor map)`);
+          break;
+        }
+        case "room.merge": {
+          const keep = w.room(c.keep, c);
+          const others = w.rooms(c.rooms, c).filter((sp) => sp.id !== keep.id);
+          if (!others.length) no("list the rooms that go into it");
+          if (!opts.side) no("rooms cannot be merged from here");
+          const side = fx.side ?? opts.side!();
+          const res = mergeFromList({ data, routes: side.routes, floorCare: side.floorCare, sets: side.sets }, keep.id, others.map((sp) => sp.id), rules);
+          if (!res.ok) { no(res.reason); break; }
+          // the merge was made on a copy of everything: take the copy in, keeping the object the save knows
+          const v7 = data.v7 as Record<string, unknown>;
+          for (const k of Object.keys(v7)) delete v7[k];
+          Object.assign(v7, res.stores.data.v7);
+          data.plans = res.stores.data.plans;
+          data.nonSpace = res.stores.data.nonSpace;
+          fx.side = { routes: res.stores.routes, floorCare: res.stores.floorCare, sets: res.stores.sets };
+          fx.plans ||= res.plansChanged; fx.routes ||= res.routesChanged; fx.floorCare ||= res.floorCareChanged;
+          for (const set of res.setsChanged) fx.sets = [...fx.sets.filter((x) => String(x.id) !== String(set.id)), set];
+          step.data = { id: res.keep.id, squareFeet: Math.round(Number(res.keep.squareFeet) || 0), merged: res.merged.map((sp) => word(sp.roomNumber) || sp.id) };
+          changed(`${res.merged.length} room${res.merged.length === 1 ? "" : "s"} merged into ${word(res.keep.roomNumber) || res.keep.id} — one room now, ${Math.round(Number(res.keep.squareFeet) || 0).toLocaleString()} sq ft`);
+          break;
+        }
+        case "history.undo": {
+          if (cmds.some((x, j) => j !== i && !READS.has(word(x && typeof x === "object" ? x.do : "")))) no("history.undo goes on its own — send it in a list with nothing else that changes things");
+          const id = word(c.id) || no("the id is missing (send {\"do\":\"history\"} for the list)");
+          const e = readLog(data.v7).find((x) => x.id === id) ?? no(`no saved change has the id ${id}`);
+          const cant = cantUndo(e);
+          if (cant) no(`${cant}: ${headline(e).title}`);
+          const said = undoWords(undoEntry(data, e, rules));
+          if (!said.ok) no(said.text);
+          fx.undo = { id: e.id, note: `Undid: ${headline(e).title}`, rooms: e.changes.filter((x) => x.k === "room").map((x) => x.id) };
+          changed(said.text);
           break;
         }
         case "room.set": {
