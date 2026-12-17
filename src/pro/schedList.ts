@@ -2,7 +2,7 @@
 // once and I have to scroll for like ever. I'd like a filter option too"). Each schedule is a
 // short row until it is opened; this file is what the tab finds, filters and sorts by.
 // Pure. schedList.test.ts.
-import { scheduleMinutes, spaceIn, type ClassicData, type ClassicSchedule, type ClassicSpace } from "./classicStore";
+import { scheduleMinutes, schedName, spaceIn, type ClassicData, type ClassicSchedule, type ClassicSpace } from "./classicStore";
 import { planDays, busiestDay } from "./dayPlan";
 import { scheduleCapacity } from "./scheduleDoc";
 import type { Rules } from "./rules";
@@ -40,7 +40,7 @@ export interface SchedInfo {
   /** minutes it has for rooms: the paid shift less its breaks */
   target: number;
   over: boolean;
-  /** lower-case words a search looks through: its number, name, shift, worker and note */
+  /** lower-case words a search looks through: its name, shift, worker and note */
   head: string;
 }
 
@@ -70,7 +70,7 @@ export function schedInfo(data: ClassicData, rules: Rules, s: ClassicSchedule): 
   return {
     id: s.id, kind: scheduleKind(s), members, buildings, floors, where,
     minutes, busyDay: busy ? busy.day : null, target, over: minutes > target,
-    head: [s.num, s.name, s.shift, s.employee || "unassigned", s.notes].map(low).join(" ")
+    head: [schedName(s), s.shift, s.employee || "unassigned", s.notes].map(low).join(" ")
   };
 }
 
@@ -93,7 +93,7 @@ export const SCHED_SHOWS: { id: SchedShow; label: string }[] = [
   { id: "noworker", label: "No worker yet" }
 ];
 export const SCHED_SORTS: { id: SchedSort; label: string }[] = [
-  { id: "num", label: "Schedule number" },
+  { id: "num", label: "Order they were made" },
   { id: "name", label: "Name, A to Z" },
   { id: "full", label: "Fullest first" },
   { id: "light", label: "Lightest first" },
@@ -133,11 +133,16 @@ export function matchesSchedFilter(s: ClassicSchedule, info: SchedInfo, f: Sched
 /** how full a schedule is, 0…: its minutes against the minutes it has */
 const fullness = (i: SchedInfo) => (i.target > 0 ? i.minutes / i.target : i.minutes > 0 ? Infinity : 0);
 
-/** the schedules that pass, in the order asked for (schedule-number order = the order they are kept in) */
+/** the schedules that pass, in the order asked for ("num" = the order they were made, which is the order they are kept in) */
 export function listSchedules(schedules: ClassicSchedule[], infos: Map<string, SchedInfo>, f: SchedFilter): ClassicSchedule[] {
   const kept = schedules.filter((s) => { const i = infos.get(s.id); return i ? matchesSchedFilter(s, i, f) : false; });
+  // a search lists the schedules it found by their OWN words first, then the ones found by a room they hold
+  // (type "205": schedule 205 comes before the schedules that clean a room 1205)
+  const words = low(f.q).split(/\s+/).filter(Boolean);
+  const own = (s: ClassicSchedule) => words.every((w) => infos.get(s.id)!.head.includes(w));
+  const ownFirst = (list: ClassicSchedule[]) => (words.length ? [...list.filter(own), ...list.filter((s) => !own(s))] : list);
   const by = f.sort ?? "num";
-  if (by === "num") return kept;
+  if (by === "num") return ownFirst(kept);
   const at = new Map(kept.map((s, i) => [s.id, i]));
   const info = (s: ClassicSchedule) => infos.get(s.id)!;
   const cmp: Record<Exclude<SchedSort, "num">, (a: ClassicSchedule, b: ClassicSchedule) => number> = {
@@ -146,7 +151,7 @@ export function listSchedules(schedules: ClassicSchedule[], infos: Map<string, S
     light: (a, b) => fullness(info(a)) - fullness(info(b)),
     rooms: (a, b) => info(b).members.length - info(a).members.length
   };
-  return [...kept].sort((a, b) => cmp[by](a, b) || at.get(a.id)! - at.get(b.id)!);
+  return ownFirst([...kept].sort((a, b) => cmp[by](a, b) || at.get(a.id)! - at.get(b.id)!));
 }
 
 /** what the pickers offer: the shifts, buildings, floors and kinds the schedules actually have */

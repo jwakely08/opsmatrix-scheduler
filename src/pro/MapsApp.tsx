@@ -13,7 +13,8 @@ import {
   spaceIncomplete, notCleaned, applyRoomPatch, retypeUtilityClosets, FLOOR_TYPES, rectifyForDisplay, pathFrom, centroidOf, boundsOf, pointIn,
   moveInSchedule, spacePriority, PRIORITIES, PRIORITY_WORD, nonSpaceTaskMinutes, stripIncludedTasks, renameRoomTypes,
   refreshScheduleCoverage, adoptRenamedTypes, preloadShifts, setScheduleNote, draftOf, sealDraft, CLOSET_FIX, utilityClosetTypeId, elevatorLobbyDue, retypeElevatorLobbies,
-  type ClassicData, type ClassicSpace, type ClassicSchedule, type NonSpaceTask
+  type ClassicData, type ClassicSpace, type ClassicSchedule, type NonSpaceTask,
+  schedName
 } from "./classicStore";
 import {
   deptColorMap, colorForDept, assignDepartment, departmentsOf, departmentOutlineRunsKept, DEPT_PALETTE
@@ -904,7 +905,7 @@ export function MapsApp() {
           )}
           {tab === "map" && <>
             <Sel label="Schedule" v={filters.schedule ?? ""} on={(v) => setFilters({ ...filters, schedule: v })}
-              opts={schedules.map((s) => [s.id, `${s.num ?? ""} ${s.name ?? ""}`.trim()])} />
+              opts={schedules.map((s) => [s.id, schedName(s)])} />
             <Sel label="Coverage" v={filters.coverage ?? ""} on={(v) => setFilters({ ...filters, coverage: v })}
               opts={[["unscheduled", "Unscheduled rooms"], ["untasked", "Has unscheduled tasks"], ["complete", "Fully scheduled"]]} />
             <Sel label="Shift" v={filters.shift ?? ""} on={(v) => setFilters({ ...filters, shift: v })}
@@ -1029,7 +1030,7 @@ export function MapsApp() {
             const liveTarget = liveCap.workMinutes;
             return (
               <span className="linkhint schedlive">
-                ✏ Editing <b style={{ color: String(schedSelected.color) }}>{schedSelected.num} {schedSelected.name}</b> —
+                ✏ Editing <b style={{ color: String(schedSelected.color) }}>{schedName(schedSelected)}</b> —
                 {schedBoxable && dragSelect
                   ? " tap a room to add/remove it, or drag across several to add them · two fingers move the map"
                   : " click rooms to add/remove"} · other schedules show lighter in their colors
@@ -1173,7 +1174,7 @@ export function MapsApp() {
               const cov = coverageForSpace(data, sp.id);
               const mine = cov.find((c) => c.primary) ?? cov[0];
               const sc = mine ? schedules.find((x) => x.id === mine.scheduleId) : undefined;
-              return sc ? [sc.num, sc.name].filter(Boolean).join(" ") : "—";
+              return sc ? schedName(sc) : "—";
             } : undefined}
             fillFor={(sp) => {
               if (tab === "spaces") {
@@ -1329,7 +1330,7 @@ export function MapsApp() {
                   <span key={s.id} className={"lgrow" + (schedSel === s.id ? " on" : "")}
                     onClick={() => setSchedSel(schedSel === s.id ? null : s.id)}>
                     <i style={{ background: String(s.color) || GRAY }} />
-                    {s.num} {s.name}
+                    {schedName(s)}
                     {/* planned by day: its fullest day — the same number as its card and the strip above */}
                     <em>{(() => { const w = planDays(data, rules, s); return w ? busiestDay(w).minutes : Math.round(scheduleMinutes(data, rules, s)); })()}m</em>
                   </span>
@@ -1536,7 +1537,7 @@ function PrintPreview({ data, rules, scheduleId, onClose, proprietary, onProprie
     setPdfBusy(true); setPdfMsg("Making the PDF…"); setPdf(null);
     try {
       const blob = await pagesToPdf(pages);
-      setPdf({ blob, name: `Schedule ${doc.num} ${doc.name}${shown ? ` — ${shown.length === 1 ? DAY_NAME[shown[0]] : daysWords(shown)}` : ""}.pdf`.replace(/[\\/?*[\]:]/g, " ") });
+      setPdf({ blob, name: `Schedule ${schedName(doc)}${shown ? ` — ${shown.length === 1 ? DAY_NAME[shown[0]] : daysWords(shown)}` : ""}.pdf`.replace(/[\\/?*[\]:]/g, " ") });
       setPdfMsg(sharing ? "PDF ready — tap again to print it or save it" : "PDF ready");
     } catch (e) {
       setPdfMsg("The PDF hit a snag: " + (e as Error).message);
@@ -1577,7 +1578,7 @@ function PrintPreview({ data, rules, scheduleId, onClose, proprietary, onProprie
     <div className="printwrap">
       <div className="printbar noprint">
         <button className="pbtn ghost" onClick={onClose}>← Back</button>
-        <h2>Schedule #{doc.num} · {doc.name}</h2>
+        <h2>{schedName(doc)}</h2>
         <span className="hint">
           {stack && shown && shown.length > 1
             ? `This is exactly what prints: a sheet for each of the ${shown.length} days, then your area on the floor plan.`
@@ -1900,7 +1901,7 @@ function ScheduleRoomSidebar({ space, data, rules, schedules, onClose, onEditSpa
           return (
             <div key={c.scheduleId} className="covrow" style={{ borderLeftColor: String(sched.color) }}>
               <div className="covhead">
-                <b>🧽 {sched.num} · {sched.name}</b>
+                <b>🧽 {schedName(sched)}</b>
                 <em>{sched.employee || sched.shift} · {mins}m</em>
               </div>
               <div className="ptasks">
@@ -1913,7 +1914,7 @@ function ScheduleRoomSidebar({ space, data, rules, schedules, onClose, onEditSpa
         return (
           <div key={c.scheduleId} className="covrow" style={{ borderLeftColor: String(sched.color) }}>
             <div className="covhead">
-              <b>{sched.num} · {sched.name}</b>
+              <b>{schedName(sched)}</b>
               <em>{sched.employee || sched.shift} · {mins}m</em>
               <button className="pbtn ghost small" onClick={() =>
                 commit((d) => setCoverage(d, space.id, c.scheduleId, false, []))
@@ -1995,7 +1996,7 @@ function AddToScheduleBlock({ space, rules, schedules, cov, req, commit, addOpen
             <button key={s.id} className="addrow" style={{ borderLeftColor: String(s.color) }}
               onClick={() => addTo(s.id)}>
               <i style={{ background: String(s.color) }} />
-              <b>{s.num} · {s.name}</b>
+              <b>{schedName(s)}</b>
               <em>{s.shift} · {s.employee || "unassigned"}</em>
             </button>
           ))}
@@ -2298,7 +2299,7 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
     const bs = (rules.breakSchedules ?? []).find((b) => b.id === s.breakScheduleId);
     const orgName = String(((data.v7.settings ?? {}) as Record<string, unknown>).orgName ?? "").trim();
     return {
-      scheduleName: [s.num, s.name].filter(Boolean).join(" · "),
+      scheduleName: schedName(s),
       // no product name on a client's sheet (Josh, 2026-11-02): with no organization name saved, the
       // template's own text stands
       orgName,
@@ -2322,7 +2323,7 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
       const ws = XLSX.utils.aoa_to_sheet(rows);
       ws["!cols"] = rows[0].map((_, i) => ({ wch: Math.min(60, Math.max(8, ...rows.map((r) => String(r[i] ?? "").length)) + 2) }));
       XLSX.utils.book_append_sheet(wb, ws, "Schedule");
-      const name = `${[s.num, s.name].filter(Boolean).join(" ")} — client schedule.xlsx`.replace(/[\\/?*[\]:]/g, " ");
+      const name = `${schedName(s)} — client schedule.xlsx`.replace(/[\\/?*[\]:]/g, " ");
       XLSX.writeFile(wb, name);
     } catch (e) {
       alert("The client schedule export hit a snag: " + (e as Error).message);
@@ -2385,7 +2386,7 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
       {schedules.length > 0 && (
         <div className="schedfilter">
           <input type="search" className="schedsearch" aria-label="Find a schedule"
-            placeholder="Find a schedule — its name, number, worker, or a room it has"
+            placeholder="Find a schedule — its name, worker, or a room it has"
             value={filter.q ?? ""} onChange={(e) => patch({ q: e.target.value })} />
           {choices.shifts.length > 1 && (
             <label className="psel"><span>Shift</span>
@@ -2473,7 +2474,7 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
         return (
           <div key={s.id} className={"schedcard" + (open ? " open" : "")} style={{ borderLeftColor: String(s.color) }}>
             <div className="schedhead" role="button" tabIndex={0} aria-expanded={open}
-              aria-label={`${s.num} ${s.name} — ${open ? "close" : "open"}`}
+              aria-label={`${schedName(s)} — ${open ? "close" : "open"}`}
               onClick={() => toggle(s.id)}
               onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(s.id); } }}>
               <button className="colordot big" style={{ background: String(s.color) }}
@@ -2481,7 +2482,7 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
                 onClick={(e) => { e.stopPropagation(); setPickFor(pickFor === s.id ? null : s.id); }} />
               {String(s.notes ?? "").trim() && <NoteBang label="This schedule has a note" />}
               <span className="schedtitle">
-                <b>{s.num} · {s.name}</b>
+                <b>{schedName(s)}</b>
                 <small>
                   {s.shift} · {s.employee || "unassigned"} · {members.length} room{members.length === 1 ? "" : "s"}
                   {info.where ? ` · ${info.where}` : ""}
@@ -2696,7 +2697,7 @@ function SchedColorPicker({ value, schedules, onPick }: {
   const cur = String(value ?? "").trim().toLowerCase();
   const [own, setOwn] = useState(isHexColor(cur) ? cur : SCHED_COLORS[0]);
   const takenBy = (c: string) => schedules.filter((x) => String(x.color ?? "").trim().toLowerCase() === c)
-    .map((x) => [x.num, x.name].filter(Boolean).join(" "));
+    .map((x) => schedName(x));
   const anyTaken = SCHED_COLORS.some((c) => takenBy(c).length);
   return (
     <div className="colorpick" onClick={(e) => e.stopPropagation()}>
@@ -2832,7 +2833,7 @@ function RoomsScheduleTab({ data, rules, schedules, commit, onNewSchedule }: {
                       return (
                         <span key={c.scheduleId} className="covchip" style={{ borderColor: String(s.color) }}>
                           <i style={{ background: String(s.color) }} />
-                          {s.num} {s.name}
+                          {schedName(s)}
                           <button title="Take this room off the schedule"
                             onClick={() => commit((d) => setCoverage(d, sp.id, c.scheduleId, false, []))}>✕</button>
                         </span>
@@ -2843,7 +2844,7 @@ function RoomsScheduleTab({ data, rules, schedules, commit, onNewSchedule }: {
                     {available.length > 0 && (
                       <select value="" onChange={(e) => { if (e.target.value) addTo(sp, e.target.value); }}>
                         <option value="">＋ Add to…</option>
-                        {available.map((s) => <option key={s.id} value={s.id}>{s.num} · {s.name} ({s.shift})</option>)}
+                        {available.map((s) => <option key={s.id} value={s.id}>{schedName(s)} ({s.shift})</option>)}
                       </select>
                     )}
                   </td>
@@ -2931,7 +2932,7 @@ function SchedNote({ sched, commit }: {
   const [open, setOpen] = useState(false);
   // another tablet changed it, or it was cleared: show what is saved now
   useEffect(() => { setText(saved); }, [saved]);
-  const name = `${sched.num ?? ""} · ${sched.name ?? ""}`.trim();
+  const name = schedName(sched);
   const write = (v: string) => commit((d) => setScheduleNote(d, String(sched.id), v),
     v.trim() ? `Wrote a note on schedule ${name}` : `Cleared the note on schedule ${name}`);
   if (!saved && !open) {
