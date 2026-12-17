@@ -166,3 +166,27 @@ export function schedFilterChoices(schedules: ClassicSchedule[], infos: Map<stri
   const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
   return { shifts: shifts.sort(natural), buildings: buildings.sort(natural), floors: floors.sort(natural), kinds };
 }
+
+// ── THE HOURS ON A SCHEDULE'S ROW (Josh, 2026-12-17: "I just want the totals to match actual hours
+// for the schedule… that's eight hours of work, they add the half an hour for lunch… the paid break
+// can be included in the calculations because that's paid"). The hours are the PAID clock: room
+// work + the paid breaks, out of the paid hours of the shift. The unpaid lunch is in neither number
+// (it makes the shift 7:00–3:30, it is not part of the eight hours). So "446m of 460m" and
+// "7.8h of 8h" always say the same thing, and go red together. Before this the hours also added
+// the unpaid lunch and were judged against 8 — every schedule read about half an hour heavy.
+
+/** what the hours bar shows for `workMinutes` of room work: paid minutes used, out of the shift's paid minutes */
+export function paidClock(workMinutes: number, cap: { paidMinutes: number; paidBreakMinutes: number }): { minutes: number; of: number } {
+  return { minutes: Math.max(0, workMinutes) + cap.paidBreakMinutes, of: cap.paidMinutes };
+}
+
+/**
+ * The bar's color. Judged against `of` (a schedule's paid minutes): "over" only when it really is
+ * over, "full" within the last half hour, "filling" below that. Without `of`: the plain 8-hour bar
+ * (Floor Care, Sanitation, Policing) with its old six minutes of grace.
+ */
+export function hoursTone(minutes: number, of?: number): "filling" | "full" | "over" {
+  if (of && of > 0) return minutes > of ? "over" : minutes >= of - 30 ? "full" : "filling";
+  const hours = minutes / 60;
+  return hours > 8.1 ? "over" : hours >= 7.5 ? "full" : "filling";
+}

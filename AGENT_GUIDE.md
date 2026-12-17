@@ -560,6 +560,12 @@ Lists every room with work nobody is scheduled to do (rooms EVS does not clean a
 
 **Every schedule is one short row.** The row reads: color dot · number · name, then "shift · worker · how many rooms · where its rooms are" (building and floors), `Xm of Ym`, a bar, hours, and **▸**. **Tap the row to open it** (▾) — everything below in this section is INSIDE an opened row. Tap the row again to close it. The app remembers which rows are open. If only one schedule is listed, it is shown open.
 
+**Reading a row's two numbers — they always agree.**
+- **`446m of 460m`** — minutes of room work (on the fullest day, when days are picked) out of the minutes the schedule has for rooms: the shift less every break. Example: 7:00 AM–3:30 PM is 510 min; less a 30-minute unpaid lunch and a 20-minute paid break = 460.
+- **`7.8h of 8h`** — the same thing on the PAID clock: room work **plus the paid breaks**, out of the paid hours of the shift. The unpaid lunch is in neither number. 446 + 20 = 466 min = 7.8h of 8h.
+- Both turn **red at the same moment**: when the room work is over its minutes. Green = within the last half hour of full. Yellow = more than half an hour of room left.
+- Do **not** add breaks or lunch on top of either number yourself — they are already accounted for. A schedule is over only when it is red.
+
 **The bar above the list** narrows it:
 
 - **Find a schedule** — type part of its number, name, shift, worker or note — **or a room number / room name it holds**. A schedule found by a room says so ("has 1301 Exam Room").
