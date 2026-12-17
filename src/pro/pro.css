@@ -2079,3 +2079,20 @@ input[type="checkbox"], input[type="radio"] {
 }
 .cvrow.miss select { border-color: #f59e0b; }
 .cvrow.guess select { border-color: rgba(251,191,36,.55); }
+
+/* ── THE AGENT CONSOLE (agentConsole.ts) ── */
+.agentconsole { max-width: 1100px; margin: 0 auto; padding: 8px 18px 40px; display: flex; flex-direction: column; gap: 10px; }
+.agentconsole .ac-lead { margin: 0; font-size: 15px; line-height: 1.5; color: var(--ink-2, #c9d4e4); }
+.agentconsole .ac-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.agentconsole .ac-label { font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3, #8fa0b8); margin-right: auto; }
+.agentconsole textarea {
+  width: 100%; box-sizing: border-box; resize: vertical; padding: 12px 14px; border-radius: 12px;
+  font: 13.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 2; white-space: pre;
+  color: #e8f0fb; background: rgba(6, 12, 24, .72); border: 1px solid rgba(120, 160, 220, .28);
+}
+.agentconsole textarea:focus { outline: 2px solid rgba(90, 170, 255, .6); outline-offset: 1px; }
+.agentconsole .ac-out { background: rgba(6, 12, 24, .5); }
+.agentconsole .ac-line { padding: 9px 12px; border-radius: 10px; font-size: 15px; font-weight: 600; }
+.agentconsole .ac-line.ok { background: rgba(46, 160, 90, .18); color: #9be8b8; }
+.agentconsole .ac-line.check { background: rgba(90, 150, 255, .16); color: #bcd4ff; }
+.agentconsole .ac-line.bad { background: rgba(220, 70, 70, .18); color: #ffb4b4; }

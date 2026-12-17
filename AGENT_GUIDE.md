@@ -132,6 +132,50 @@ Tap the pill to see who is signed in and as what, "Last in step with your organi
 - Floor maps, Scope and the Calibration Editor's drawings travel only from an Admin device. When a Scheduler merges rooms, the rooms travel and every device redraws its own floor map to match.
 - **The other person's changes never restart your page** (since 2026-12-16). They appear where you are: the room you have open stays open, the map stays at its zoom, what you are typing stays in its box, a list stays where you scrolled it. This holds for everything that syncs — rooms, schedules, duties, floor-care schedules, routes, floor plans, Scope. The one exception is the two classic pages (**Max Team**, **Admin Settings**): they still reload to take changes in, and come back to the same page.
 
+### 3.6 The Agent Console — many changes in one go, no clicking
+
+**Use this instead of clicking whenever you are building, reordering or checking schedules, or changing room details on more than a room or two.** It is the same data and the same rules as the screens — the minutes, the duties and the days follow exactly as they do after a tap — sent as one list.
+
+- **Where:** the left menu → **Agent Console** (address `maps.html#console`). Admin and Scheduler logins have it; a view-only login does not.
+- **How:** put a JSON list of commands in the **Commands** box (`textarea.ac-in`), press **▶ Run** (`button.ac-run`), read the **Answer** box (`textarea.ac-out`). **Check only — don't save** (`button.ac-check`) works everything out and saves nothing. **Show every command** prints the full list with examples.
+- **If you can run script in the page**, skip the box: on ANY hub page `window.opsmatrix.run(commands)` returns the same answer as an object; `window.opsmatrix.check(commands)` is check-only; `window.opsmatrix.help()` is the command list.
+- **All or nothing.** If one command in a list cannot be done, NONE of the list is saved; the answer's `error` names the command and the reason, and the commands after it are marked "not run". Fix it and send the whole list again.
+- **One History entry per saved list** ("Agent console: N changes"). One ↶ Undo on the History page takes the whole list back. Send related changes as ONE list for that reason.
+- **Nothing is guessed.** A room is named by its room number; when a number is used in more than one building or floor the command is refused and the answer lists each one with its id — add `"building"` / `"floor"` to the command, or name the room as `"id:<room id>"`. A schedule is named by its name (or id).
+- **The answer:** `{ ok, saved, checkOnly, changes, results: [ { n, do, ok, said, data, error } ] }`. `saved: true` means it is on the device and syncing; `changes` counts the commands that changed something ("already so" does not count).
+
+**Reading** (never changes anything):
+
+| Command | What comes back |
+|---|---|
+| `{"do":"summary"}` | number of rooms, schedules, cleaned rooms, cleaned rooms on no schedule |
+| `{"do":"schedules"}` | every schedule: `name`, `id`, `shift`, `worker`, `days`, `rooms`, `where`, `hours` **of** `of` (the paid clock, same as the Schedules tab), `over`, `dayMinutes` per day when planned by day, `note` |
+| `{"do":"schedule","schedule":"102"}` | the same, plus `roomList`: its rooms IN ORDER (`stop`, `number`, `name`, `type`, `minutes`, `floor`, `department`, `id`) |
+| `{"do":"rooms","where":{…},"limit":500}` | rooms matching a filter. `where` takes any of `building`, `floor`, `department`, `type`, `floorType`, `schedule` (a schedule's name, or `"none"`), `search` |
+| `{"do":"unassigned","where":{"floor":"3"}}` | rooms EVS cleans that are on no schedule |
+| `{"do":"room","room":"N-101"}` | one room, every detail, and the schedules it is on |
+| `{"do":"roomtypes"}` | the room types and floor types that `room.set` accepts |
+
+**Changing:**
+
+| Command | What it does |
+|---|---|
+| `{"do":"schedule.create","name":"118","shift":"1st Shift","days":["Mon","Tue","Wed","Thu","Fri"],"rooms":["N-101","N-102"]}` | a new schedule (rooms and days optional) |
+| `{"do":"schedule.rename","schedule":"118","name":"118 East"}` | |
+| `{"do":"schedule.delete","schedule":"118"}` | its rooms are on no schedule afterwards |
+| `{"do":"schedule.days","schedule":"102","days":["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]}` | the days it runs |
+| `{"do":"schedule.note","schedule":"102","text":"…"}` | the schedule's note (empty text clears it) |
+| `{"do":"schedule.add","schedule":"102","rooms":["N-101"],"after":"N-100"}` | puts rooms on. At the end, or `after` / `before` a room, or `"first":true`. A room another schedule already cleans is LEFT OUT and listed in `leftOut` — add `"move":true` to move it |
+| `{"do":"schedule.move","rooms":["N-101"],"to":"103","after":"N-200"}` | moves rooms onto a schedule from wherever they are |
+| `{"do":"schedule.remove","schedule":"102","rooms":["N-101"]}` | takes rooms off |
+| `{"do":"schedule.order","schedule":"102","rooms":["N-103","N-102"]}` | reorders: the rooms listed go FIRST in that order, the rest keep their order after them (or `after` / `before` a room, or `"end":true`). Rooms must already be on it |
+| `{"do":"schedule.set","schedule":"102","rooms":[…],"move":true}` | makes the schedule EXACTLY these rooms in this order: others come off, missing ones go on. The quickest way to lay out a whole schedule |
+| `{"do":"room.set","rooms":["N-101"],"set":{"roomType":"Exam Room","fixtureCount":2}}` | room details. Takes `room`, `rooms`, or `where` (the filter above — every room it finds). `set` takes `roomName`, `roomNumber`, `roomType`, `floorType`, `department`, `squareFeet`, `fixtureCount`, `priority` (1 / 2 / 3), `cleanable` (true / false) |
+
+**A good way to work:** `schedules` → `schedule` for the ones you are changing → build the list of changes → **Check only** → **Run** → `schedule` again to confirm. A whole building's schedules can go in one list.
+
+**Not in the console (use the screens):** merging / splitting / deleting rooms, adding a room, floor plans, a room's individual tasks, breaks and shift hours, Scope, printing and exports, undo (History page).
+
 ### 3.5a The app comes back where you were
 
 If the page starts over for any reason — you refresh, the iPad put the app away while another app was in front and opened it again, a backup was restored, an import finished — it returns to **the same place**:
