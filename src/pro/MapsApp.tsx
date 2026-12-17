@@ -2312,7 +2312,8 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
           .filter(Boolean).join(" — "))
     };
   };
-  // The client schedule export (Josh, 2026-11-02): a plain Excel sheet — the rooms in cleaning order
+  // The client schedule export (Josh, 2026-11-02): a plain Excel sheet — the rooms in cleaning order,
+  // a day at a time when the schedule's days are picked (Monday's list, then Tuesday's…, 2026-12-17),
   // with room number, name, type, the cleaning tasks, priority, schedule, shift, hours, unit and
   // building. The estimated minutes stay unreported ("—") unless the proprietary switch above is on.
   const exportClient = async (s: ClassicSchedule) => {

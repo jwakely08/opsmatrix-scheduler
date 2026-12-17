@@ -21,7 +21,7 @@ import {
 } from "./classicStore";
 import { buildScheduleDoc, parseClock, formatClock } from "./scheduleDoc";
 import { computeMinutes, splitRounds, type Rules } from "./rules";
-import { planDays, daysWords, weekWords, WEEK, DAY_SHORT, type DayPlan } from "./dayPlan";
+import { planDays, daysWords, weekWords, WEEK, DAY_SHORT, DAY_NAME, type DayPlan } from "./dayPlan";
 import { clientResolver, clientTaskKeys, HOW_WORDS, type ClientResolver } from "./clientValues";
 
 const txt = (v: unknown) => String(v ?? "").trim();
@@ -183,6 +183,13 @@ export const STOPS_SHEET_HEADERS = [
   "Days", "Not Every Day"
 ] as const;
 
+/**
+ * THE DAILY LIST (Josh, 2026-12-17: "a list of a whole five days of cleaning tasks and rooms, or
+ * seven days' worth, all on the spreadsheet") — one row for every room on every day it is cleaned:
+ * the Room Stops columns with the Day in front (the two day-words columns have no place on it).
+ */
+export const DAILY_LIST_HEADERS = ["Day", ...STOPS_SHEET_HEADERS.slice(0, -2)] as const;
+
 export const TASK_MINUTES_HEADERS = [
   "Schedule #", "Stop #", "Room Number", "Task", "Est. Minutes"
 ] as const;
@@ -224,10 +231,14 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
  */
 // ── THE WEEK, AND THE CLIENT'S OWN VALUES (Josh, 2026-12-17) ────────────────────────────────────────
 // "We have moved to a seven-day week model or a five-day week model for the schedules, so that needs
-// to reflect in the spreadsheet and how that would work for them to ingest it." Every schedule, stop
-// and task row carries SEVEN COLUMNS, Mon … Sun: "Y" on a day it is done, "N" on a day it is not —
-// nothing to read out of words like "Mon–Fri". All seven are blank for a schedule that has no days
-// picked. The older "Days" / "Not Every Day" columns stay exactly as they were.
+// to reflect in the spreadsheet and how that would work for them to ingest it." In the workbook every
+// schedule, stop and task row carries SEVEN COLUMNS, Mon … Sun: "Y" on a day it is done, "N" on a day
+// it is not — nothing to read out of words like "Mon–Fri". All seven are blank for a schedule that
+// has no days picked. The older "Days" / "Not Every Day" columns stay exactly as they were.
+// Later the same day (Josh: "they're looking for something that's like the daily list… a whole five
+// days of cleaning tasks and rooms, or seven days' worth, all on the spreadsheet") the lists
+// themselves are written A DAY AT A TIME — the per-schedule client sheet, and the workbook's first
+// sheet, "Daily List": one row for every room on every day it is cleaned, with that day's tasks.
 // And when the client's value list is loaded (clientValues.ts), each row also says what THEY call
 // the campus, building, area type, floor type, priority and activity — in columns named the way
 // their lookups are, added after the columns that were always there.
@@ -296,30 +307,41 @@ export const UNREPORTED = "—";
 export function clientScheduleRows(
   data: ClassicData, rules: Rules, sched: Parameters<typeof buildScheduleDoc>[2], opts?: { includeMinutes?: boolean }
 ): Cell[][] {
-  const doc = buildScheduleDoc(data, rules, sched);
   const week = planDays(data, rules, sched);
   const byId = new Map((data.v7.spaces ?? []).map((sp) => [sp.id, sp]));
-  // after the columns that were always there: the week (Mon … Sun), then the client's own values
+  // "Day" first, then the columns that were always there, then the client's own values
   const cv = clientResolver(data);
-  const rows: Cell[][] = [[...CLIENT_SCHEDULE_HEADERS, ...DAY_HEADERS, ...(cv ? [...CLIENT_ROOM_HEADERS, "activities", "task_priority"] : [])]];
-  const hours = `${doc.shiftStart} – ${doc.shiftEnd}`;
-  // every stop in the order the day happens — the rooms, and each round's visits where the round falls
-  // (↻ with the room's own stop number). Building, floor and department are the ROOM's own (Josh:
-  // "separate it out by floor and by department"), so a sheet sorts cleanly by any of them.
-  for (const r of dayStops(doc)) {
-    const sp = byId.get(r.spaceId);
-    rows.push([
-      r.round ? `↻ ${r.order}` : r.order, txt(r.roomNumber), txt(r.roomName), txt(r.roomType),
-      Math.round(Number(sp?.squareFeet) || 0) || "",
-      r.tasks.join(" + "), r.priority, opts?.includeMinutes ? r.minutes : UNREPORTED,
-      txt(doc.num), txt(doc.name), txt(doc.shift), hours,
-      txt(sp?.building) || txt(doc.building), txt(sp?.floor) || txt(doc.floor), txt(sp?.department),
-      ...stopDays(data, rules, sched.id, week, r),
-      ...dayCells(stopDayList(data, rules, sched.id, week, r)),
-      ...(cv ? [...clientRoomCells(cv, sp, r.roomType, txt(doc.building)), clientActivities(cv, r.tasks, r.roomType, Boolean(r.generalClean)), cv.taskPriority] : [])
-    ]);
+  const rows: Cell[][] = [["Day", ...CLIENT_SCHEDULE_HEADERS, ...(cv ? [...CLIENT_ROOM_HEADERS, "activities", "task_priority"] : [])]];
+  // THE DAILY LIST (Josh, 2026-12-17): Monday's whole list, then Tuesday's… — each day only the
+  // rooms and tasks done that day, so "office A on Monday only, office B on Tuesday only" needs no
+  // explaining. A schedule with no days picked is written once, its Day left blank.
+  for (const day of listDays(week)) {
+    const doc = buildScheduleDoc(data, rules, sched, day == null ? {} : { day });
+    const hours = `${doc.shiftStart} – ${doc.shiftEnd}`;
+    // every stop in the order the day happens — the rooms, and each round's visits where the round falls
+    // (↻ with the room's own stop number). Building, floor and department are the ROOM's own (Josh:
+    // "separate it out by floor and by department"), so a sheet sorts cleanly by any of them.
+    for (const r of dayStops(doc)) {
+      const sp = byId.get(r.spaceId);
+      rows.push([
+        day == null ? "" : DAY_NAME[day],
+        r.round ? `↻ ${r.order}` : r.order, txt(r.roomNumber), txt(r.roomName), txt(r.roomType),
+        Math.round(Number(sp?.squareFeet) || 0) || "",
+        r.tasks.join(" + "), r.priority, opts?.includeMinutes ? r.minutes : UNREPORTED,
+        txt(doc.num), txt(doc.name), txt(doc.shift), hours,
+        txt(sp?.building) || txt(doc.building), txt(sp?.floor) || txt(doc.floor), txt(sp?.department),
+        ...stopDays(data, rules, sched.id, week, r),
+        ...(cv ? [...clientRoomCells(cv, sp, r.roomType, txt(doc.building)), clientActivities(cv, r.tasks, r.roomType, Boolean(r.generalClean)), cv.taskPriority] : [])
+      ]);
+    }
   }
   return rows;
+}
+
+/** the days a schedule's list is written out for, Monday first — [null] (one list, no day) when its days are not picked */
+function listDays(week: DayPlan | null): (number | null)[] {
+  const days = week ? WEEK.filter((d) => week.days.includes(d)) : [];
+  return days.length ? days : [null];
 }
 
 /** the days one stop is made, as day numbers — null when the schedule is not planned by day */
@@ -368,10 +390,30 @@ export function schedulesWorkbookSheets(data: ClassicData, rules: Rules): NamedS
   const taskRows: Cell[][] = [[...TASK_MINUTES_HEADERS, ...DAY_HEADERS, ...(cv ? ["activity", "task_priority"] : [])]];
   const nsRows: Cell[][] = [[...SCHEDULE_TASKS_HEADERS, ...(cv ? ["activity"] : [])]];
   const breakRows: Cell[][] = [[...BREAKS_HEADERS]];
+  const dailyRows: Cell[][] = [[...DAILY_LIST_HEADERS, ...(cv ? [...CLIENT_ROOM_HEADERS, "activities", "task_priority"] : [])]];
 
   for (const sched of data.v7.schedules ?? []) {
     const doc = buildScheduleDoc(data, rules, sched);
     const week = planDays(data, rules, sched);
+
+    // THE DAILY LIST: this schedule's Monday, then its Tuesday… — only what is done that day, with
+    // that day's times and minutes
+    for (const day of listDays(week)) {
+      const dd = day == null ? doc : buildScheduleDoc(data, rules, sched, { day });
+      for (const r of dayStops(dd)) {
+        const sp = byId.get(r.spaceId);
+        const end = parseClock(r.startTime);
+        dailyRows.push([
+          day == null ? "" : DAY_NAME[day], txt(dd.num), txt(dd.name), r.order, r.startTime,
+          end == null ? "" : formatClock(end + r.minutes),
+          txt(r.roomNumber), txt(r.roomName), txt(sp?.building), txt(sp?.floor),
+          txt(sp?.department), txt(r.roomType), Number(sp?.squareFeet) || "",
+          PRIORITY_NUM[r.priority], r.tasks.join(" + "), r.minutes,
+          r.round ? (r.roundLabel ?? "Round") : "Clean",
+          ...(cv ? [...clientRoomCells(cv, sp, r.roomType, txt(dd.building)), clientActivities(cv, r.tasks, r.roomType, Boolean(r.generalClean)), cv.taskPriority] : [])
+        ]);
+      }
+    }
     schedRows.push([
       txt(doc.num), txt(doc.name), txt(doc.shift), txt(doc.shiftStart),
       txt(doc.shiftEnd), daysText(sched.days), txt(sched.employee),
@@ -449,6 +491,8 @@ export function schedulesWorkbookSheets(data: ClassicData, rules: Rules): NamedS
   }
 
   return [
+    // first, because it is the one the client reads: every schedule's week, a day at a time
+    { name: "Daily List", rows: dailyRows },
     { name: "Schedules", rows: schedRows },
     { name: "Room Stops", rows: stopRows },
     { name: "Task Minutes", rows: taskRows },
