@@ -351,8 +351,9 @@ export function ExportApp({ data, rules, commit }: {
         const name = exportFilename(data, scope, kind);
         XLSX.writeFile(wb, name);
         const nSched = (data.v7.schedules ?? []).length;
-        const nStops = sheets[1].rows.length - 1;
-        setMsg(`✓ ${name} downloaded — ${nSched} schedule${nSched === 1 ? "" : "s"}, ${nStops} room stop${nStops === 1 ? "" : "s"}, ${sheets.length} sheets.`);
+        const nStops = (sheets.find((x) => x.name === "Room Stops")?.rows.length ?? 1) - 1;
+        const nDaily = (sheets.find((x) => x.name === "Daily List")?.rows.length ?? 1) - 1;
+        setMsg(`✓ ${name} downloaded — ${nSched} schedule${nSched === 1 ? "" : "s"}, ${nStops} room stop${nStops === 1 ? "" : "s"}, ${nDaily} row${nDaily === 1 ? "" : "s"} on the daily list, ${sheets.length} sheets.`);
         return;
       }
       const rows = kind === "data" ? dataExportRows(data, scope) : reimportRows(data, scope);
@@ -429,9 +430,10 @@ export function ExportApp({ data, rules, commit }: {
       <button className="upltile" onClick={() => download("schedules")}>
         <b>🗓 Schedules export — Excel</b>
         <span>
-          Everything another system needs to re-create your schedules, as raw rows across
-          five sheets: each schedule's shift hours, days and worker; every room stop in
-          cleaning order with start and end times; how long EACH task takes in each room;
+          Everything another system needs to re-create your schedules, as raw rows. First the
+          <b> Daily List</b>: every schedule a day at a time — Monday's rooms and tasks, then
+          Tuesday's — with start and end times. Then five sheets: each schedule's shift hours,
+          days and worker; every room stop in cleaning order; how long EACH task takes in each room;
           discharges and other schedule-level work; and the breaks. Made for handing to a
           client's facilities database or their digitization partner — no formatting, just data.
         </span>

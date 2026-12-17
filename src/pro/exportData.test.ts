@@ -193,10 +193,11 @@ describe("new importer column smarts", () => {
 
 // ── the schedules export: a raw workbook another system can re-create ─────
 import {
-  schedulesWorkbookSheets, clientScheduleRows, CLIENT_SCHEDULE_HEADERS, DAY_HEADERS, SCHEDULES_SHEET_HEADERS, STOPS_SHEET_HEADERS,
+  schedulesWorkbookSheets, clientScheduleRows, CLIENT_SCHEDULE_HEADERS, DAY_HEADERS, SCHEDULES_SHEET_HEADERS, STOPS_SHEET_HEADERS, DAILY_LIST_HEADERS,
   TASK_MINUTES_HEADERS, BREAKS_HEADERS
 } from "./exportData";
 import { createSchedule } from "./classicStore";
+import { setItemDays } from "./dayPlan";
 
 const sheetByName = (d: ClassicData) => {
   const out = new Map(schedulesWorkbookSheets(d, rules).map((s) => [s.name, s.rows]));
@@ -218,11 +219,11 @@ describe("the schedules workbook (raw data to re-create the schedule elsewhere)"
     return { d, s };
   };
 
-  it("five sheets, joined by Schedule #", () => {
+  it("the daily list first, then five sheets joined by Schedule #", () => {
     const { d } = build();
     const sheets = schedulesWorkbookSheets(d, rules);
     expect(sheets.map((s) => s.name)).toEqual(
-      ["Schedules", "Room Stops", "Task Minutes", "Schedule Tasks", "Breaks"]);
+      ["Daily List", "Schedules", "Room Stops", "Task Minutes", "Schedule Tasks", "Breaks"]);
     for (const sh of sheets) expect(sh.rows.length).toBeGreaterThan(0);
   });
 
@@ -355,7 +356,7 @@ describe("the schedules workbook — rounds at the start of the shift and at set
     const sched = sheets.get("Schedules")!;
     expect(sched[1][sched[0].indexOf("Room Minutes")]).toBe(12);   // 6 for the clean (its fixture's minute in it) + 3 rounds × 2
     // and the client sheet lists the same four stops, the round ones marked ↻
-    expect(clientScheduleRows(d, r2, s).slice(1).map((r) => r[0])).toEqual(["↻ 1", 1, "↻ 1", "↻ 1"]);
+    expect(clientScheduleRows(d, r2, s).slice(1).map((r) => r[1])).toEqual(["↻ 1", 1, "↻ 1", "↻ 1"]);
   });
 });
 
@@ -374,8 +375,11 @@ describe("the client schedule sheet (Josh, 2026-11-02: his columns, in schedule 
 
   it("exactly the columns asked for, the rooms in cleaning order, the round's return visit after them", () => {
     const { d, s, r2 } = withRound();
-    const rows = clientScheduleRows(d, r2, s);
-    expect(rows[0]).toEqual([...CLIENT_SCHEDULE_HEADERS, ...DAY_HEADERS]);
+    const full = clientScheduleRows(d, r2, s);
+    // "Day" in front — blank here, the schedule's days are not picked — then the columns it always had
+    expect(full[0]).toEqual(["Day", ...CLIENT_SCHEDULE_HEADERS]);
+    expect(full.slice(1).map((r) => r[0])).toEqual(["", ""]);
+    const rows = full.map((r) => r.slice(1));
     expect(rows[0].slice(0, 17)).toEqual(["Stop #", "Room Number", "Room Name", "Room Type", "Square Feet", "Cleaning Tasks", "Priority", "Est. Minutes", "Schedule #", "Schedule", "Shift", "Hours", "Building", "Floor", "Department", "Days", "Not Every Day"]);
     expect(rows.slice(1).map((r) => [r[0], r[1]])).toEqual([[1, "E2-2040"], ["↻ 1", "E2-2040"]]);
     expect(rows[1].slice(2, 7)).toEqual(["Med Room", "Exam Room", 180, "Trash Pull + Vacuuming", "Medium"]);
@@ -387,27 +391,63 @@ describe("the client schedule sheet (Josh, 2026-11-02: his columns, in schedule 
     // the room's own building, floor and department — not the schedule's
     expect(rows[1].slice(12, 15)).toEqual(["HOSPITAL-E", "02", "EVS"]);
     // not planned by day: the two day columns stay blank
-    expect(rows[1].slice(15)).toEqual(["", "", "", "", "", "", "", "", ""]);
+    expect(rows[1].slice(15)).toEqual(["", ""]);
   });
 
-  it("a schedule planned by day says which days each stop is made, and which tasks are not every day", () => {
+  it("a schedule planned by day is written a day at a time: Monday's list, then Tuesday's…", () => {
     const { d, s, r2 } = withRound();
     const r3 = { ...r2, tasks: r2.tasks.map((t) => (t.id === "trash-2" ? { ...t, frequency: "1x / week" } : t)) };
     s.days = [1, 2, 3, 4, 5];
     const rows = clientScheduleRows(d, r3, s);
-    expect(rows[1].slice(15, 17)).toEqual(["Mon–Fri", ""]);    // the room: every day the schedule runs
-    expect(rows[2].slice(15, 17)).toEqual(["Mon", ""]);        // its once-a-week round visit: Monday
-    // …and the same thing as a Y / N for each day, Mon … Sun — nothing to read out of words
-    expect(rows[1].slice(17)).toEqual(["Y", "Y", "Y", "Y", "Y", "N", "N"]);
-    expect(rows[2].slice(17)).toEqual(["Y", "N", "N", "N", "N", "N", "N"]);
-    const stops = schedulesWorkbookSheets(d, r3).find((x) => x.name === "Room Stops")!.rows;
+    // the room every day the schedule runs; its once-a-week round visit on Monday's list alone
+    expect(rows.slice(1).map((r) => [r[0], r[1], r[6]])).toEqual([
+      ["Monday", 1, "Trash Pull + Vacuuming"], ["Monday", "↻ 1", "2nd Trash Pull"],
+      ["Tuesday", 1, "Trash Pull + Vacuuming"], ["Wednesday", 1, "Trash Pull + Vacuuming"],
+      ["Thursday", 1, "Trash Pull + Vacuuming"], ["Friday", 1, "Trash Pull + Vacuuming"]
+    ]);
+    // the day words stay where they were
+    expect(rows[1].slice(16, 18)).toEqual(["Mon–Fri", ""]);
+    expect(rows[2].slice(16, 18)).toEqual(["Mon", ""]);
+    const sheets = new Map(schedulesWorkbookSheets(d, r3).map((x) => [x.name, x.rows]));
+    const stops = sheets.get("Room Stops")!;
     expect(stops[0].slice(-9)).toEqual(["Days", "Not Every Day", ...DAY_HEADERS]);
     expect(stops[1].slice(-9)).toEqual(["Mon–Fri", "", "Y", "Y", "Y", "Y", "Y", "N", "N"]);
+    // the workbook's Daily List: the same six rows, with the schedule, the times and the minutes
+    const daily = sheets.get("Daily List")!;
+    expect(daily[0]).toEqual([...DAILY_LIST_HEADERS]);
+    expect(daily[0].slice(0, 6)).toEqual(["Day", "Schedule #", "Schedule Name", "Stop #", "Start Time", "End Time"]);
+    const at = (name: string) => daily[0].indexOf(name);
+    expect(daily.slice(1).map((r) => [r[0], r[at("Tasks This Visit")], r[at("Est. Minutes")], r[at("Visit")]])).toEqual([
+      ["Monday", "Trash Pull + Vacuuming", 6, "Clean"], ["Monday", "2nd Trash Pull", 2, "End-of-day round"],
+      ["Tuesday", "Trash Pull + Vacuuming", 6, "Clean"], ["Wednesday", "Trash Pull + Vacuuming", 6, "Clean"],
+      ["Thursday", "Trash Pull + Vacuuming", 6, "Clean"], ["Friday", "Trash Pull + Vacuuming", 6, "Clean"]
+    ]);
+    expect(String(daily[1][at("Start Time")])).toMatch(/\d:\d\d [AP]M/);
+    expect(daily[1][at("Room Number")]).toBe("E2-2040");
+  });
+
+  it("a room done on some days only is on those days' lists and no others", () => {
+    const { d, s, r2 } = withRound();
+    s.days = [1, 2, 3, 4, 5];
+    // an exam room cleaned twice a week — the schedule runs five days
+    const r3: typeof r2 = JSON.parse(JSON.stringify(r2));
+    r3.roomTypes.find((t) => t.id === "exam-room")!.frequency = "2x / week";
+    const rows = clientScheduleRows(d, r3, s).slice(1);
+    const cleans = rows.filter((r) => r[1] === 1);
+    expect(cleans).toHaveLength(2);
+    // on two different days, and on no other day's list — the room keeps its stop number on both
+    expect(new Set(cleans.map((r) => r[0])).size).toBe(2);
+    for (const r of cleans) expect(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]).toContain(r[0]);
+    // and a hand pick moves it: Tuesday and Thursday
+    expect(setItemDays(d, r3, s.id, "r:sp-manual", [2, 4])).toBe(true);
+    expect(clientScheduleRows(d, r3, s).slice(1).filter((r) => r[1] === 1).map((r) => r[0])).toEqual(["Tuesday", "Thursday"]);
+    const daily = schedulesWorkbookSheets(d, r3).find((x) => x.name === "Daily List")!.rows;
+    expect(daily.slice(1).filter((r) => r[16] === "Clean").map((r) => r[0])).toEqual(["Tuesday", "Thursday"]);
   });
 
   it("the estimated minutes read — until asked for", () => {
     const { d, s, r2 } = withRound();
-    expect(clientScheduleRows(d, r2, s).slice(1).map((r) => r[7])).toEqual(["—", "—"]);
-    expect(clientScheduleRows(d, r2, s, { includeMinutes: true }).slice(1).map((r) => r[7])).toEqual([6, 2]);
+    expect(clientScheduleRows(d, r2, s).slice(1).map((r) => r[8])).toEqual(["—", "—"]);
+    expect(clientScheduleRows(d, r2, s, { includeMinutes: true }).slice(1).map((r) => r[8])).toEqual([6, 2]);
   });
 });

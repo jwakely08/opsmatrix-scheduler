@@ -639,11 +639,13 @@ Opens a preview: *"This is exactly what prints. Two pages: the room list, and yo
 
 ### 10.2 ⬇ Client schedule export
 
-Downloads **"<schedule name> — client schedule.xlsx"**: one row per stop in cleaning order — Stop #, Room Number, Room Name, Room Type, Square Feet, Cleaning Tasks, Priority, Est. Minutes, Schedule #, Schedule, Shift, Hours, Building, Floor, Department, **Days**, **Not Every Day**. Round visits are listed where they fall in the day, with **↻** before the stop number. The last two columns are filled only for a schedule with its days picked (9.6a): the days the stop is made ("Mon–Fri"), and its tasks that are not done on every one of them ("High Dusting: Mon").
+Downloads **"<schedule name> — client schedule.xlsx"** — **the schedule as a daily list**: Monday's rooms in cleaning order, then Tuesday's, and so on for every day the schedule runs (five days, seven days…). **One row for every room on every day it is cleaned**, so a room done on Mondays only appears under Monday and nowhere else, and a task done once a week is among the room's tasks on that one day only.
 
-After those come **Mon · Tue · Wed · Thu · Fri · Sat · Sun**, each **Y** or **N** — the same days, one column each, for a system that reads the file. All seven blank means the schedule's days have not been picked.
+Columns: **Day** (Monday…), then Stop #, Room Number, Room Name, Room Type, Square Feet, Cleaning Tasks, Priority, Est. Minutes, Schedule #, Schedule, Shift, Hours, Building, Floor, Department, Days, Not Every Day. Round visits are listed where they fall in the day, with **↻** before the stop number. A room keeps the same stop number on every day. "Days" and "Not Every Day" still say, in words, the days the stop is made ("Mon–Fri") and its tasks that are not done on every one of them ("High Dusting: Mon").
 
-**When the client's value list is loaded (13.2a)**, the sheet gains the client's own words at the far right: campus, building, building_code, area_type, area_type_title, room_occupancy_type, area_cleaning_priority, floor_type, activities, task_priority. The columns before them never change.
+**A schedule whose days have not been picked (9.6a) is written once, with Day blank** — pick its days first if the client needs the days.
+
+**When the client's value list is loaded (13.2a)**, the sheet gains the client's own words at the far right: campus, building, building_code, area_type, area_type_title, room_occupancy_type, area_cleaning_priority, floor_type, activities, task_priority.
 
 ### 10.3 Client templates
 
@@ -734,7 +736,7 @@ From top to bottom:
 2. **Pick the format:**
    - **📄 Data export — Excel** — one row per room: Building, Floor, Department, Room Number, Room Name, Room Type, Floor Type, Fixtures, Square Feet, Priority.
    - **🔁 Re-import file — Excel** — the same rooms in OpsMatrix's own import layout. Uploaded back through ⬆ Import it updates the same rooms and never overwrites a newer manual edit.
-   - **🗓 Schedules export — Excel** — five sheets of raw rows (Schedules, Room Stops, Task Minutes, Schedule Tasks, Breaks): everything another system needs to re-create the schedules. The Schedules sheet says each schedule's **Week** ("5-day", "7-day") and has **Mon…Sun** columns, **Y / N**; Room Stops and Task Minutes have the same seven columns for each stop and each task (all blank = days not picked). This file always includes times and estimated minutes.
+   - **🗓 Schedules export — Excel** — every schedule in the workspace, as raw rows. The first sheet, **Daily List**, is every schedule a day at a time: one row for every room on every day it is cleaned, with the day, the schedule, the stop number, that day's start and end times, the room, its tasks and minutes. Then five sheets (Schedules, Room Stops, Task Minutes, Schedule Tasks, Breaks): everything another system needs to re-create the schedules; these also say each schedule's **Week** ("5-day", "7-day") and carry **Mon…Sun** columns, **Y / N**. This file always includes times and estimated minutes.
 3. **The client's own values** — see 13.2a.
 4. **Schedule templates** — see 10.3.
 
@@ -749,7 +751,7 @@ A client can send a workbook of the words THEIR system uses — campuses, buildi
 3. Four folding groups, each headed **"N of M to check"** (amber) or **"all N matched"** (green): **Buildings · Floor types · Room types · Tasks → the client's activities**. Tap a group to open it. Each line is one of your words → a picker of the client's words. The picker's first choice is what the app worked out and how: *same name* (safe), *closest name — check it*, *not matched — sent as Other*, *not matched — left blank*. Pick the right one whenever the automatic answer is wrong or missing. Room types shows only the ones to check; **show all N room types** lists the rest.
 4. **Task priority** — one value sent with every task (Normal unless you pick another).
 
-What goes out: room priority 1 / 2 / 3 as the client's High / Medium / Low; a room type or floor type with no match as the client's "Other"; a building or task with no match is left blank. General Clean is sent as the client's room-clean activity (their restroom clean in a restroom, their stair clean in a stairwell). The Schedules export gains a sixth sheet, **Client Values**, listing every match so the client can check them.
+What goes out: room priority 1 / 2 / 3 as the client's High / Medium / Low; a room type or floor type with no match as the client's "Other"; a building or task with no match is left blank. General Clean is sent as the client's room-clean activity (their restroom clean in a restroom, their stair clean in a stairwell). The Schedules export gains a last sheet, **Client Values**, listing every match so the client can check them.
 
 **Not sent, because OpsMatrix does not keep it:** curtain type, curtain material, whether a room is occupied.
 

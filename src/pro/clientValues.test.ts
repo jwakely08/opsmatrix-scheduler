@@ -8,7 +8,7 @@ import {
 } from "./clientValues";
 import {
   clientScheduleRows, schedulesWorkbookSheets, clientValueRows,
-  CLIENT_SCHEDULE_HEADERS, CLIENT_ROOM_HEADERS, DAY_HEADERS, STOPS_SHEET_HEADERS, TASK_MINUTES_HEADERS
+  CLIENT_SCHEDULE_HEADERS, CLIENT_ROOM_HEADERS, DAY_HEADERS, DAILY_LIST_HEADERS, STOPS_SHEET_HEADERS, TASK_MINUTES_HEADERS
 } from "./exportData";
 import { createSchedule, type ClassicData } from "./classicStore";
 import { defaultRules } from "./rules";
@@ -198,22 +198,25 @@ describe("the exports, with the client's list loaded", () => {
   }
   const load = (d: ClassicData, map: ClientValues["map"] = {}) => writeClientValues(d, { ...values(), map });
 
-  it("without a list: the columns that were always there, then the week — and nothing of the client's", () => {
+  it("without a list: the day, the columns that were always there — and nothing of the client's", () => {
     const { d, s } = fixture();
-    expect(clientScheduleRows(d, rules, s)[0]).toEqual([...CLIENT_SCHEDULE_HEADERS, ...DAY_HEADERS]);
-    expect(schedulesWorkbookSheets(d, rules).map((x) => x.name)).toEqual(["Schedules", "Room Stops", "Task Minutes", "Schedule Tasks", "Breaks"]);
+    expect(clientScheduleRows(d, rules, s)[0]).toEqual(["Day", ...CLIENT_SCHEDULE_HEADERS]);
+    expect(schedulesWorkbookSheets(d, rules).map((x) => x.name)).toEqual(["Daily List", "Schedules", "Room Stops", "Task Minutes", "Schedule Tasks", "Breaks"]);
   });
-  it("the client schedule sheet: every old column where it was, then Mon … Sun, then the client's words", () => {
+  it("the client schedule sheet: a day at a time, every old column, then the client's words", () => {
     const { d, s } = fixture();
     const before = clientScheduleRows(d, rules, s);
     load(d, { campus: "North Campus", floorTypes: { "Hard floor — finished": "VCT" } });
     const rows = clientScheduleRows(d, rules, s);
-    expect(rows[0]).toEqual([...CLIENT_SCHEDULE_HEADERS, ...DAY_HEADERS, ...CLIENT_ROOM_HEADERS, "activities", "task_priority"]);
-    // nothing that was exported before has moved or changed
-    expect(rows.map((r) => r.slice(0, 24))).toEqual(before);
+    expect(rows[0]).toEqual(["Day", ...CLIENT_SCHEDULE_HEADERS, ...CLIENT_ROOM_HEADERS, "activities", "task_priority"]);
+    // nothing that was exported before has changed
+    expect(rows.map((r) => r.slice(0, 18))).toEqual(before);
+    // seven days, three rooms a day: Monday's list first, Sunday's last
+    expect(rows).toHaveLength(1 + 7 * 3);
+    expect(rows.slice(1, 4).map((r) => r[0])).toEqual(["Monday", "Monday", "Monday"]);
+    expect(rows[rows.length - 1][0]).toBe("Sunday");
     const at = (name: string) => rows[0].indexOf(name);
     const exam = rows[1], rest = rows[2], lobby = rows[3];
-    expect(exam.slice(at("Mon"), at("Sun") + 1)).toEqual(["Y", "Y", "Y", "Y", "Y", "Y", "Y"]);
     expect(exam[at("campus")]).toBe("North Campus");
     expect([exam[at("building")], exam[at("building_code")]]).toEqual(["PT-Practice Tower", "PT"]);
     expect([exam[at("area_type")], exam[at("area_type_title")]]).toEqual(["exam_room", "Exam Room"]);
@@ -237,7 +240,14 @@ describe("the exports, with the client's list loaded", () => {
     s.days = [1, 2, 3, 4, 5];
     load(d, { campus: "South Campus" });
     const sheets = new Map(schedulesWorkbookSheets(d, rules).map((x) => [x.name, x.rows]));
-    expect([...sheets.keys()]).toEqual(["Schedules", "Room Stops", "Task Minutes", "Schedule Tasks", "Breaks", "Client Values"]);
+    expect([...sheets.keys()]).toEqual(["Daily List", "Schedules", "Room Stops", "Task Minutes", "Schedule Tasks", "Breaks", "Client Values"]);
+    // the daily list: five days of three rooms, each row with the client's words for the room and its tasks
+    const daily = sheets.get("Daily List")!;
+    expect(daily[0]).toEqual([...DAILY_LIST_HEADERS, ...CLIENT_ROOM_HEADERS, "activities", "task_priority"]);
+    expect(daily).toHaveLength(1 + 5 * 3);
+    expect(daily[1].slice(DAILY_LIST_HEADERS.length, DAILY_LIST_HEADERS.length + 8))
+      .toEqual(["South Campus", "PT-Practice Tower", "PT", "exam_room", "Exam Room", "none", "High", "Carpet"]);
+    expect(String(daily[1][daily[0].indexOf("activities")]).split(" + ")[0]).toBe("Room Clean - Daily");
     const sch = sheets.get("Schedules")!;
     expect(sch[0].slice(-9)).toEqual(["Week", ...DAY_HEADERS, "campus"]);
     expect(sch[1].slice(-9)).toEqual(["5-day", "Y", "Y", "Y", "Y", "Y", "N", "N", "South Campus"]);
@@ -261,6 +271,15 @@ describe("the exports, with the client's list loaded", () => {
     const { d, s } = fixture();
     s.days = [1, 2, 3, 4, 5];
     const r2 = { ...rules, tasks: rules.tasks.map((t) => (t.id === "high-dusting" ? { ...t, frequency: "1x / week" } : t)) };
+    // …and on the daily list it is among the room's tasks on that one day, with its activity
+    load(d, { campus: "South Campus" });
+    const list = clientScheduleRows(d, r2, s);
+    const exam = list.slice(1).filter((r) => r[2] === "2040");
+    expect(exam).toHaveLength(5);
+    const withIt = exam.filter((r) => String(r[6]).includes("High Dusting"));
+    expect(withIt).toHaveLength(1);
+    const acts = list[0].indexOf("activities");
+    expect(exam.filter((r) => String(r[acts]).split(" + ").includes("High Dust")).map((r) => r[0])).toEqual([withIt[0][0]]);
     const tasks = schedulesWorkbookSheets(d, r2).find((x) => x.name === "Task Minutes")!.rows;
     const hd = tasks.find((r) => r[2] === "2040" && r[3] === "High Dusting")!;
     const days = hd.slice(TASK_MINUTES_HEADERS.length, TASK_MINUTES_HEADERS.length + 7);
@@ -269,11 +288,14 @@ describe("the exports, with the client's list loaded", () => {
     const gc = tasks.find((r) => r[2] === "2040" && r[3] !== "High Dusting")!;
     expect(gc.slice(TASK_MINUTES_HEADERS.length, TASK_MINUTES_HEADERS.length + 7)).toEqual(["Y", "Y", "Y", "Y", "Y", "N", "N"]);
   });
-  it("a schedule with no days picked leaves all seven day columns blank", () => {
+  it("a schedule with no days picked is written once, its Day blank — and all seven day columns blank", () => {
     const { d, s } = fixture();
     s.days = [];
     const rows = clientScheduleRows(d, rules, s);
-    expect(rows[1].slice(17, 24)).toEqual(["", "", "", "", "", "", ""]);
+    expect(rows).toHaveLength(1 + 3);
+    expect(rows.slice(1).map((r) => r[0])).toEqual(["", "", ""]);
+    const daily = schedulesWorkbookSheets(d, rules).find((x) => x.name === "Daily List")!.rows;
+    expect(daily.slice(1).map((r) => r[0])).toEqual(["", "", ""]);
     const sch = schedulesWorkbookSheets(d, rules).find((x) => x.name === "Schedules")!.rows;
     expect(sch[1].slice(-8)).toEqual(["", "", "", "", "", "", "", ""]);
   });
