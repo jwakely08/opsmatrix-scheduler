@@ -89,7 +89,8 @@ export function roomLabel(sp: { roomNumber?: unknown; roomName?: unknown }): str
   return num ? `Room ${num}` : name || "A room with no number";
 }
 export function scheduleLabel(s: { num?: unknown; name?: unknown }): string {
-  const t = `${String(s.num ?? "").trim()} ${String(s.name ?? "").trim()}`.trim();
+  // its name only — the number it was made under is not shown anywhere (classicStore.schedName)
+  const t = String(s.name ?? "").trim() || String(s.num ?? "").trim();
   return t ? `Schedule ${t}` : "A schedule with no name";
 }
 

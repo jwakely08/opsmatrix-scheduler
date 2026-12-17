@@ -3,7 +3,7 @@
 // timing wise as we add things" — and the list of what is not done every day, with its days to tap.
 // The numbers are dayPlan.ts's; nothing is worked out here.
 import React, { useState } from "react";
-import type { ClassicData, ClassicSchedule } from "./classicStore";
+import { schedName, type ClassicData, type ClassicSchedule } from "./classicStore";
 import type { Rules } from "./rules";
 import {
   planDays, setScheduleDays, setWeekendSame, setItemDays, evenOutDays, daysWords, weekWords,
@@ -51,7 +51,7 @@ export function ScheduleDays({ sched, data, rules, commit }: {
   const [open, setOpen] = useState(false);
   const plan = planDays(data, rules, sched);
   const days = plan?.days ?? [];
-  const name = `${sched.num ?? ""} · ${sched.name ?? ""}`.trim();
+  const name = schedName(sched);
   const id = String(sched.id);
   const setDays = (next: number[]) => commit((d) => { setScheduleDays(d, rules, id, next); },
     next.length ? `Schedule ${name} now runs ${daysWords(next)} (${weekWords(next)})` : `Schedule ${name}: days cleared — one sheet again`);

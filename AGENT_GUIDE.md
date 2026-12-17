@@ -519,7 +519,7 @@ Menu → **Max Schedules**. Tabs: **Map · Rooms · Schedules**, plus **⚠ Unas
 
 ### 9.1 Make a schedule
 
-Schedules tab, top row: type a name ("East Wing — Daily"), pick the **shift**, optionally a **worker** ("Worker — add later (optional)" is fine — printed sheets never show a name), tap **Create schedule**. Schedules are numbered 101, 102, … in the order they are made. A new schedule takes a color no other schedule has; to choose one yourself tap **Color** first (9.6b).
+Schedules tab, top row: type a name ("East Wing — Daily"), pick the **shift**, optionally a **worker** ("Worker — add later (optional)" is fine — printed sheets never show a name), tap **Create schedule**. **A schedule is called by its name and nothing else** — whatever is typed here is what shows in every list, on the map, and on the printed sheet. Josh names his schedules with his own numbers (for example "104"); type exactly what he says. The app no longer shows a number of its own in front of the name. A new schedule takes a color no other schedule has; to choose one yourself tap **Color** first (9.6b).
 
 You can also make one from a room's panel on the map: **＋ Add to schedule** → **＋ Make a new schedule…**.
 
@@ -539,7 +539,7 @@ Build a route a person can walk: start at one end of a wing and tap neighbours i
 - **🔎 Find a room** — the same box as Max Space's map (6.3): type a room number, tap the match, the map goes to it and marks it with a 📍. When no schedule is being edited its panel opens too; while one is being edited the room only gets the pin (it is not put on the schedule — tap it for that).
 - Filters: **Schedule**, **Coverage** (*Unscheduled rooms · Has unscheduled tasks · Fully scheduled*), **Shift**, **Room type**, **Task**, and **🏛 Dept outlines**.
 - Room colors: the schedule's color; grey-blue = **Unscheduled**; a solid dark-grey block = **Not cleaned by EVS** (5.2); stripes = on two schedules; **⚠** = something this room needs is not scheduled.
-- **Rooms show** (a picker): what each room says on this map — **Room number** (as always), **Room type**, **Room name**, or **Schedule** (the number and name of the schedule that has the room, e.g. "124 East Wing"; "—" when no schedule has it — use this when there are too many schedules to tell apart by color). Room labels only appear once the map is zoomed in far enough. The device remembers it. Words are fitted to the room: smaller letters, then two lines, then cut short with "…". A room with no type (or no name) shows its number. Max Space's map always shows room numbers. If the map shows words where you expect numbers, look at this picker.
+- **Rooms show** (a picker): what each room says on this map — **Room number** (as always), **Room type**, **Room name**, or **Schedule** (the name of the schedule that has the room, e.g. "104" or "East Wing"; "—" when no schedule has it — use this when there are too many schedules to tell apart by color). Room labels only appear once the map is zoomed in far enough. The device remembers it. Words are fitted to the room: smaller letters, then two lines, then cut short with "…". A room with no type (or no name) shows its number. Max Space's map always shows room numbers. If the map shows words where you expect numbers, look at this picker.
 - **▤ Room details — on / off**: the same switch as Max Space's map (6.3), kept separately for this map. Off, tapping a room opens no panel — while a schedule is being edited the tap still puts the room on or takes it off, which is the quick way to assign a whole wing without the panel covering the map.
 - **Tap a room** (when not editing a schedule) for its panel:
   - The header line (type · size · floor · how often) and **edit room details →** (jumps to Max Space with the room open).
@@ -558,7 +558,7 @@ Lists every room with work nobody is scheduled to do (rooms EVS does not clean a
 
 ### 9.6 The Schedules tab — a short list; tap a schedule to open it
 
-**Every schedule is one short row.** The row reads: color dot · number · name, then "shift · worker · how many rooms · where its rooms are" (building and floors), `Xm of Ym`, a bar, hours, and **▸**. **Tap the row to open it** (▾) — everything below in this section is INSIDE an opened row. Tap the row again to close it. The app remembers which rows are open. If only one schedule is listed, it is shown open.
+**Every schedule is one short row.** The row reads: color dot · the schedule's name, then "shift · worker · how many rooms · where its rooms are" (building and floors), `Xm of Ym`, a bar, hours, and **▸**. **Tap the row to open it** (▾) — everything below in this section is INSIDE an opened row. Tap the row again to close it. The app remembers which rows are open. If only one schedule is listed, it is shown open.
 
 **Reading a row's two numbers — they always agree.**
 - **`446m of 460m`** — minutes of room work (on the fullest day, when days are picked) out of the minutes the schedule has for rooms: the shift less every break. Example: 7:00 AM–3:30 PM is 510 min; less a 30-minute unpaid lunch and a 20-minute paid break = 460.
@@ -568,10 +568,10 @@ Lists every room with work nobody is scheduled to do (rooms EVS does not clean a
 
 **The bar above the list** narrows it:
 
-- **Find a schedule** — type part of its number, name, shift, worker or note — **or a room number / room name it holds**. A schedule found by a room says so ("has 1301 Exam Room").
+- **Find a schedule** — type part of its name, shift, worker or note — **or a room number / room name it holds**. Schedules found by their own name are listed first; one found by a room says so ("has 1301 Exam Room").
 - **Shift · Building · Floor · Kind** pickers (a picker is only there when there is more than one to pick from). Kind = Cleaning schedules, Floor Care, Sanitation routes, Policing routes, Projects.
 - **Show** — All · **Over their hours** · **With time left** · **No rooms yet** · **No worker yet**.
-- **Sort by** — Schedule number · Name, A to Z · Fullest first · Lightest first · Most rooms first.
+- **Sort by** — Order they were made · Name, A to Z · Fullest first · Lightest first · Most rooms first.
 - The count reads "36 schedules" or "Showing 12 of 36". **Clear filters** puts the whole list back. **Open all** / **Close all** open or close every listed row.
 - The filter is remembered. **If a schedule seems to be missing, look for "Showing X of N" and tap Clear filters.** "No schedule matches" means the filter, not that schedules were lost.
 
@@ -639,7 +639,7 @@ Opens a preview: *"This is exactly what prints. Two pages: the room list, and yo
 
 ### 10.2 ⬇ Client schedule export
 
-Downloads **"<number name> — client schedule.xlsx"**: one row per stop in cleaning order — Stop #, Room Number, Room Name, Room Type, Square Feet, Cleaning Tasks, Priority, Est. Minutes, Schedule #, Schedule, Shift, Hours, Building, Floor, Department, **Days**, **Not Every Day**. Round visits are listed where they fall in the day, with **↻** before the stop number. The last two columns are filled only for a schedule with its days picked (9.6a): the days the stop is made ("Mon–Fri"), and its tasks that are not done on every one of them ("High Dusting: Mon").
+Downloads **"<schedule name> — client schedule.xlsx"**: one row per stop in cleaning order — Stop #, Room Number, Room Name, Room Type, Square Feet, Cleaning Tasks, Priority, Est. Minutes, Schedule #, Schedule, Shift, Hours, Building, Floor, Department, **Days**, **Not Every Day**. Round visits are listed where they fall in the day, with **↻** before the stop number. The last two columns are filled only for a schedule with its days picked (9.6a): the days the stop is made ("Mon–Fri"), and its tasks that are not done on every one of them ("High Dusting: Mon").
 
 ### 10.3 Client templates
 

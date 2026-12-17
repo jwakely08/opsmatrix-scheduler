@@ -854,6 +854,20 @@ export function nonSpaceTaskMinutes(t: NonSpaceTask): number {
 
 export { SCHED_COLORS };
 
+/**
+ * What a schedule is CALLED — on every screen, on the printed sheet, in file names: its name, as
+ * typed, and nothing else (Josh, 2026-12-17: "I don't want a number to show up for the order I was
+ * creating. I just want one schedule number, and that's whatever you name it… the two numbers are
+ * confusing"). `num` (101, 102… in the order schedules were made) stays in the data — the Excel
+ * exports join their sheets by it — but is only ever SHOWN for a schedule that has no name.
+ */
+export function schedName(s: { num?: unknown; name?: unknown } | null | undefined): string {
+  const name = String(s?.name ?? "").replace(/\s+/g, " ").trim();
+  if (name) return name;
+  const num = String(s?.num ?? "").trim();
+  return num ? `Schedule ${num}` : "Schedule";
+}
+
 export function createSchedule(data: ClassicData, name: string, shift: string, employeeId: string, color?: string): ClassicSchedule {
   const scheds = data.v7.schedules ?? (data.v7.schedules = []);
   const used = scheds.map((s) => s.color);
