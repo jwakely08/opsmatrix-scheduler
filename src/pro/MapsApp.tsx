@@ -1,7 +1,7 @@
 import React, { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { nextScheduleColor, sharedColorSchedules, spreadScheduleColors, isHexColor } from "./schedColors";
 import {
-  schedInfo, listSchedules, schedFilterChoices, filterOn, roomsMatching, SCHED_KINDS, SCHED_SHOWS, SCHED_SORTS,
+  schedInfo, listSchedules, schedFilterChoices, filterOn, roomsMatching, paidClock, SCHED_KINDS, SCHED_SHOWS, SCHED_SORTS,
   type SchedFilter, type SchedKind, type SchedShow, type SchedSort
 } from "./schedList";
 import { createPortal } from "react-dom";
@@ -1036,7 +1036,7 @@ export function MapsApp() {
                 <em className={"schedlivemins" + (liveMins > liveTarget ? " over" : "")}>{liveBusy ? `fullest day ${DAY_SHORT[liveBusy.day]} · ` : ""}{liveMins}m of {liveTarget}m</em>
                 {liveWeek
                   ? <DayBars plan={liveWeek} target={liveTarget} compact />
-                  : <HoursBar minutes={liveMins + liveCap.paidBreakMinutes + liveCap.unpaidBreakMinutes} />}
+                  : <HoursBar {...paidClock(liveMins, liveCap)} />}
                 {schedBoxable && dragToggle}
                 {schedBox && schedBox.scheduleId === schedSelected.id && (
                   <em className="boxnote">{schedBox.text}
@@ -2462,7 +2462,8 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
         // planned by day: the fullest day is the one that has to fit the shift
         const week = open ? planDays(data, rules, s) : null;
         const mins = info.minutes;
-        // paid shift less paid breaks; the bar shows paid hours (work + paid breaks)
+        // room work fits in the shift less every break; the bar is the PAID clock — rooms + paid
+        // breaks, out of the paid hours (the unpaid lunch is in neither: schedList.paidClock)
         const cap = scheduleCapacity(data, rules, s);
         const target = cap.workMinutes;
         const members = info.members;
@@ -2489,7 +2490,7 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
               <em className={mins > target ? "over" : ""}>
                 {info.busyDay !== null ? `fullest day ${DAY_SHORT[info.busyDay]} · ` : ""}{mins}m of {target}m
               </em>
-              <HoursBar minutes={mins + cap.paidBreakMinutes + cap.unpaidBreakMinutes} />
+              <HoursBar {...paidClock(mins, cap)} />
               <i className="schedchev" aria-hidden="true">{open ? "▾" : "▸"}</i>
             </div>
             {hits.length > 0 && (
@@ -2536,8 +2537,12 @@ function SchedulesTab({ data, rules, schedules, employees, commit, onOpenOnMap, 
               }}>✕</button>
             </div>
             <p className="pnote schedcap">
-              {cap.shiftMinutes} min shift − {cap.paidBreakMinutes + cap.unpaidBreakMinutes} min breaks
-              {cap.unpaidBreakMinutes ? ` (${cap.unpaidBreakMinutes} unpaid — still inside the shift)` : ""} = {target} min for rooms
+              {`${cap.shiftMinutes} min shift − ${cap.paidBreakMinutes + cap.unpaidBreakMinutes} min breaks`
+                + (cap.unpaidBreakMinutes ? ` (${cap.unpaidBreakMinutes} unpaid — still inside the shift)` : "")
+                + ` = ${target} min for rooms. The hours on the row are the paid time: rooms`
+                + (cap.paidBreakMinutes ? ` + ${cap.paidBreakMinutes} min of paid breaks` : "")
+                + `, out of ${Number((cap.paidMinutes / 60).toFixed(1))} paid hours`
+                + (cap.unpaidBreakMinutes ? " — unpaid breaks are not counted." : ".")}
             </p>
             {!s.projectNoteId && <ScheduleDays sched={s} data={data} rules={rules} commit={commit} />}
             <BreakRow sched={s} rules={rules} commit={commit} />

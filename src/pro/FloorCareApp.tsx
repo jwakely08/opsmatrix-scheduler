@@ -8,6 +8,7 @@
 //     flows into Max Notes, the Classic calendar and manager reminders.
 import React, { useMemo, useRef, useState } from "react";
 import { useStoreArrived } from "./usePlace";
+import { hoursTone } from "./schedList";
 import {
   type Rules, isCarpet
 } from "./rules";
@@ -37,19 +38,23 @@ const uid = (p: string) => p + "-" + Math.random().toString(36).slice(2, 9);
 const TECH_COLORS = ["#2dd4bf", "#8b5cf6", "#f59e0b", "#ec4899"];
 
 /**
- * The 8-hour bar (also used by Max Schedules): a visual fill instead of a
- * bare number. Yellow while filling, green in the 7.5–8.1h sweet spot, red
- * past 8.1 hours.
+ * The hours bar (also used by Max Schedules): a visual fill instead of a bare number.
+ * Without `of` it is the plain 8-hour bar: yellow while filling, green in the 7.5–8.1h sweet
+ * spot, red past 8.1 hours. With `of` (Max Schedules: the schedule's PAID minutes) it is judged
+ * against exactly those — see `hoursTone` — and reads "7.8h of 8h".
  */
-export function HoursBar({ minutes, label }: { minutes: number; label?: string }) {
+export function HoursBar({ minutes, label, of }: { minutes: number; label?: string; of?: number }) {
   const hours = minutes / 60;
-  const color = hours > 8.1 ? "#ef4444" : hours >= 7.5 ? "#22c55e" : "#eab308";
-  const pct = Math.min(100, (hours / 8) * 100);
+  const full = of && of > 0 ? of : 480;
+  const tone = hoursTone(minutes, of);
+  const color = tone === "over" ? "#ef4444" : tone === "full" ? "#22c55e" : "#eab308";
+  const pct = Math.min(100, (minutes / full) * 100);
+  const outOf = `${Number((full / 60).toFixed(1))}h`;
   return (
-    <div className="fc-hoursbar" aria-label={`${hours.toFixed(1)} hours of 8`}>
+    <div className={"fc-hoursbar" + (of ? " outof" : "")} aria-label={`${hours.toFixed(1)} hours of ${Number((full / 60).toFixed(1))}`}>
       {label && <span className="fc-hourslabel">{label}</span>}
       <span className="fc-hourstrack"><i style={{ width: pct + "%", background: color }} /></span>
-      <b style={{ color }}>{hours.toFixed(1)}h</b>
+      <b style={{ color }}>{hours.toFixed(1)}h{of ? <small> of {outOf}</small> : null}</b>
     </div>
   );
 }
