@@ -53,6 +53,8 @@ import { DeptSelect, FixtureSelect, VacuumDaysSelect } from "./fieldSelects";
 import { readDragSelect, writeDragSelect } from "./boxSelect";
 import { buildingSystemsPlan, fileBuildingSystems, NOT_CLEANED_GRAY } from "./buildingSystems";
 import { HistoryApp } from "./HistoryApp";
+import { AgentConsole } from "./AgentConsole";
+import { runConsole, type ConsoleResult } from "./agentConsole";
 import { useSplitMode, SplitBar, roomWord } from "./SplitMode";
 import { gridForPlan, readWhereMap, writeWhere, WHERE_MAP_KEY } from "./whereOnFloor";
 import { readRoomPanel, writeRoomPanel } from "./roomPanelSwitch";
@@ -114,7 +116,7 @@ const RED = "#dc2626";
 
 function uid(p: string) { return p + "-" + Math.random().toString(36).slice(2, 9); }
 
-type Tab = "map" | "rooms" | "schedules" | "spaces" | "scope" | "workload" | "floorcare" | "exporting" | "sanitation" | "policing" | "history";
+type Tab = "map" | "rooms" | "schedules" | "spaces" | "scope" | "workload" | "floorcare" | "exporting" | "sanitation" | "policing" | "history" | "console";
 
 /**
  * The hash is the hub's single source of truth for WHICH view is on screen:
@@ -131,6 +133,7 @@ function parseHash(h: string): { tab: Tab; spacesView: SpacesView; autoAdd: bool
   if (h === "#workload") return { tab: "workload", spacesView: "explorer", autoAdd: false };
   if (h === "#exporting") return { tab: "exporting", spacesView: "explorer", autoAdd: false };
   if (h === "#history") return { tab: "history", spacesView: "explorer", autoAdd: false };
+  if (h === "#console") return { tab: "console", spacesView: "explorer", autoAdd: false };
   if (h.indexOf("#floorcare") === 0) return { tab: "floorcare", spacesView: "explorer", autoAdd: false };
   if (h.indexOf("#sanitation") === 0) return { tab: "sanitation", spacesView: "explorer", autoAdd: false };
   if (h.indexOf("#policing") === 0) return { tab: "policing", spacesView: "explorer", autoAdd: false };
@@ -342,6 +345,28 @@ export function MapsApp() {
     saveClassic(next, note ? { note } : {});
     setData(next);
   }, [setData]);
+  // THE AGENT CONSOLE (agentConsole.ts): a whole list of commands in one go. Worked out first on a
+  // throwaway copy — a list is all or nothing — and only then made for real, as ONE saved change
+  // (one History entry). Also on every hub page as window.opsmatrix.run(commands, { check }).
+  const roleNow = useRef<AccountRole>(role);
+  roleNow.current = role;
+  const runBatch = useCallback((input: unknown, check = false): ConsoleResult => {
+    if (!can(roleNow.current, "schedules")) return { ok: false, changes: 0, saved: false, checkOnly: check, results: [], error: "This login can only look — it cannot change schedules or rooms." };
+    const trial = runConsole(sealDraft(draftOf(dataNow.current)), rulesNow.current, input, { check });
+    if (!trial.ok || trial.checkOnly || !trial.changes) return trial;
+    let done: ConsoleResult = trial;
+    commit((d) => { done = runConsole(d, rulesNow.current, input); }, `Agent console: ${trial.changes} change${trial.changes === 1 ? "" : "s"}`);
+    return { ...done, saved: done.ok };
+  }, [commit]);
+  useEffect(() => {
+    const w = window as unknown as { opsmatrix?: unknown };
+    w.opsmatrix = {
+      run: (input: unknown, opts?: { check?: boolean }) => runBatch(input, !!opts?.check),
+      check: (input: unknown) => runBatch(input, true),
+      help: () => runBatch([{ do: "help" }], true).results[0]?.data
+    };
+    return () => { delete w.opsmatrix; };
+  }, [runBatch]);
   // the History page's undo: already worked out on a copy — save it whole, then show it
   const applyUndo = useCallback((next: ClassicData, undoOf: string, note: string, roomIds: string[] = []): boolean => {
     try {
@@ -835,6 +860,8 @@ export function MapsApp() {
           <h1>Admin Settings — <span>Exporting</span></h1>
         ) : tab === "history" ? (
           <h1>Admin Settings — <span>History</span></h1>
+        ) : tab === "console" ? (
+          <h1>Agent <span>Console</span></h1>
         ) : tab === "workload" ? (
           <h1>Workload <span>Intelligence</span></h1>
         ) : tab === "floorcare" ? (
@@ -1449,6 +1476,10 @@ export function MapsApp() {
 
         {tab === "history" && (
           <HistoryApp data={data} rules={rules} apply={applyUndo} />
+        )}
+
+        {tab === "console" && can(role, "schedules") && (
+          <AgentConsole run={runBatch} />
         )}
 
         {tab === "floorcare" && (
@@ -4105,6 +4136,7 @@ const NAV_PATHS: Record<string, string> = {
   compass: "M12 21a9 9 0 1 0-.01 0ZM15.5 8.5l-2 5-5 2 2-5 5-2Z",
   exporting: "M12 15V4M8 8l4-4 4 4M5 15v5h14v-5",
   history: "M4 12a8 8 0 1 0 2.6-5.9M4 4v4h4M12 8v4.5l3 1.8",
+  console: "M4 5h16v14H4zM7.5 9.5l3 2.5-3 2.5M12.5 15h4",
   inspect: "M12 21a9 9 0 1 0-.01 0ZM8.5 12l2.5 2.5 4.5-5",
   clipboard: "M9 4h6v3H9zM9 4H6.5v17h11V4H15M9 11h6M9 15h6",
   report: "M5 3h10l4 4v14H5zM15 3v4h4M9 17v-4M12 17v-7M15 17v-2",
@@ -4138,6 +4170,7 @@ function SideNav({ tab, go, role }: { tab: Tab; go: (token: string) => void; rol
     { ico: "compass", label: "Scope", token: "hub:scope", on: tab === "scope" },
     { ico: "exporting", label: "Exporting", token: "hub:exporting", on: tab === "exporting" },
     { ico: "history", label: "History", token: "hub:history", on: tab === "history" },
+    { ico: "console", label: "Agent Console", token: "hub:console", on: tab === "console" },
     { ico: "gear", label: "Admin Settings", token: "classic:Admin Settings" }
   ];
   // a schedules-only build leaves the management pages out (edition.ts)
