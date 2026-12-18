@@ -58,7 +58,14 @@ function pinSvgStyles(clonedDoc: Document) {
   }
 }
 
-/** every page of the preview, one PDF page each, Letter portrait, drawn at 2× for crisp print */
+/** the white edge left around each page, in points (a printer cannot print to the very edge) */
+const PDF_MARGIN = 18; // a quarter inch
+
+/**
+ * Every page of the preview, one PDF page each, Letter portrait, drawn at 2× for crisp print. Each
+ * page of the preview is already a real page (a long sheet is cut into pages before it gets here —
+ * PrintSchedule.tsx), so it is drawn as large as the paper allows, centred, never shrunk to a strip.
+ */
 export async function pagesToPdf(pages: HTMLElement[]): Promise<Blob> {
   const { html2canvas, jsPDF } = await loadPdfLibs();
   const pdf = new jsPDF({ unit: "pt", format: "letter", orientation: "portrait" });
@@ -68,11 +75,18 @@ export async function pagesToPdf(pages: HTMLElement[]): Promise<Blob> {
     const canvas = await html2canvas(pages[i], {
       scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false, onclone: pinSvgStyles
     });
-    const ratio = Math.min(W / canvas.width, H / canvas.height);
+    const fit = pageFit(canvas.width, canvas.height, W, H);
     if (i > 0) pdf.addPage();
-    pdf.addImage(canvas.toDataURL("image/jpeg", 0.9), "JPEG", 0, 0, canvas.width * ratio, canvas.height * ratio, undefined, "FAST");
+    pdf.addImage(canvas.toDataURL("image/jpeg", 0.9), "JPEG", fit.x, fit.y, fit.w, fit.h, undefined, "FAST");
   }
   return pdf.output("blob");
+}
+
+/** where a drawn page goes on the paper: as large as fits inside the margin, centred across, from the top */
+export function pageFit(cw: number, ch: number, W: number, H: number): { x: number; y: number; w: number; h: number } {
+  const ratio = Math.min((W - 2 * PDF_MARGIN) / cw, (H - 2 * PDF_MARGIN) / ch);
+  const w = cw * ratio, h = ch * ratio;
+  return { x: (W - w) / 2, y: PDF_MARGIN, w, h };
 }
 
 /** the home-screen app on an iPad / iPhone (no print dialog there) */

@@ -749,24 +749,25 @@ Not every room and not every task is done every day. Once a schedule's days are 
 
 ### 10.1 🖨 Print schedule
 
-Opens a preview: *"This is exactly what prints. Two pages: the room list, and your area on the floor plan."*
+Opens a preview: *"This is exactly what prints, every page full size: the room list, then your area on the floor plan."*
 
-- **Page 1 — DAILY HOUSEKEEPING SCHEDULE:** shift, hours, date, unit, building; the cleaning procedure (when switched on in Scope); **ROOM CLEANING — IN ORDER** (#, room number, name, type, tasks for this clean, a DONE box); breaks and lunch in their place; each ↻ round as a band where it falls in the day ("↻ START-OF-SHIFT ROUND — THROUGH YOUR ROOMS BEFORE THE CLEANING STARTS", "↻ 1:00 PM ROUND — BACK THROUGH YOUR ROOMS", "↻ END-OF-DAY ROUND — …") with its rooms under it, numbered ↻ + the room's own stop number. Footer: "For Internal Use Only".
-- **Page 2 — YOUR AREA:** the floor plan with this schedule's rooms highlighted and numbered in order.
+- **Every page in the preview is one real, full-size Letter page.** A schedule with more rooms than one page holds runs onto as many pages as it needs — a 180-room schedule is about a dozen. Each continued page has the title bar, a "ROOM CLEANING — CONTINUED · Sheet 2 of 3" bar and the column heads again; the totals strip is on the sheet's last page; the footer says "Continues on the next page" and "Page 3 of 12", counted across the whole print-out. **Print every page** — nothing is shrunk to fit any more, so a long print-out is correct. If a page ever comes out small, the device is showing an old copy of the app: reload it.
+
+- **The room list — DAILY HOUSEKEEPING SCHEDULE:** shift, hours, date, unit, building; the cleaning procedure (when switched on in Scope); **ROOM CLEANING — IN ORDER** (#, room number, name, type, tasks for this clean, a DONE box); breaks and lunch in their place; each ↻ round as a band where it falls in the day ("↻ START-OF-SHIFT ROUND — THROUGH YOUR ROOMS BEFORE THE CLEANING STARTS", "↻ 1:00 PM ROUND — BACK THROUGH YOUR ROOMS", "↻ END-OF-DAY ROUND — …") with its rooms under it, numbered ↻ + the room's own stop number. Footer: "For Internal Use Only".
+- **The last page — YOUR AREA:** the floor plan with this schedule's rooms highlighted and numbered in order.
 - No employee name and no OpsMatrix branding appear anywhere on the sheet.
 - The bar has the proprietary checkbox, **🖨 Print**, and **⬇ Save as PDF**. Save as PDF builds the file; a second button then appears — **📤 Print or save the PDF** on an iPad (the share sheet: Print, Save to Files, AirDrop, Mail) or **⬇ Download the PDF** on a computer. The two taps are on purpose.
 - In the home-screen app the plain 🖨 Print button is not shown; use Save as PDF.
-- **A schedule with its days picked (9.6a) prints as a stack.** The preview says *"a sheet for each of the N days, then your area on the floor plan"*, and the bar has **All N days · Mon · Tue · …**. Each day's page 1 is titled "DAILY HOUSEKEEPING SCHEDULE — MONDAY", shows the DAY where the date was, lists only that day's rooms and tasks, and is numbered "Page 2 of 8". **A room keeps its stop number on every day's sheet** — on a day it is not done, its number is simply missing — so the one floor-plan page at the end serves every day. Tap a single day to print that day alone (two pages). The PDF's name carries the days.
+- **A schedule with its days picked (9.6a) prints as a stack.** The preview says *"a sheet for each of the N days, then your area on the floor plan"*, and the bar has **All N days · Mon · Tue · …**. Each day's page 1 is titled "DAILY HOUSEKEEPING SCHEDULE — MONDAY", shows the DAY where the date was, lists only that day's rooms and tasks, and is numbered "Page 2 of 8". **A room keeps its stop number on every day's sheet** — on a day it is not done, its number is simply missing — so the one floor-plan page at the end serves every day. Tap a single day to print that day alone. The PDF's name carries the days.
 - **← Back** returns to the schedules.
 
 ### 10.2 ⬇ Client schedule export
 
 Downloads **"<schedule name> — client schedule.xlsx"** — **the schedule as a daily list**: Monday's rooms in cleaning order, then Tuesday's, and so on for every day the schedule runs (five days, seven days…). **One row for every room on every day it is cleaned**, so a room done on Mondays only appears under Monday and nowhere else, and a task done once a week is among the room's tasks on that one day only.
 
-Columns: **Day** (Monday…), **Order**, Stop #, **Visit**, **Start Time**, then Room Number, Room Name, Room Type, Square Feet, Cleaning Tasks, Priority, Est. Minutes, Schedule #, Schedule, Shift, Hours, Building, Floor, Department, Days, Not Every Day.
+Columns: **Day** (Monday…), **Order**, **Visit**, **Start Time**, then Room Number, Room Name, Room Type, Square Feet, Cleaning Tasks, Priority, Est. Minutes, Schedule #, Schedule, Shift, Hours, Building, Floor, Department, Days, Not Every Day. **There is no Stop # column in this file** (Josh, 2026-12-18: one number, not two) — it remains in the Schedules export workbook, whose sheets are joined by it.
 
-- **Order is the exact order of the day**: 1, 2, 3… down each day with no gaps, starting again at 1 on the next day. **Every line counts — a room that is visited again on a round is its own line with its own Order number, placed where that visit happens.** This is the column to follow when the order matters.
-- **Stop #** is the room's own number on the schedule; a room keeps it on every day (so on a day a room is not done its number is skipped), and a return visit shows it with **↻** in front.
+- **Order is the exact order of the day**: 1, 2, 3… down each day with no gaps, starting again at 1 on the next day. **Every line counts — a room that is visited again on a round is its own line with its own Order number, placed where that visit happens.**
 - **Visit** says what the line is: **Clean** for the room's own clean, or the round — "Start-of-shift round", "1:00 PM round", "End-of-day round".
 - **Start Time** is the clock time of that line. Like Est. Minutes it reads "—" unless **Include proprietary details** is on.
 - "Days" and "Not Every Day" still say, in words, the days the stop is made ("Mon–Fri") and its tasks that are not done on every one of them ("High Dusting: Mon").

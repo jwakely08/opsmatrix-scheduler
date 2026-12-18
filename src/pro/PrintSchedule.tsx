@@ -1,4 +1,4 @@
-// The printable daily schedule. Two pages, exactly the format Josh uses:
+// The printable daily schedule, exactly the format Josh uses:
 //   page 1 — the cleaning procedure, then the whole shift in running order:
 //            start-of-shift duties (cart setup), the rooms with the tasks
 //            OpsMatrix says each needs on THIS schedule, breaks, and the
@@ -10,16 +10,24 @@
 // prints as a STACK: page 1 once for each day it runs — that day's rooms and tasks only, the day's
 // name in the title — then the floor-plan page once, since a room keeps its number on every day.
 //
+// EVERY PAGE IS A REAL, FULL-SIZE LETTER PAGE (Josh, 2026-12-18: "sometimes they'll be like 10 pages
+// long and that's OK… but when I go to print them they are just really small and hard to read"). A
+// day's sheet with more rooms than one page holds is cut between rows into as many pages as it needs
+// (printPages.ts): the title bar and the column heads again on each, the totals on the last, "Page 3
+// of 12" counted across the whole print-out. It is laid out once to be measured, then cut — so what
+// is on screen is what prints, and the PDF never has to shrink a tall sheet to fit.
+//
 // No employee name appears anywhere: any worker can be handed any schedule.
 // Paper says task NAMES only ("General Clean", "Mop") — the General Clean
 // formula stays on screen, in exports and in Scope (Josh, 2026-10-12).
-import React, { useMemo } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   rectifyForDisplay, pathFrom, centroidOf, boundsOf,
   type ClassicPlan, type ClassicSpace,
   schedName
 } from "./classicStore";
 import { shiftDutyPhrase, type ScheduleDoc, type DocDuty, type DocRow } from "./scheduleDoc";
+import { paginate } from "./printPages";
 
 // No priority on the printed sheet at all (Josh, 2026-11-02: "that's not a data point I'm collecting
 // for this project") — it stays in the system and in the Excel exports.
@@ -37,12 +45,25 @@ export function PrintSchedule({ doc, days, plan, spaces, showMinutes = true, sho
    *  reasons, until a contract is signed — the proprietary checkbox brings both back */
   showTimes?: boolean;
 }) {
+  // how many pages each day's sheet came to — it says so once it has been measured
+  const sheets = days ?? [doc];
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const keyOf = (d: ScheduleDoc) => String(d.day ?? "all");
+  const pagesOf = (d: ScheduleDoc) => counts[keyOf(d)] ?? 1;
+  const total = sheets.reduce((a, d) => a + pagesOf(d), 0) + (plan ? 1 : 0);
+  let before = 0;
   return (
     <div className={"printdoc" + (showMinutes ? "" : " nominutes") + (showTimes ? "" : " notimes")}>
-      {(days ?? [doc]).map((d, i) => (
-        <PageOne key={d.day ?? "all"} doc={d} page={i + 1} pages={(days?.length ?? 1) + (plan ? 1 : 0)} />
-      ))}
-      {plan && <PageTwo doc={doc} plan={plan} spaces={spaces} page={(days?.length ?? 1) + 1} pages={(days?.length ?? 1) + 1}
+      {sheets.map((d) => {
+        const first = before + 1;
+        before += pagesOf(d);
+        return (
+          <DaySheet key={keyOf(d)} doc={d} first={first} total={total} hasPlan={Boolean(plan)}
+            look={(showMinutes ? "m" : "") + (showTimes ? "t" : "")}
+            onCount={(n) => setCounts((c) => (c[keyOf(d)] === n ? c : { ...c, [keyOf(d)]: n }))} />
+        );
+      })}
+      {plan && <PageTwo doc={doc} plan={plan} spaces={spaces} page={total} pages={total}
         stack={days ? days.map((d) => d.dayName ?? "") : undefined} />}
     </div>
   );
@@ -56,29 +77,118 @@ function hours(mins: number): string {
   return m ? `${h} hr ${m} min` : `${h} hr`;
 }
 
-// ── page 1: the running order ───────────────────────────────────────────────
+// ── the running order: one day's sheet, on as many pages as it needs ─────────
 
-function PageOne({ doc, page, pages }: { doc: ScheduleDoc; page: number; pages: number }) {
+/** a Letter page inside 0.4in margins — what .printpage is on screen and on paper */
+const PAGE_W_IN = 7.7, PAGE_H_IN = 10.2;
+
+function DaySheet({ doc, first, total, hasPlan, look, onCount }: {
+  doc: ScheduleDoc;
+  /** the number of this sheet's first page in the whole print-out, and how many pages that is */
+  first: number;
+  total: number;
+  hasPlan: boolean;
+  /** which columns are showing — a changed look changes the row heights, so the sheet is cut again */
+  look: string;
+  onCount: (pages: number) => void;
+}) {
   const hasDuties = doc.startDuties.length + doc.endDuties.length > 0;
   // the run ends when its last stop does: the rooms, or a round / the end duties after them
   const lastStop = [...doc.timeline].reverse().find((i) => i.kind === "room");
   const runEnd = hasDuties || (lastStop?.kind === "room" && lastStop.row.round) ? doc.dayEnd : doc.roomsEnd;
+  const runTitle = hasDuties ? "YOUR SHIFT — IN ORDER" : "ROOM CLEANING — IN ORDER";
 
-  return (
-    <section className="printpage">
-      <header className="pbar">
-        <div>
-          <h1>DAILY HOUSEKEEPING SCHEDULE{doc.dayName ? ` — ${doc.dayName.toUpperCase()}` : ""}</h1>
-          <p>Environmental Services · {doc.name}{doc.dayName ? ` · ${doc.dayName}'s sheet` : ""}</p>
-        </div>
-        {/* no product branding on the printed sheet (Josh, 2026-11-02) — the schedule's name stands here
-            (2026-12-17: its name only, never the number it was made under) */}
-        <div className="pbrand">
-          <b>{schedName(doc)}</b>
-          <span>{doc.date}</span>
-        </div>
-      </header>
+  // rooms, breaks, the rounds and start/end duties in the order the day happens
+  const rows: { node: React.ReactNode; heading: boolean }[] = doc.timeline.map((item, i) => item.kind === "room"
+    ? { heading: false, node: <RoomRow key={(item.row.round ? "r" + item.row.roundKey + "-" : "") + item.row.spaceId} r={item.row} /> }
+    : item.kind === "duty"
+      ? { heading: false, node: <DutyRow key={"d" + item.duty.id} d={item.duty} /> }
+      : item.kind === "round"
+        ? {
+          heading: true,
+          node: (
+            <tr className="pround" key={"round-" + item.round.key}>
+              <td colSpan={8}>
+                ↻ {item.round.label.toUpperCase()} — {item.round.note.toUpperCase()}<span className="ptime"> · {item.round.startTime} – {item.round.endTime}</span><span className="pmin"> · {item.round.minutes} MIN</span>
+              </td>
+            </tr>
+          )
+        }
+        : {
+          heading: false,
+          node: (
+            <tr className="plunch" key={"b" + item.brk.id + i}>
+              <td colSpan={8}>
+                {item.brk.label.toUpperCase()} · {item.brk.startTime} – {item.brk.endTime}<span className="pmin"> · {item.brk.minutes} MIN</span>{item.brk.unpaid ? " · UNPAID" : ""}
+              </td>
+            </tr>
+          )
+        });
+  if (!doc.rows.length) {
+    rows.push({
+      heading: false,
+      node: (
+        <tr key="empty"><td colSpan={8} className="pempty">
+          {doc.dayName ? `No rooms on ${doc.dayName}.` : "No rooms on this schedule yet — add them on the map in OpsMatrix."}
+        </td></tr>
+      )
+    });
+  }
 
+  // WHERE THE PAGES TURN. The sheet is laid out whole once (nothing is painted in between), its parts
+  // are measured, and it is then drawn again as pages. What is on the sheet — not which object it
+  // came in — decides when to measure again, so a redraw of the screen never re-cuts a sheet.
+  const sig = useMemo(
+    () => look + JSON.stringify([doc.timeline, doc.procedure, doc.nonSpace, doc.name, doc.dayName, doc.totals]),
+    [doc, look]
+  );
+  const whole = useRef<HTMLElement>(null);
+  const [cut, setCut] = useState<{ sig: string; pages: [number, number][] } | null>(null);
+  const pages = cut && cut.sig === sig ? cut.pages : null;
+  useLayoutEffect(() => {
+    if (pages) return;
+    const el = whole.current;
+    const table = el?.querySelector<HTMLElement>("table.prooms");
+    const head = table?.querySelector<HTMLElement>("thead");
+    const bar = el?.querySelector<HTMLElement>(".pbar");
+    const run = el?.querySelector<HTMLElement>(".psection.prun");
+    const foot = el?.querySelector<HTMLElement>(".pfoot");
+    if (!el || !table || !head || !bar || !run || !foot) return;
+    const box = (e: Element) => e.getBoundingClientRect();
+    const sheet = box(el), t = box(table), th = box(head).height, f = box(foot).height;
+    const inch = sheet.width / PAGE_W_IN; // however the screen has scaled it
+    const gap = parseFloat(getComputedStyle(run).marginTop) || 0;
+    setCut({
+      sig,
+      pages: paginate({
+        page: PAGE_H_IN * inch - f - inch / 16, // a hair under, so a rounding never spills a row
+        top: t.top - sheet.top + th,
+        contTop: box(bar).height + gap + box(run).height + th,
+        tail: Math.max(0, sheet.bottom - t.bottom - f),
+        rows: [...table.querySelectorAll<HTMLElement>("tbody > tr")].map((tr) => box(tr).height),
+        heading: rows.map((r) => r.heading)
+      })
+    });
+  }, [pages, sig]); // eslint-disable-line react-hooks/exhaustive-deps
+  const count = pages ? pages.length : 1;
+  useLayoutEffect(() => { onCount(count); }, [count]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const titleBar = (
+    <header className="pbar">
+      <div>
+        <h1>DAILY HOUSEKEEPING SCHEDULE{doc.dayName ? ` — ${doc.dayName.toUpperCase()}` : ""}</h1>
+        <p>Environmental Services · {doc.name}{doc.dayName ? ` · ${doc.dayName}'s sheet` : ""}</p>
+      </div>
+      {/* no product branding on the printed sheet (Josh, 2026-11-02) — the schedule's name stands here
+          (2026-12-17: its name only, never the number it was made under) */}
+      <div className="pbrand">
+        <b>{schedName(doc)}</b>
+        <span>{doc.date}</span>
+      </div>
+    </header>
+  );
+  const opening = (
+    <>
       <table className="pinfo">
         <thead>
           <tr><th>SHIFT</th><th>HOURS</th><th>{doc.dayName ? "DAY" : "DATE"}</th><th>UNIT</th><th>BUILDING</th></tr>
@@ -108,55 +218,27 @@ function PageOne({ doc, page, pages }: { doc: ScheduleDoc; page: number; pages: 
           </ol>
         </>
       )}
-
-      <SectionBar
-        title={hasDuties ? "YOUR SHIFT — IN ORDER" : "ROOM CLEANING — IN ORDER"}
-        right={`${doc.shiftStart} – ${runEnd}`}
-        time
-      />
-
-      <table className="prooms">
-        <thead>
-          <tr>
-            <th className="c-ord">#</th>
-            <th className="c-time">TIME</th>
-            <th className="c-num">ROOM #</th>
-            <th className="c-name">ROOM NAME</th>
-            <th className="c-type">ROOM TYPE</th>
-            <th className="c-task">TASKS FOR THIS CLEAN</th>
-            <th className="c-min">EST. MIN</th>
-            <th className="c-done">DONE</th>
-          </tr>
-        </thead>
-        <tbody>
-          {/* rooms, breaks, the rounds and start/end duties in the order the day happens */}
-          {doc.timeline.map((item, i) => item.kind === "room"
-            ? <RoomRow key={(item.row.round ? "r" + item.row.roundKey + "-" : "") + item.row.spaceId} r={item.row} />
-            : item.kind === "duty"
-              ? <DutyRow key={"d" + item.duty.id} d={item.duty} />
-              : item.kind === "round"
-                ? (
-                  <tr className="pround" key={"round-" + item.round.key}>
-                    <td colSpan={8}>
-                      ↻ {item.round.label.toUpperCase()} — {item.round.note.toUpperCase()}<span className="ptime"> · {item.round.startTime} – {item.round.endTime}</span><span className="pmin"> · {item.round.minutes} MIN</span>
-                    </td>
-                  </tr>
-                )
-              : (
-                <tr className="plunch" key={"b" + item.brk.id + i}>
-                  <td colSpan={8}>
-                    {item.brk.label.toUpperCase()} · {item.brk.startTime} – {item.brk.endTime}<span className="pmin"> · {item.brk.minutes} MIN</span>{item.brk.unpaid ? " · UNPAID" : ""}
-                  </td>
-                </tr>
-              ))}
-          {!doc.rows.length && (
-            <tr><td colSpan={8} className="pempty">
-              {doc.dayName ? `No rooms on ${doc.dayName}.` : "No rooms on this schedule yet — add them on the map in OpsMatrix."}
-            </td></tr>
-          )}
-        </tbody>
-      </table>
-
+    </>
+  );
+  const roomTable = (from: number, to: number) => (
+    <table className="prooms">
+      <thead>
+        <tr>
+          <th className="c-ord">#</th>
+          <th className="c-time">TIME</th>
+          <th className="c-num">ROOM #</th>
+          <th className="c-name">ROOM NAME</th>
+          <th className="c-type">ROOM TYPE</th>
+          <th className="c-task">TASKS FOR THIS CLEAN</th>
+          <th className="c-min">EST. MIN</th>
+          <th className="c-done">DONE</th>
+        </tr>
+      </thead>
+      <tbody>{rows.slice(from, to).map((r) => r.node)}</tbody>
+    </table>
+  );
+  const closing = (
+    <>
       {/* The other kind of work: duties that are not tied to a room list, so
           they carry no running order, no clock time and no room columns.
           Deliberately a different shape on the page. */}
@@ -185,13 +267,50 @@ function PageOne({ doc, page, pages }: { doc: ScheduleDoc; page: number; pages: 
       )}
 
       <SummaryStrip doc={doc} />
+    </>
+  );
+  const footer = (n: number, last: boolean) => (
+    <footer className={"pfoot" + (last ? "" : " push")}>
+      <span>For Internal Use Only</span>
+      <span>
+        {!last ? "Continues on the next page"
+          : !hasPlan ? "" : total === 2 ? "See reverse for your area on the floor plan" : "Your area on the floor plan is the last page"}
+      </span>
+      <span>Page {first + n} of {total} · {schedName(doc)} · {doc.shift}{doc.dayName ? ` · ${doc.dayName}` : ""}</span>
+    </footer>
+  );
 
-      <footer className="pfoot">
-        <span>For Internal Use Only</span>
-        <span>{pages > 2 ? "Your area on the floor plan is the last page" : pages === 2 ? "See reverse for your area on the floor plan" : ""}</span>
-        <span>Page {page} of {pages} · {schedName(doc)} · {doc.shift}{doc.dayName ? ` · ${doc.dayName}` : ""}</span>
-      </footer>
-    </section>
+  // not cut yet: the whole sheet, to be measured (this is never what is painted)
+  if (!pages) {
+    return (
+      <section className="printpage pmeasure" ref={whole}>
+        {titleBar}
+        {opening}
+        <SectionBar run title={runTitle} right={`${doc.shiftStart} – ${runEnd}`} time />
+        {roomTable(0, rows.length)}
+        {closing}
+        {footer(0, true)}
+      </section>
+    );
+  }
+  return (
+    <>
+      {pages.map(([from, to], n) => {
+        const last = n === pages.length - 1;
+        return (
+          <section className="printpage" key={n}>
+            {titleBar}
+            {n === 0 && opening}
+            {n === 0
+              ? <SectionBar run title={runTitle} right={`${doc.shiftStart} – ${runEnd}`} time />
+              : <SectionBar run title={runTitle.replace("IN ORDER", "CONTINUED")} right={`Sheet ${n + 1} of ${pages.length}`} />}
+            {roomTable(from, to)}
+            {last && closing}
+            {footer(n, last)}
+          </section>
+        );
+      })}
+    </>
   );
 }
 
@@ -233,9 +352,9 @@ function DutyRow({ d }: { d: DocDuty }) {
   );
 }
 
-function SectionBar({ title, right, duties, time }: { title: string; right: string; duties?: boolean; time?: boolean }) {
+function SectionBar({ title, right, duties, time, run }: { title: string; right: string; duties?: boolean; time?: boolean; run?: boolean }) {
   return (
-    <div className={"psection" + (duties ? " duties" : "")}>
+    <div className={"psection" + (duties ? " duties" : "") + (run ? " prun" : "")}>
       <span>{title}</span>
       {/* a clock range (how long the run takes) goes with the "Show times" switch */}
       <em className={time ? "ptime" : undefined}>{right}</em>

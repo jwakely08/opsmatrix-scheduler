@@ -1650,8 +1650,8 @@ function PrintPreview({ data, rules, scheduleId, onClose, proprietary, onProprie
         <h2>{schedName(doc)}</h2>
         <span className="hint">
           {stack && shown && shown.length > 1
-            ? `This is exactly what prints: a sheet for each of the ${shown.length} days, then your area on the floor plan.`
-            : "This is exactly what prints. Two pages: the room list, and your area on the floor plan."}
+            ? `This is exactly what prints, every page full size: a sheet for each of the ${shown.length} days, then your area on the floor plan.`
+            : "This is exactly what prints, every page full size: the room list, then your area on the floor plan."}
         </span>
         {stack && (
           <span className="printdays" role="group" aria-label="Which days to print">
@@ -1666,7 +1666,7 @@ function PrintPreview({ data, rules, scheduleId, onClose, proprietary, onProprie
         <span className="grow" />
         {/* Josh, 2026-11-02: the one proprietary switch, right here where the sheet is printed (the same
             checkbox sits on the Schedules tab) */}
-        <label className="checkline printopt" title="On: the clock times and the estimated minutes print. Off: they stay off the sheet.">
+        <label className="checkline printopt">
           <input type="checkbox" checked={proprietary} onChange={(e) => onProprietary(e.target.checked)} />
           <span>Include proprietary details (times, minutes)</span>
         </label>
