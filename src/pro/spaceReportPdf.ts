@@ -2,7 +2,7 @@
 // kilobytes for a whole hospital, written in a moment. Letter pages, 10pt type, the column heads on
 // every page, each building · floor under its own bar with its totals, "Page 3 of 41" at the foot.
 import { loadPdfLibs } from "./pdfExport";
-import { layoutSpaceReport, pdfText, sqft, SR, SPACE_REPORT_HEADERS, type SpaceReport } from "./spaceReport";
+import { layoutSpaceReport, pdfText, reportKind, sqft, SR, SPACE_REPORT_HEADERS, type SpaceReport } from "./spaceReport";
 
 interface TextPdf {
   addPage(): void;
@@ -42,7 +42,7 @@ export async function spaceReportPdf(report: SpaceReport, date: string): Promise
     // the title bar, on every page
     fill(TEAL, M, y, CW, SR.HEAD - 6);
     font("bold", 15, [255, 255, 255]); pdf.text("SPACE REPORT", M + 12, y + 18);
-    font("normal", 9, [255, 255, 255]); pdf.text(`Environmental Services · ${label}`, M + 12, y + 31);
+    font("normal", 9, [255, 255, 255]); pdf.text(`Environmental Services · ${reportKind(report)} · ${label}`, M + 12, y + 31);
     font("bold", 11, [255, 255, 255]); pdf.text(label, M + CW - 12, y + 17, { align: "right" });
     font("normal", 9, [255, 255, 255]); pdf.text(date, M + CW - 12, y + 31, { align: "right" });
     y += SR.HEAD;
@@ -100,7 +100,7 @@ export async function spaceReportPdf(report: SpaceReport, date: string): Promise
   for (let p = 1; p <= n; p++) {
     pdf.setPage(p);
     font("normal", 8, SOFT);
-    pdf.text(`Space report · ${label} · ${date}`, M, SR.H - M - 2);
+    pdf.text(`Space report · ${reportKind(report)} · ${label} · ${date}`, M, SR.H - M - 2);
     pdf.text(`Page ${p} of ${n}`, M + CW, SR.H - M - 2, { align: "right" });
   }
   return pdf.output("blob");

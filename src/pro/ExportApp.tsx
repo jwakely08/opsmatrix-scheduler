@@ -418,8 +418,9 @@ export function ExportApp({ data, rules, commit }: {
         <b>🖨 Space report — print or PDF</b>
         <span>
           The finished room list for the selection above, ready to print or hand over: Room Number,
-          Room Name, Room Type, Fixtures and Square Feet. Grouped by building and floor, with the
-          totals for each floor and for the whole report.
+          Room Name, Room Type, Fixtures and Square Feet. Cleanable space only — rooms EVS does not
+          clean are left off unless you tick the box on the report. Grouped by building and floor,
+          with the totals for each floor and for the whole report.
         </span>
       </button>
       <button className="upltile" onClick={() => download("data")}>
@@ -459,7 +460,7 @@ export function ExportApp({ data, rules, commit }: {
       <ClientValuesSection data={data} rules={rules} commit={commit} />
 
       <TemplatesSection data={data} commit={commit} />
-      {report && <SpaceReportPreview data={data} scope={scope} onClose={() => setReport(false)} />}
+      {report && <SpaceReportPreview data={data} rules={rules} scope={scope} onClose={() => setReport(false)} />}
     </div>
   );
 }
