@@ -17,7 +17,7 @@
 // Pure: `runConsole` changes the copy it is given and returns the answer. agentConsole.test.ts.
 import {
   addRoomsToSchedule, applyRoomPatch, coverageForSpace, createSchedule, deleteSchedule, duplicateSpace, nonSpaceTaskMinutes,
-  notCleaned, refreshScheduleCoverage, removeRoomsFromSchedule, schedName, setCoverage, setScheduleNote, syncSpaceMinutes,
+  notCleaned, spaceIncomplete, refreshScheduleCoverage, removeRoomsFromSchedule, schedName, setCoverage, setScheduleNote, syncSpaceMinutes,
   uncovered, FLOOR_TYPES,
   type ClassicData, type ClassicSchedule, type ClassicSpace
 } from "./classicStore";
@@ -105,7 +105,7 @@ export const CONSOLE_HELP = {
     "schedule": { schedule: "102" },
     "sheet": { schedule: "102", day: "Mon" },
     "week": { schedule: "102" },
-    "rooms": { where: { building: "", floor: "", department: "", type: "", floorType: "", schedule: "102 | none", search: "" }, limit: 500 },
+    "rooms": { where: { building: "", floor: "", department: "", type: "", floorType: "", schedule: "102 | none", search: "", attention: false }, limit: 500 },
     "room": { room: "N-101" },
     "unassigned": { where: { floor: "3" } },
     "roomtypes": {},
@@ -241,6 +241,8 @@ function world(data: ClassicData, rules: Rules) {
       eq("building", sp.building) && eq("floor", sp.floor) && eq("department", sp.department) &&
       eq("type", sp.roomType) && eq("floorType", sp.floorType) &&
       (!q || [sp.roomNumber, sp.roomName, sp.roomType, sp.department].some((v) => low(v).includes(q))) &&
+      // red on the Max Space map: something is still to be filled in
+      (w.attention !== true || spaceIncomplete(sp, rules).length > 0) &&
       (!sched || (on ? on.has(sp.id) : coverageForSpace(data, sp.id).length === 0)));
   }
 
@@ -273,6 +275,12 @@ function world(data: ClassicData, rules: Rules) {
     return {
       ...roomOut(sp),
       onFloorMap: Array.isArray(sp.visualPts) && sp.visualPts.length > 2,
+      // WHY A ROOM IS RED in Max Space (Josh, 2026-12-18: "will not turn blue from red… I don't know
+      // why"): exactly what the map goes by — empty means it is not red. A room type of "Other" counts
+      // as no room type; square feet of 0 as none.
+      cleanedByEvs: !notCleaned(rules, sp),
+      redOnMap: spaceIncomplete(sp, rules).length > 0,
+      missing: spaceIncomplete(sp, rules),
       tasks: requiredTasks(rules, sp).map(taskName),
       doneBy: coverageForSpace(data, sp.id).map((c) => ({
         schedule: schedName(schedules().find((s) => s.id === c.scheduleId)), generalClean: c.primary, tasks: c.tasks.map(taskName)
