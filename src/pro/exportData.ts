@@ -301,10 +301,11 @@ export function clientValueRows(data: ClassicData, rules: Rules): Cell[][] {
  */
 export const CLIENT_SCHEDULE_HEADERS = [
   // THE EXACT ORDER (Josh, 2026-12-18): "Order" counts every line of the day 1, 2, 3… with no gaps —
-  // a room visited again on a round is its own line, numbered where it happens. "Stop #" stays the
-  // room's own number on the schedule (↻ in front on a return visit); "Visit" says which it is —
-  // "Clean", or the round ("1:00 PM round"); "Start Time" is the clock, unreported with the minutes.
-  "Order", "Stop #", "Visit", "Start Time", "Room Number", "Room Name", "Room Type", "Square Feet", "Cleaning Tasks", "Priority", "Est. Minutes",
+  // a room visited again on a round is its own line, numbered where it happens. "Visit" says which
+  // it is — "Clean", or the round ("1:00 PM round"); "Start Time" is the clock, unreported with the
+  // minutes. There is NO "Stop #" on this sheet any more (Josh, same day: one number, not two) — it
+  // stays in the schedules workbook, whose sheets are joined by it.
+"Order", "Visit", "Start Time", "Room Number", "Room Name", "Room Type", "Square Feet", "Cleaning Tasks", "Priority", "Est. Minutes",
   "Schedule #", "Schedule", "Shift", "Hours", "Building", "Floor", "Department",
   // a schedule planned by day: the days the room is done, and its tasks not done on every one of them
   "Days", "Not Every Day"
@@ -325,15 +326,15 @@ export function clientScheduleRows(
   for (const day of listDays(week)) {
     const doc = buildScheduleDoc(data, rules, sched, day == null ? {} : { day });
     const hours = `${doc.shiftStart} – ${doc.shiftEnd}`;
-    // every stop in the order the day happens — the rooms, and each round's visits where the round falls
-    // (↻ with the room's own stop number). Building, floor and department are the ROOM's own (Josh:
+    // every stop in the order the day happens — the rooms, and each round's visits where the round falls.
+    // Building, floor and department are the ROOM's own (Josh:
     // "separate it out by floor and by department"), so a sheet sorts cleanly by any of them.
     let nth = 0;
     for (const r of dayStops(doc)) {
       const sp = byId.get(r.spaceId);
       rows.push([
         day == null ? "" : DAY_NAME[day],
-        ++nth, r.round ? `↻ ${r.order}` : r.order, r.round ? (r.roundLabel ?? "Round") : "Clean",
+        ++nth, r.round ? (r.roundLabel ?? "Round") : "Clean",
         opts?.includeMinutes ? r.startTime : UNREPORTED, txt(r.roomNumber), txt(r.roomName), txt(r.roomType),
         Math.round(Number(sp?.squareFeet) || 0) || "",
         r.tasks.join(" + "), r.priority, opts?.includeMinutes ? r.minutes : UNREPORTED,

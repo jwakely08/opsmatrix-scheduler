@@ -357,8 +357,8 @@ describe("the schedules workbook — rounds at the start of the shift and at set
     expect(sched[1][sched[0].indexOf("Room Minutes")]).toBe(12);   // 6 for the clean (its fixture's minute in it) + 3 rounds × 2
     // and the client sheet lists the same four stops, the round ones marked ↻
     // "Order" counts every line 1, 2, 3, 4 — so where each return falls is written down, not implied
-    expect(clientScheduleRows(d, r2, s).slice(1).map((r) => [r[1], r[2], r[3]])).toEqual([
-      [1, "↻ 1", "Start-of-shift round"], [2, 1, "Clean"], [3, "↻ 1", "1:00 PM round"], [4, "↻ 1", "End-of-day round"]
+    expect(clientScheduleRows(d, r2, s).slice(1).map((r) => [r[1], r[2]])).toEqual([
+      [1, "Start-of-shift round"], [2, "Clean"], [3, "1:00 PM round"], [4, "End-of-day round"]
     ]);
   });
 });
@@ -382,15 +382,17 @@ describe("the client schedule sheet (Josh, 2026-11-02: his columns, in schedule 
     // "Day" in front — blank here, the schedule's days are not picked — then the columns it always had
     expect(full[0]).toEqual(["Day", ...CLIENT_SCHEDULE_HEADERS]);
     expect(full.slice(1).map((r) => r[0])).toEqual(["", ""]);
-    // the exact order, in front (2026-12-18): Order, then Stop #, which visit it is, and its clock time
-    expect(full[0].slice(1, 5)).toEqual(["Order", "Stop #", "Visit", "Start Time"]);
-    expect(full.slice(1).map((r) => r.slice(1, 5))).toEqual([[1, 1, "Clean", "—"], [2, "↻ 1", "End-of-day round", "—"]]);
+    // the exact order, in front (2026-12-18): Order, which visit it is, and its clock time — one
+    // number, not two: there is no Stop # on this sheet
+    expect(full[0].slice(1, 4)).toEqual(["Order", "Visit", "Start Time"]);
+    expect(full[0]).not.toContain("Stop #");
+    expect(full.slice(1).map((r) => r.slice(1, 4))).toEqual([[1, "Clean", "—"], [2, "End-of-day round", "—"]]);
     const timed = clientScheduleRows(d, r2, s, { includeMinutes: true });
-    expect(timed.slice(1).map((r) => String(r[4]))).toEqual([expect.stringMatching(/^\d+:\d\d [AP]M$/), expect.stringMatching(/^\d+:\d\d [AP]M$/)]);
-    // …then the columns it always had: Stop # and the rest, as they were
-    const rows = full.map((r) => [r[2], ...r.slice(5)]);
-    expect(rows[0].slice(0, 17)).toEqual(["Stop #", "Room Number", "Room Name", "Room Type", "Square Feet", "Cleaning Tasks", "Priority", "Est. Minutes", "Schedule #", "Schedule", "Shift", "Hours", "Building", "Floor", "Department", "Days", "Not Every Day"]);
-    expect(rows.slice(1).map((r) => [r[0], r[1]])).toEqual([[1, "E2-2040"], ["↻ 1", "E2-2040"]]);
+    expect(timed.slice(1).map((r) => String(r[3]))).toEqual([expect.stringMatching(/^\d+:\d\d [AP]M$/), expect.stringMatching(/^\d+:\d\d [AP]M$/)]);
+    // …then the columns it always had, as they were (the Order stands where Stop # stood)
+    const rows = full.map((r) => [r[1], ...r.slice(4)]);
+    expect(rows[0].slice(0, 17)).toEqual(["Order", "Room Number", "Room Name", "Room Type", "Square Feet", "Cleaning Tasks", "Priority", "Est. Minutes", "Schedule #", "Schedule", "Shift", "Hours", "Building", "Floor", "Department", "Days", "Not Every Day"]);
+    expect(rows.slice(1).map((r) => [r[0], r[1]])).toEqual([[1, "E2-2040"], [2, "E2-2040"]]);
     expect(rows[1].slice(2, 7)).toEqual(["Med Room", "Exam Room", 180, "Trash Pull + Vacuuming", "Medium"]);
     expect(rows[2][5]).toBe("2nd Trash Pull");
     expect(String(rows[1][8])).toMatch(/^\d+$/);              // the schedule's number, on its own
@@ -412,10 +414,10 @@ describe("the client schedule sheet (Josh, 2026-11-02: his columns, in schedule 
     const col = (name: string) => rows[0].indexOf(name);
     // each day's Order starts again at 1
     expect(rows.slice(1).map((r) => r[col("Order")])).toEqual([1, 2, 1, 1, 1, 1]);
-    expect(rows.slice(1).map((r) => [r[0], r[col("Stop #")], r[col("Cleaning Tasks")]])).toEqual([
-      ["Monday", 1, "Trash Pull + Vacuuming"], ["Monday", "↻ 1", "2nd Trash Pull"],
-      ["Tuesday", 1, "Trash Pull + Vacuuming"], ["Wednesday", 1, "Trash Pull + Vacuuming"],
-      ["Thursday", 1, "Trash Pull + Vacuuming"], ["Friday", 1, "Trash Pull + Vacuuming"]
+    expect(rows.slice(1).map((r) => [r[0], r[col("Visit")], r[col("Cleaning Tasks")]])).toEqual([
+      ["Monday", "Clean", "Trash Pull + Vacuuming"], ["Monday", "End-of-day round", "2nd Trash Pull"],
+      ["Tuesday", "Clean", "Trash Pull + Vacuuming"], ["Wednesday", "Clean", "Trash Pull + Vacuuming"],
+      ["Thursday", "Clean", "Trash Pull + Vacuuming"], ["Friday", "Clean", "Trash Pull + Vacuuming"]
     ]);
     // the day words stay where they were
     expect(rows[1].slice(col("Days"), col("Days") + 2)).toEqual(["Mon–Fri", ""]);
@@ -446,14 +448,14 @@ describe("the client schedule sheet (Josh, 2026-11-02: his columns, in schedule 
     const r3: typeof r2 = JSON.parse(JSON.stringify(r2));
     r3.roomTypes.find((t) => t.id === "exam-room")!.frequency = "2x / week";
     const rows = clientScheduleRows(d, r3, s).slice(1);
-    const cleans = rows.filter((r) => r[3] === "Clean");
+    const cleans = rows.filter((r) => r[2] === "Clean");
     expect(cleans).toHaveLength(2);
     // on two different days, and on no other day's list — the room keeps its stop number on both
     expect(new Set(cleans.map((r) => r[0])).size).toBe(2);
     for (const r of cleans) expect(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]).toContain(r[0]);
     // and a hand pick moves it: Tuesday and Thursday
     expect(setItemDays(d, r3, s.id, "r:sp-manual", [2, 4])).toBe(true);
-    expect(clientScheduleRows(d, r3, s).slice(1).filter((r) => r[3] === "Clean").map((r) => r[0])).toEqual(["Tuesday", "Thursday"]);
+    expect(clientScheduleRows(d, r3, s).slice(1).filter((r) => r[2] === "Clean").map((r) => r[0])).toEqual(["Tuesday", "Thursday"]);
     const daily = schedulesWorkbookSheets(d, r3).find((x) => x.name === "Daily List")!.rows;
     expect(daily.slice(1).filter((r) => r[daily[0].indexOf("Visit")] === "Clean").map((r) => r[0])).toEqual(["Tuesday", "Thursday"]);
   });
