@@ -13,6 +13,7 @@ import {
   type ExportScope, type Cell
 } from "./exportData";
 import { loadSheetJs, fileToSheets } from "./sheetFile";
+import { SpaceReportPreview } from "./SpaceReport";
 import {
   parseClientValues, loadClientValues, writeClientValues, carryPicks, resolverFor, setClientPick, clientTaskKeys, HOW_WORDS,
   type ClientValues, type How
@@ -315,6 +316,7 @@ export function ExportApp({ data, rules, commit }: {
   const [department, setDepartment] = useState("");
   const [roomId, setRoomId] = useState("");
   const [msg, setMsg] = useState("");
+  const [report, setReport] = useState(false);
 
   const scope: ExportScope = roomId
     ? { roomId }
@@ -411,6 +413,15 @@ export function ExportApp({ data, rules, commit }: {
       </p>
 
       <h3>Pick the format</h3>
+      {/* Josh, 2026-12-18: "a finalized space report… room number, room name, room type, fixtures and square footage" */}
+      <button className="upltile" onClick={() => { if (!selected.length) { setMsg("⚠ Nothing to report — this selection has no rooms."); return; } setMsg(""); setReport(true); }}>
+        <b>🖨 Space report — print or PDF</b>
+        <span>
+          The finished room list for the selection above, ready to print or hand over: Room Number,
+          Room Name, Room Type, Fixtures and Square Feet. Grouped by building and floor, with the
+          totals for each floor and for the whole report.
+        </span>
+      </button>
       <button className="upltile" onClick={() => download("data")}>
         <b>📄 Data export — Excel</b>
         <span>
@@ -448,6 +459,7 @@ export function ExportApp({ data, rules, commit }: {
       <ClientValuesSection data={data} rules={rules} commit={commit} />
 
       <TemplatesSection data={data} commit={commit} />
+      {report && <SpaceReportPreview data={data} scope={scope} onClose={() => setReport(false)} />}
     </div>
   );
 }

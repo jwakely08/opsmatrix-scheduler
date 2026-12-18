@@ -186,6 +186,25 @@
   display: inline-flex; align-items: center; justify-content: center;
 }
 
+/* ── the space report: five columns, 10pt, one long sheet on screen ── */
+.sreport { font-size: 10pt; }
+.sreport .prooms { margin-top: 10px; }
+.sreport .prooms td { padding: 6px 8px; font-size: 10pt; }
+.sreport .prooms thead th { padding: 6px 8px; }
+.sreport .s-num { width: 110px; font-weight: 700; }
+.sreport .s-type { width: 170px; color: #52606d; }
+.sreport .s-fig { width: 70px; text-align: right; white-space: nowrap; }
+.sreport .prooms tr.sgroup td {
+  background: #2aa8a8 !important; color: #fff; padding: 6px 10px; border-bottom: none;
+  font-size: 9pt; letter-spacing: .06em;
+}
+.sreport .sgroup td span { float: right; font-weight: 600; letter-spacing: .02em; }
+.sreport .prooms tr.stotal td {
+  background: #1a7a7a !important; color: #fff; font-weight: 700; font-size: 10pt; letter-spacing: .04em; border-bottom: none;
+}
+/* the last line of the report, once — not at the foot of every sheet of paper */
+.sreport tfoot { display: table-row-group; }
+
 /* ── printing: only the document, nothing of the app ── */
 @media print {
   @page { size: letter portrait; margin: 0.4in; }
@@ -200,4 +219,9 @@
   }
   .printpage:last-child { break-after: auto; page-break-after: auto; }
   .prooms tr, .plunch, .pproc, .pmapbox { break-inside: avoid; page-break-inside: avoid; }
+  /* the space report is one long table: it runs over as many sheets as it needs, its column names
+     at the top of each, and a group's bar never left alone at the foot of one */
+  .printpage.sreport { display: block; min-height: 0; break-after: auto; page-break-after: auto; }
+  .sreport .prooms thead { display: table-header-group; }
+  .sreport .sgroup { break-after: avoid; page-break-after: avoid; }
 }
