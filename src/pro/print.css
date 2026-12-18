@@ -24,6 +24,8 @@
   -webkit-print-color-adjust: exact; print-color-adjust: exact;
 }
 .printpage * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+/* a long sheet is laid out whole once to be measured, then cut into pages (PrintSchedule.tsx) */
+.printpage.pmeasure { min-height: 0; }
 
 /* ── header bar ── */
 .pbar {
@@ -159,6 +161,8 @@
   display: flex; justify-content: space-between; gap: 12px;
   background: #1a7a7a; color: #fff; padding: 5px 14px; font-size: 7.4pt; opacity: .96;
 }
+/* a page the sheet continues from has no totals strip above its footer: the footer holds the bottom itself */
+.pfoot.push { margin-top: auto; }
 
 /* ── page 2: the floor plan ── */
 .pmapbox { margin: 10px 12px 0; border: 1.5px solid #1b3a5c; background: #edf4fa; }
@@ -189,8 +193,10 @@
   .pro-shell, .noprint { display: none !important; }
   .printwrap { position: static; overflow: visible; background: #fff; padding: 0; }
   .printdoc { display: block; padding: 0; gap: 0; }
+  /* each .printpage is one real page: it keeps (a hair under) its full height so the footer sits at
+     the foot of the paper */
   .printpage {
-    width: 100%; min-height: 0; box-shadow: none; break-after: page; page-break-after: always;
+    width: 100%; min-height: 10in; box-shadow: none; break-after: page; page-break-after: always;
   }
   .printpage:last-child { break-after: auto; page-break-after: auto; }
   .prooms tr, .plunch, .pproc, .pmapbox { break-inside: avoid; page-break-inside: avoid; }
