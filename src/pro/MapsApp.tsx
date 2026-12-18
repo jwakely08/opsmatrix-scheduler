@@ -2168,7 +2168,14 @@ function SpaceSidebar({ space, rules, linked, deptOptions, onClose, onChange, on
         <h2>{noted && <NoteBang />}{noted ? " " : ""}{cur.roomNumber || cur.roomName || "Room"}</h2>
         <button className="pbtn ghost" onClick={onClose}>✕</button>
       </div>
-      {issues.length > 0 && <p className="warntext">⚠ Missing: {issues.join(", ")}</p>}
+      {/* the one reason a room is red on this map — said in full, so nobody has to guess (2026-12-18) */}
+      {issues.length > 0 && (
+        <p className="warntext">
+          ⚠ Red on the map until this is filled in: {issues.join(", ")}
+          {issues.includes("room type") && String(cur.roomType ?? "").trim() === "Other" ? " — “Other” does not count as a room type; pick the real one" : ""}
+          {issues.includes("square feet") && String(cur.squareFeet ?? "").trim() !== "" ? " — the square feet must be a number above 0" : ""}
+        </p>
+      )}
       {offEvs && <p className="pnote offevs">✓ Not cleaned by EVS — nothing more is needed for this room. Tick “Cleanable” below if it should be.</p>}
       <p className="pnote">
         {[cur.building, cur.floor].map((v) => String(v ?? "").trim()).filter(Boolean).join(" · ") || " "}
