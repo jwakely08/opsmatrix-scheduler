@@ -51,7 +51,7 @@ export const MORE_HELP = {
     "room.squares": { room: "N-101", across: 12 },
     "floorcare": {},
     "routes": {},
-    "export": { what: "schedules | rooms | reimport | client | client-values | space-report", schedule: "102", sheet: "", building: "", floor: "", department: "", limit: 2000 },
+    "export": { what: "schedules | rooms | reimport | client | client-values | space-report", schedule: "102", sheet: "", building: "", floor: "", department: "", everyRoom: false, limit: 2000 },
     "workload": { by: "building | floor | department" }
   },
   change: {
@@ -93,7 +93,7 @@ export const MORE_HELP = {
     "room.unmerge puts back the rooms a merged room was made from, as they were before the merge.",
     "floorcare.save makes or replaces a Max Floor Care schedule by name and ships it into Max Schedules, as Confirm does. techs is how many (1–4) or a list of worker names; a stop is a room, one of its floor-care tasks, and the technician (T1…). equipment sets the machine's rate for a task; without it the task's own rate in Scope is used.",
     "sanitation.save: stops are soiled-utility rooms on ONE floor map, in order, with \"DOCK\" wherever the cart goes back to unload; dock is where it starts and ends — a room on that map ({ room }) or a point on it ({ x, y }). policing.save: stops are a lobby / restroom / waiting room / corridor and one task each.",
-    "export gives the same rows the Exporting page writes to its files: schedules (every sheet of the schedules workbook; sheet picks one), rooms, reimport, client (one schedule's daily list for the client; schedule required), client-values, space-report (the printed Space report's rows: building, floor, room number, name, type, fixtures, square feet — with the totals). limit caps the rows per sheet.",
+    "export gives the same rows the Exporting page writes to its files: schedules (every sheet of the schedules workbook; sheet picks one), rooms, reimport, client (one schedule's daily list for the client; schedule required), client-values, space-report (the printed Space report's rows: building, floor, room number, name, type, fixtures, square feet — with the totals; cleanable space only unless everyRoom:true). limit caps the rows per sheet.",
     "Never in the console: deleting rooms, floors or buildings; uploading, tracing or calibrating a floor plan; Rover's voice walk-through; printing on paper and saving a file to the device (the buttons do that — sheet and export give the same content as data); backup and restore; adding a teammate's login."
   ]
 };
@@ -253,7 +253,10 @@ export function moreCommands(m: More): boolean {
         const s = w.schedule(c.schedule);
         step.data = { sheets: [sheetOut(schedName(s), clientScheduleRows(data, rules, s), limit)] };
       } else if (what === "client-values") step.data = { sheets: [sheetOut("Client values", clientValueRows(data, rules), limit)] };
-      else if (what === "space-report") step.data = { sheets: [sheetOut("Space report", spaceReportRows(buildSpaceReport(data, scope)), limit)], totals: buildSpaceReport(data, scope).totals };
+      else if (what === "space-report") {
+        const rep = buildSpaceReport(data, scope, { rules, everyRoom: c.everyRoom === true });
+        step.data = { sheets: [sheetOut("Space report", spaceReportRows(rep), limit)], totals: rep.totals, cleanableOnly: rep.cleanableOnly, notCleanedRooms: rep.notCleaned };
+      }
       else no('what is "schedules", "rooms", "reimport", "client", "client-values" or "space-report"');
       return true;
     }

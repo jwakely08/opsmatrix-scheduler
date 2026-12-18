@@ -5,7 +5,8 @@
 // print or hand over: five columns, grouped by building and floor, each group and the whole report
 // totalled. This file is the report itself and where its pages turn (pure, tested); SpaceReport.tsx
 // shows it, spaceReportPdf.ts writes it as a PDF of real text.
-import type { ClassicData } from "./classicStore";
+import { notCleaned, type ClassicData } from "./classicStore";
+import type { Rules } from "./rules";
 import { scopeSpaces, scopeLabel, type ExportScope, type Cell } from "./exportData";
 import { paginate } from "./printPages";
 
@@ -34,13 +35,27 @@ export interface SpaceReport {
   totals: { rooms: number; squareFeet: number; fixtures: number; buildings: number; floors: number };
   /** rooms the report cannot call finished: no room type, no square footage, no number */
   missing: { type: number; squareFeet: number; number: number };
+  /** true: only the rooms EVS cleans are on it (the usual report) */
+  cleanableOnly: boolean;
+  /** rooms in the selection that EVS does not clean — on the report only when asked for */
+  notCleaned: number;
 }
+
+/**
+ * CLEANABLE SPACE ONLY, unless asked (Josh, 2026-12-18: "those reports are cleanable space only,
+ * correct?"). A room EVS does not clean — a non-cleanable room type (Shell Space, Mechanical,
+ * Electrical Room…) or "Cleanable" unticked on the room — is left off and counted, so the report's
+ * square feet are the square feet that get cleaned. `everyRoom` puts them back.
+ */
+export interface SpaceReportOpts { rules: Rules; everyRoom?: boolean }
 
 export const SPACE_REPORT_HEADERS = ["Room #", "Room Name", "Room Type", "Fixtures", "Sq Ft"] as const;
 
-export function buildSpaceReport(data: ClassicData, scope: ExportScope): SpaceReport {
+export function buildSpaceReport(data: ClassicData, scope: ExportScope, opts: SpaceReportOpts): SpaceReport {
   const cmp = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
-  const spaces = scopeSpaces(data, scope).slice().sort((a, b) =>
+  const picked = scopeSpaces(data, scope);
+  const cleaned = picked.filter((sp) => !notCleaned(opts.rules, sp));
+  const spaces = (opts.everyRoom ? picked : cleaned).slice().sort((a, b) =>
     cmp(txt(a.building), txt(b.building)) || cmp(txt(a.floor), txt(b.floor)) ||
     cmp(txt(a.roomNumber), txt(b.roomNumber)) || cmp(txt(a.roomName), txt(b.roomName)));
   const groups: SpaceReportGroup[] = [];
@@ -70,9 +85,14 @@ export function buildSpaceReport(data: ClassicData, scope: ExportScope): SpaceRe
       buildings: new Set(groups.map((g) => g.building)).size,
       floors: groups.length
     },
-    missing
+    missing,
+    cleanableOnly: !opts.everyRoom,
+    notCleaned: picked.length - cleaned.length
   };
 }
+
+/** what the report is of, under its title: "Cleanable space" or "Every room" */
+export const reportKind = (r: { cleanableOnly: boolean }) => (r.cleanableOnly ? "Cleanable space" : "Every room, cleaned or not");
 
 /** "12,340" — whole square feet, the way a report reads */
 export const sqft = (n: number) => Math.round(n).toLocaleString("en-US");
