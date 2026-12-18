@@ -4,12 +4,16 @@ import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ClassicData } from "./classicStore";
 import type { ExportScope } from "./exportData";
-import { buildSpaceReport, groupTitle, groupTotals, missingWords, sqft, SPACE_REPORT_HEADERS } from "./spaceReport";
+import { buildSpaceReport, groupTitle, groupTotals, missingWords, reportKind, sqft, SPACE_REPORT_HEADERS } from "./spaceReport";
+import type { Rules } from "./rules";
 import { spaceReportPdf } from "./spaceReportPdf";
 import { handOffPdf, inStandaloneApp, preferShareSheet } from "./pdfExport";
 
-export function SpaceReportPreview({ data, scope, onClose }: { data: ClassicData; scope: ExportScope; onClose: () => void }) {
-  const report = useMemo(() => buildSpaceReport(data, scope), [data, scope]);
+export function SpaceReportPreview({ data, rules, scope, onClose }: { data: ClassicData; rules: Rules; scope: ExportScope; onClose: () => void }) {
+  // cleanable space only, until the box is ticked
+  const [everyRoom, setEveryRoom] = useState(false);
+  const report = useMemo(() => buildSpaceReport(data, scope, { rules, everyRoom }), [data, rules, scope, everyRoom]);
+  useEffect(() => { setPdf(null); setMsg(""); }, [everyRoom]); // a changed report needs a fresh PDF
   const date = useMemo(() => new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }), []);
   const [pdf, setPdf] = useState<{ blob: Blob; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -21,7 +25,7 @@ export function SpaceReportPreview({ data, scope, onClose }: { data: ClassicData
     setBusy(true); setMsg("Making the PDF…"); setPdf(null);
     try {
       const blob = await spaceReportPdf(report, date);
-      setPdf({ blob, name: `Space report — ${report.label}.pdf`.replace(/[\\/?*[\]:]/g, " ") });
+      setPdf({ blob, name: `Space report — ${report.label}${everyRoom ? " — every room" : ""}.pdf`.replace(/[\\/?*[\]:]/g, " ") });
       setMsg(sharing ? "PDF ready — tap again to print it or save it" : "PDF ready");
     } catch (e) {
       setMsg("The PDF hit a snag: " + (e as Error).message);
@@ -49,10 +53,19 @@ export function SpaceReportPreview({ data, scope, onClose }: { data: ClassicData
         <button className="pbtn ghost" onClick={onClose}>← Back</button>
         <h2>Space report — {report.label}</h2>
         <span className="hint">
-          {t.rooms.toLocaleString("en-US")} room{t.rooms === 1 ? "" : "s"}. It prints on full-size pages, the column names on every page.
+          {everyRoom
+            ? `Every room: ${t.rooms.toLocaleString("en-US")}, cleaned or not.`
+            : `Cleanable space only: ${t.rooms.toLocaleString("en-US")} room${t.rooms === 1 ? "" : "s"} EVS cleans.`}
+          {!everyRoom && report.notCleaned > 0 ? ` ${report.notCleaned.toLocaleString("en-US")} room${report.notCleaned === 1 ? "" : "s"} EVS does not clean ${report.notCleaned === 1 ? "is" : "are"} left off.` : ""}
           {unfinished ? " " + unfinished : ""}
         </span>
         <span className="grow" />
+        {report.notCleaned > 0 && (
+          <label className="checkline printopt">
+            <input type="checkbox" checked={everyRoom} onChange={(e) => setEveryRoom(e.target.checked)} />
+            <span>Include the {report.notCleaned.toLocaleString("en-US")} room{report.notCleaned === 1 ? "" : "s"} EVS does not clean</span>
+          </label>
+        )}
         {!standalone && <button className="pbtn" onClick={() => window.print()}>🖨 Print</button>}
         {pdf
           ? <button className="pbtn primary pdfready" onClick={() => { void givePdf(); }}>
@@ -68,7 +81,7 @@ export function SpaceReportPreview({ data, scope, onClose }: { data: ClassicData
           <header className="pbar">
             <div>
               <h1>SPACE REPORT</h1>
-              <p>Environmental Services · {report.label}</p>
+              <p>Environmental Services · {reportKind(report)} · {report.label}</p>
             </div>
             <div className="pbrand"><b>{report.label}</b><span>{date}</span></div>
           </header>

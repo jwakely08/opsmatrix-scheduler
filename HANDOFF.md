@@ -1980,6 +1980,9 @@ He saw "↻ 5" in the Stop # column of the client schedule export and asked how 
 - **`ExportApp.tsx`**: the first tile under "Pick the format" — **🖨 Space report — print or PDF** — for the page's own Building / Floor / Department / Room selection.
 - **Console**: `{"do":"export","what":"space-report"}` → the rows and `totals`.
 
+### LATER THE SAME DAY: cleanable space only
+Josh, right after the release: *"And those reports are cleanable space only, correct?"* They were not — the first version listed every room in the selection. Now `buildSpaceReport(data, scope, { rules, everyRoom? })` leaves off every room `notCleaned(rules, sp)` (a non-cleanable room type, or "Cleanable" unticked) and counts them (`report.notCleaned`, `report.cleanableOnly`); the totals are the cleaned rooms' only. The preview's bar says "Cleanable space only: 3,864 rooms EVS cleans. 504 rooms EVS does not clean are left off." and has a box, **Include the N rooms EVS does not clean**, off by default; the title bar and the PDF's foot say "Cleanable space" or "Every room, cleaned or not" (`reportKind`). The console's `export space-report` is the same, with `everyRoom:true` for all. A "Needs review" room IS on the report (it is not known to be uncleaned). 2 more tests (1397 in all); `report-walk.mjs` checks the bar, the box and the count. The Data export / Re-import / Schedules Excel files are unchanged (every room, as before).
+
 ### Limits
 - Exporting is an Admin page, so the report is Admin-only.
 - Five columns exactly as asked: no department, floor type or priority column (the Data export has those). Grouping is building → floor; a department selection still groups that way.
@@ -1990,7 +1993,7 @@ He saw "↻ 5" in the Stop # column of the client schedule export and asked how 
 ## 13. BUILD & DEPLOY WORKFLOW
 
 ```
-npm test                                      # 1395 tests must stay green
+npm test                                      # 1397 tests must stay green
 npm run build:classic                         # rebuild public/classic.html (after fusion/bridge/rules changes!)
 npm run build                                 # MPA: index.html + maps.html
 git add -A && git commit && git push          # Pages deploys automatically (~35s)
@@ -2079,7 +2082,7 @@ git add -A && git commit && git push          # Pages deploys automatically (~35
 
 ## 15. OPEN ITEMS / NEXT CANDIDATES
 
-- **THE SPACE REPORT (§12br, 2026-12-18)**: not seen on the real inventory, on paper or on an iPad. Ask Josh: (1) are the five columns and the building · floor grouping what he meant by "finalized"; (2) does he want a department column or grouping, a signature / "validated on" line, or the rooms EVS does not clean left out or marked; (3) should a Scheduler login be able to print it (it sits on the Admin-only Exporting page).
+- **THE SPACE REPORT (§12br, 2026-12-18)**: not seen on the real inventory, on paper or on an iPad. Ask Josh: (1) are the five columns and the building · floor grouping what he meant by "finalized"; (2) does he want a department column or grouping, or a signature / "validated on" line; should the 📄 Data export also be cleanable-only (it is every room); (3) should a Scheduler login be able to print it (it sits on the Admin-only Exporting page).
 
 - **PRINTED SCHEDULES (§12bq, 2026-12-18)**: full-size pages now; NOT printed on paper or tried on an iPad here. Ask Josh: (1) does a long schedule now print every page full size from the iPad; (2) is the type big enough on paper — if not, build a "Large print" switch; (3) how long "Making the PDF…" takes on the iPad for a 10-page schedule.
 
