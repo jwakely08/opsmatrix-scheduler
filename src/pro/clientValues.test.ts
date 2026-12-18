@@ -210,7 +210,7 @@ describe("the exports, with the client's list loaded", () => {
     const rows = clientScheduleRows(d, rules, s);
     expect(rows[0]).toEqual(["Day", ...CLIENT_SCHEDULE_HEADERS, ...CLIENT_ROOM_HEADERS, "activities", "task_priority"]);
     // nothing that was exported before has changed
-    expect(rows.map((r) => r.slice(0, 18))).toEqual(before);
+    expect(rows.map((r) => r.slice(0, 1 + CLIENT_SCHEDULE_HEADERS.length))).toEqual(before);
     // seven days, three rooms a day: Monday's list first, Sunday's last
     expect(rows).toHaveLength(1 + 7 * 3);
     expect(rows.slice(1, 4).map((r) => r[0])).toEqual(["Monday", "Monday", "Monday"]);
@@ -274,9 +274,10 @@ describe("the exports, with the client's list loaded", () => {
     // …and on the daily list it is among the room's tasks on that one day, with its activity
     load(d, { campus: "South Campus" });
     const list = clientScheduleRows(d, r2, s);
-    const exam = list.slice(1).filter((r) => r[2] === "2040");
+    const col = (name: string) => list[0].indexOf(name);
+    const exam = list.slice(1).filter((r) => r[col("Room Number")] === "2040");
     expect(exam).toHaveLength(5);
-    const withIt = exam.filter((r) => String(r[6]).includes("High Dusting"));
+    const withIt = exam.filter((r) => String(r[col("Cleaning Tasks")]).includes("High Dusting"));
     expect(withIt).toHaveLength(1);
     const acts = list[0].indexOf("activities");
     expect(exam.filter((r) => String(r[acts]).split(" + ").includes("High Dust")).map((r) => r[0])).toEqual([withIt[0][0]]);

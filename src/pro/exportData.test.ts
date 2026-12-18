@@ -356,7 +356,10 @@ describe("the schedules workbook — rounds at the start of the shift and at set
     const sched = sheets.get("Schedules")!;
     expect(sched[1][sched[0].indexOf("Room Minutes")]).toBe(12);   // 6 for the clean (its fixture's minute in it) + 3 rounds × 2
     // and the client sheet lists the same four stops, the round ones marked ↻
-    expect(clientScheduleRows(d, r2, s).slice(1).map((r) => r[1])).toEqual(["↻ 1", 1, "↻ 1", "↻ 1"]);
+    // "Order" counts every line 1, 2, 3, 4 — so where each return falls is written down, not implied
+    expect(clientScheduleRows(d, r2, s).slice(1).map((r) => [r[1], r[2], r[3]])).toEqual([
+      [1, "↻ 1", "Start-of-shift round"], [2, 1, "Clean"], [3, "↻ 1", "1:00 PM round"], [4, "↻ 1", "End-of-day round"]
+    ]);
   });
 });
 
@@ -379,7 +382,13 @@ describe("the client schedule sheet (Josh, 2026-11-02: his columns, in schedule 
     // "Day" in front — blank here, the schedule's days are not picked — then the columns it always had
     expect(full[0]).toEqual(["Day", ...CLIENT_SCHEDULE_HEADERS]);
     expect(full.slice(1).map((r) => r[0])).toEqual(["", ""]);
-    const rows = full.map((r) => r.slice(1));
+    // the exact order, in front (2026-12-18): Order, then Stop #, which visit it is, and its clock time
+    expect(full[0].slice(1, 5)).toEqual(["Order", "Stop #", "Visit", "Start Time"]);
+    expect(full.slice(1).map((r) => r.slice(1, 5))).toEqual([[1, 1, "Clean", "—"], [2, "↻ 1", "End-of-day round", "—"]]);
+    const timed = clientScheduleRows(d, r2, s, { includeMinutes: true });
+    expect(timed.slice(1).map((r) => String(r[4]))).toEqual([expect.stringMatching(/^\d+:\d\d [AP]M$/), expect.stringMatching(/^\d+:\d\d [AP]M$/)]);
+    // …then the columns it always had: Stop # and the rest, as they were
+    const rows = full.map((r) => [r[2], ...r.slice(5)]);
     expect(rows[0].slice(0, 17)).toEqual(["Stop #", "Room Number", "Room Name", "Room Type", "Square Feet", "Cleaning Tasks", "Priority", "Est. Minutes", "Schedule #", "Schedule", "Shift", "Hours", "Building", "Floor", "Department", "Days", "Not Every Day"]);
     expect(rows.slice(1).map((r) => [r[0], r[1]])).toEqual([[1, "E2-2040"], ["↻ 1", "E2-2040"]]);
     expect(rows[1].slice(2, 7)).toEqual(["Med Room", "Exam Room", 180, "Trash Pull + Vacuuming", "Medium"]);
@@ -400,14 +409,17 @@ describe("the client schedule sheet (Josh, 2026-11-02: his columns, in schedule 
     s.days = [1, 2, 3, 4, 5];
     const rows = clientScheduleRows(d, r3, s);
     // the room every day the schedule runs; its once-a-week round visit on Monday's list alone
-    expect(rows.slice(1).map((r) => [r[0], r[1], r[6]])).toEqual([
+    const col = (name: string) => rows[0].indexOf(name);
+    // each day's Order starts again at 1
+    expect(rows.slice(1).map((r) => r[col("Order")])).toEqual([1, 2, 1, 1, 1, 1]);
+    expect(rows.slice(1).map((r) => [r[0], r[col("Stop #")], r[col("Cleaning Tasks")]])).toEqual([
       ["Monday", 1, "Trash Pull + Vacuuming"], ["Monday", "↻ 1", "2nd Trash Pull"],
       ["Tuesday", 1, "Trash Pull + Vacuuming"], ["Wednesday", 1, "Trash Pull + Vacuuming"],
       ["Thursday", 1, "Trash Pull + Vacuuming"], ["Friday", 1, "Trash Pull + Vacuuming"]
     ]);
     // the day words stay where they were
-    expect(rows[1].slice(16, 18)).toEqual(["Mon–Fri", ""]);
-    expect(rows[2].slice(16, 18)).toEqual(["Mon", ""]);
+    expect(rows[1].slice(col("Days"), col("Days") + 2)).toEqual(["Mon–Fri", ""]);
+    expect(rows[2].slice(col("Days"), col("Days") + 2)).toEqual(["Mon", ""]);
     const sheets = new Map(schedulesWorkbookSheets(d, r3).map((x) => [x.name, x.rows]));
     const stops = sheets.get("Room Stops")!;
     expect(stops[0].slice(-9)).toEqual(["Days", "Not Every Day", ...DAY_HEADERS]);
@@ -415,7 +427,8 @@ describe("the client schedule sheet (Josh, 2026-11-02: his columns, in schedule 
     // the workbook's Daily List: the same six rows, with the schedule, the times and the minutes
     const daily = sheets.get("Daily List")!;
     expect(daily[0]).toEqual([...DAILY_LIST_HEADERS]);
-    expect(daily[0].slice(0, 6)).toEqual(["Day", "Schedule #", "Schedule Name", "Stop #", "Start Time", "End Time"]);
+    expect(daily[0].slice(0, 7)).toEqual(["Day", "Order", "Schedule #", "Schedule Name", "Stop #", "Start Time", "End Time"]);
+    expect(daily.slice(1).map((r) => r[1])).toEqual([1, 2, 1, 1, 1, 1]);
     const at = (name: string) => daily[0].indexOf(name);
     expect(daily.slice(1).map((r) => [r[0], r[at("Tasks This Visit")], r[at("Est. Minutes")], r[at("Visit")]])).toEqual([
       ["Monday", "Trash Pull + Vacuuming", 6, "Clean"], ["Monday", "2nd Trash Pull", 2, "End-of-day round"],
@@ -433,21 +446,22 @@ describe("the client schedule sheet (Josh, 2026-11-02: his columns, in schedule 
     const r3: typeof r2 = JSON.parse(JSON.stringify(r2));
     r3.roomTypes.find((t) => t.id === "exam-room")!.frequency = "2x / week";
     const rows = clientScheduleRows(d, r3, s).slice(1);
-    const cleans = rows.filter((r) => r[1] === 1);
+    const cleans = rows.filter((r) => r[3] === "Clean");
     expect(cleans).toHaveLength(2);
     // on two different days, and on no other day's list — the room keeps its stop number on both
     expect(new Set(cleans.map((r) => r[0])).size).toBe(2);
     for (const r of cleans) expect(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]).toContain(r[0]);
     // and a hand pick moves it: Tuesday and Thursday
     expect(setItemDays(d, r3, s.id, "r:sp-manual", [2, 4])).toBe(true);
-    expect(clientScheduleRows(d, r3, s).slice(1).filter((r) => r[1] === 1).map((r) => r[0])).toEqual(["Tuesday", "Thursday"]);
+    expect(clientScheduleRows(d, r3, s).slice(1).filter((r) => r[3] === "Clean").map((r) => r[0])).toEqual(["Tuesday", "Thursday"]);
     const daily = schedulesWorkbookSheets(d, r3).find((x) => x.name === "Daily List")!.rows;
-    expect(daily.slice(1).filter((r) => r[16] === "Clean").map((r) => r[0])).toEqual(["Tuesday", "Thursday"]);
+    expect(daily.slice(1).filter((r) => r[daily[0].indexOf("Visit")] === "Clean").map((r) => r[0])).toEqual(["Tuesday", "Thursday"]);
   });
 
   it("the estimated minutes read — until asked for", () => {
     const { d, s, r2 } = withRound();
-    expect(clientScheduleRows(d, r2, s).slice(1).map((r) => r[8])).toEqual(["—", "—"]);
-    expect(clientScheduleRows(d, r2, s, { includeMinutes: true }).slice(1).map((r) => r[8])).toEqual([6, 2]);
+    const est = clientScheduleRows(d, r2, s)[0].indexOf("Est. Minutes");
+    expect(clientScheduleRows(d, r2, s).slice(1).map((r) => r[est])).toEqual(["—", "—"]);
+    expect(clientScheduleRows(d, r2, s, { includeMinutes: true }).slice(1).map((r) => r[est])).toEqual([6, 2]);
   });
 });

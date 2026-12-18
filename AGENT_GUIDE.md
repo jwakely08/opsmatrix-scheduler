@@ -763,7 +763,13 @@ Opens a preview: *"This is exactly what prints. Two pages: the room list, and yo
 
 Downloads **"<schedule name> — client schedule.xlsx"** — **the schedule as a daily list**: Monday's rooms in cleaning order, then Tuesday's, and so on for every day the schedule runs (five days, seven days…). **One row for every room on every day it is cleaned**, so a room done on Mondays only appears under Monday and nowhere else, and a task done once a week is among the room's tasks on that one day only.
 
-Columns: **Day** (Monday…), then Stop #, Room Number, Room Name, Room Type, Square Feet, Cleaning Tasks, Priority, Est. Minutes, Schedule #, Schedule, Shift, Hours, Building, Floor, Department, Days, Not Every Day. Round visits are listed where they fall in the day, with **↻** before the stop number. A room keeps the same stop number on every day. "Days" and "Not Every Day" still say, in words, the days the stop is made ("Mon–Fri") and its tasks that are not done on every one of them ("High Dusting: Mon").
+Columns: **Day** (Monday…), **Order**, Stop #, **Visit**, **Start Time**, then Room Number, Room Name, Room Type, Square Feet, Cleaning Tasks, Priority, Est. Minutes, Schedule #, Schedule, Shift, Hours, Building, Floor, Department, Days, Not Every Day.
+
+- **Order is the exact order of the day**: 1, 2, 3… down each day with no gaps, starting again at 1 on the next day. **Every line counts — a room that is visited again on a round is its own line with its own Order number, placed where that visit happens.** This is the column to follow when the order matters.
+- **Stop #** is the room's own number on the schedule; a room keeps it on every day (so on a day a room is not done its number is skipped), and a return visit shows it with **↻** in front.
+- **Visit** says what the line is: **Clean** for the room's own clean, or the round — "Start-of-shift round", "1:00 PM round", "End-of-day round".
+- **Start Time** is the clock time of that line. Like Est. Minutes it reads "—" unless **Include proprietary details** is on.
+- "Days" and "Not Every Day" still say, in words, the days the stop is made ("Mon–Fri") and its tasks that are not done on every one of them ("High Dusting: Mon").
 
 **A schedule whose days have not been picked (9.6a) is written once, with Day blank** — pick its days first if the client needs the days.
 
@@ -858,7 +864,7 @@ From top to bottom:
 2. **Pick the format:**
    - **📄 Data export — Excel** — one row per room: Building, Floor, Department, Room Number, Room Name, Room Type, Floor Type, Fixtures, Square Feet, Priority.
    - **🔁 Re-import file — Excel** — the same rooms in OpsMatrix's own import layout. Uploaded back through ⬆ Import it updates the same rooms and never overwrites a newer manual edit.
-   - **🗓 Schedules export — Excel** — every schedule in the workspace, as raw rows. The first sheet, **Daily List**, is every schedule a day at a time: one row for every room on every day it is cleaned, with the day, the schedule, the stop number, that day's start and end times, the room, its tasks and minutes. Then five sheets (Schedules, Room Stops, Task Minutes, Schedule Tasks, Breaks): everything another system needs to re-create the schedules; these also say each schedule's **Week** ("5-day", "7-day") and carry **Mon…Sun** columns, **Y / N**. This file always includes times and estimated minutes.
+   - **🗓 Schedules export — Excel** — every schedule in the workspace, as raw rows. The first sheet, **Daily List**, is every schedule a day at a time: one row for every room on every day it is cleaned, with the day, **Order** (1, 2, 3… down each schedule's day, a return visit on a round counted as its own line), the schedule, the stop number, that day's start and end times, the room, its tasks and minutes. Then five sheets (Schedules, Room Stops, Task Minutes, Schedule Tasks, Breaks): everything another system needs to re-create the schedules; these also say each schedule's **Week** ("5-day", "7-day") and carry **Mon…Sun** columns, **Y / N**. This file always includes times and estimated minutes.
 3. **The client's own values** — see 13.2a.
 4. **Schedule templates** — see 10.3.
 
