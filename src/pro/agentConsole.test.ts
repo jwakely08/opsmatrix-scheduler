@@ -443,4 +443,23 @@ describe("history: listed, and one change taken back", () => {
     expect(mixed.error).toMatch(/goes on its own/);
     expect(run(withHistory(), [{ do: "history.undo", id: "nope" }]).error).toMatch(/no saved change has the id nope/);
   });
+  it("says why a room is red in Max Space, and finds every room that is", () => {
+    const rules = defaultRules();
+    const mk = (id: string, roomNumber: string, roomType: string, floorType: string, squareFeet: number | string) =>
+      ({ id, roomNumber, roomName: "ROOM", building: "EAST WING", floor: "8", roomType, floorType, squareFeet, fixtureCount: 0 }) as unknown as ClassicSpace;
+    const d: ClassicData = { v7: { spaces: [
+      mk("ok", "801", "Office", "Carpet", 120), mk("other", "802", "Other", "Carpet", 120), mk("nosq", "803", "Office", "Carpet", 0),
+      mk("nofloor", "804", "Office", "", 120), mk("mech", "805", "Mechanical", "", 0)
+    ], schedules: [], settings: {} }, plans: [], nonSpace: [] };
+    const r = runConsole(d, rules, [{ do: "room", room: "801" }, { do: "room", room: "802" }, { do: "room", room: "803" }, { do: "room", room: "804" }, { do: "room", room: "805" }, { do: "rooms", where: { attention: true } }]);
+    expect(r.ok).toBe(true);
+    type Why = { redOnMap: boolean; missing: string[]; cleanedByEvs: boolean };
+    const why = (n: number) => { const x = r.results[n].data as Why; return [x.redOnMap, x.missing, x.cleanedByEvs]; };
+    expect(why(0)).toEqual([false, [], true]);
+    expect(why(1)).toEqual([true, ["room type"], true]);      // "Other" is not a room type
+    expect(why(2)).toEqual([true, ["square feet"], true]);
+    expect(why(3)).toEqual([true, ["floor type"], true]);
+    expect(why(4)).toEqual([false, [], false]);               // not cleaned by EVS: nothing to fill in, never red
+    expect((r.results[5].data as { rooms: { number: string }[] }).rooms.map((x) => x.number)).toEqual(["802", "803", "804"]);
+  });
 });
