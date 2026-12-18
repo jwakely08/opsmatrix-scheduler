@@ -188,7 +188,10 @@ export const STOPS_SHEET_HEADERS = [
  * seven days' worth, all on the spreadsheet") — one row for every room on every day it is cleaned:
  * the Room Stops columns with the Day in front (the two day-words columns have no place on it).
  */
-export const DAILY_LIST_HEADERS = ["Day", ...STOPS_SHEET_HEADERS.slice(0, -2)] as const;
+// "Order" (Josh, 2026-12-18: "they need to know the exact order… even if they repeat a room, they
+// need to know WHEN"): 1, 2, 3… down each day, every visit counted — a room's return on a round is
+// its own line with its own number, where the round falls.
+export const DAILY_LIST_HEADERS = ["Day", "Order", ...STOPS_SHEET_HEADERS.slice(0, -2)] as const;
 
 export const TASK_MINUTES_HEADERS = [
   "Schedule #", "Stop #", "Room Number", "Task", "Est. Minutes"
@@ -297,7 +300,11 @@ export function clientValueRows(data: ClassicData, rules: Rules): Cell[][] {
  * estimated minutes stay unreported ("—") unless asked for — proprietary until a contract is signed.
  */
 export const CLIENT_SCHEDULE_HEADERS = [
-  "Stop #", "Room Number", "Room Name", "Room Type", "Square Feet", "Cleaning Tasks", "Priority", "Est. Minutes",
+  // THE EXACT ORDER (Josh, 2026-12-18): "Order" counts every line of the day 1, 2, 3… with no gaps —
+  // a room visited again on a round is its own line, numbered where it happens. "Stop #" stays the
+  // room's own number on the schedule (↻ in front on a return visit); "Visit" says which it is —
+  // "Clean", or the round ("1:00 PM round"); "Start Time" is the clock, unreported with the minutes.
+  "Order", "Stop #", "Visit", "Start Time", "Room Number", "Room Name", "Room Type", "Square Feet", "Cleaning Tasks", "Priority", "Est. Minutes",
   "Schedule #", "Schedule", "Shift", "Hours", "Building", "Floor", "Department",
   // a schedule planned by day: the days the room is done, and its tasks not done on every one of them
   "Days", "Not Every Day"
@@ -321,11 +328,13 @@ export function clientScheduleRows(
     // every stop in the order the day happens — the rooms, and each round's visits where the round falls
     // (↻ with the room's own stop number). Building, floor and department are the ROOM's own (Josh:
     // "separate it out by floor and by department"), so a sheet sorts cleanly by any of them.
+    let nth = 0;
     for (const r of dayStops(doc)) {
       const sp = byId.get(r.spaceId);
       rows.push([
         day == null ? "" : DAY_NAME[day],
-        r.round ? `↻ ${r.order}` : r.order, txt(r.roomNumber), txt(r.roomName), txt(r.roomType),
+        ++nth, r.round ? `↻ ${r.order}` : r.order, r.round ? (r.roundLabel ?? "Round") : "Clean",
+        opts?.includeMinutes ? r.startTime : UNREPORTED, txt(r.roomNumber), txt(r.roomName), txt(r.roomType),
         Math.round(Number(sp?.squareFeet) || 0) || "",
         r.tasks.join(" + "), r.priority, opts?.includeMinutes ? r.minutes : UNREPORTED,
         txt(doc.num), txt(doc.name), txt(doc.shift), hours,
@@ -400,11 +409,12 @@ export function schedulesWorkbookSheets(data: ClassicData, rules: Rules): NamedS
     // that day's times and minutes
     for (const day of listDays(week)) {
       const dd = day == null ? doc : buildScheduleDoc(data, rules, sched, { day });
+      let nth = 0;
       for (const r of dayStops(dd)) {
         const sp = byId.get(r.spaceId);
         const end = parseClock(r.startTime);
         dailyRows.push([
-          day == null ? "" : DAY_NAME[day], txt(dd.num), txt(dd.name), r.order, r.startTime,
+          day == null ? "" : DAY_NAME[day], ++nth, txt(dd.num), txt(dd.name), r.order, r.startTime,
           end == null ? "" : formatClock(end + r.minutes),
           txt(r.roomNumber), txt(r.roomName), txt(sp?.building), txt(sp?.floor),
           txt(sp?.department), txt(r.roomType), Number(sp?.squareFeet) || "",
