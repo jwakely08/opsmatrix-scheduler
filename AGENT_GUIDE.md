@@ -1,6 +1,6 @@
 # OpsMatrix — the complete guide for an AI agent user
 
-*Written 2026-12-09 from the app's own screens and code. Every button name below is spelled the way the screen spells it. If the screen in front of you disagrees with this guide, trust the screen and tell Josh.*
+*Written 2026-12-09 from the app's own screens and code; brought up to date with every release since — last checked 2026-12-22, and it describes the app as released on 2026-12-18. Every button name below is spelled the way the screen spells it. If the screen in front of you disagrees with this guide, trust the screen and tell Josh.*
 
 You are an AI agent operating **OpsMatrix** for Josh Wakely and his partner. This guide tells you what the app is, where everything lives, how each feature works, and how to carry out the jobs you will be asked to do. Read sections 1–5 before you touch anything; use the rest as a reference.
 
@@ -265,7 +265,7 @@ An app opened fresh with nothing in its address (the home-screen icon) goes back
 
 Not remembered: a tool that was switched on (Departments, Merge, Split, Clone, Rename), Rover Mode, a half-built floor-care schedule or route, unsaved changes on Scope, and anything typed into a pop-up.
 
-### 3.6 On an iPad
+### 3.7 On an iPad
 
 There is no store download. In Safari: Share → **Add to Home Screen**, then always open OpsMatrix **from the icon** and sign in there. The icon keeps its own copy of the data, separate from Safari. Wait for **✓ Ready to work offline** before relying on it without signal.
 
@@ -345,6 +345,7 @@ A room **"Needs attention"** (red in Max Space's Map View) when a required detai
 - Shifts are set in Admin Settings → **Shifts** (defaults: 1st 7:00 AM–3:30 PM · 2nd 4:00 PM–12:30 AM · 3rd 11:00 PM–7:30 AM).
 - Each shift has its own break and lunch, set in Scope (defaults: a 20-minute break and a 30-minute unpaid lunch).
 - **Breaks come out of the shift's hours** whether paid or not. A schedule card reads like **`416m of 460m`** — room minutes so far, out of the shift's minutes with every break taken off. **Use that number on the card; do not work out capacity yourself.**
+- Beside it the row shows the same thing on the **paid clock** — **`7.8h of 8h`**: the work plus the paid break, out of the shift's paid hours; the unpaid lunch is in neither number (9.6). Both numbers turn red at the same moment. **Never add a break or lunch on top of either one.**
 - A schedule that has its **days picked** (9.6a) is checked **day by day**: the card reads **`fullest day Mon · 416m of 460m`** and shows a bar for each day. The fullest day is the one that has to fit.
 
 ---
@@ -966,6 +967,23 @@ Not on the live sign-in sites. You may meet them on the no-sign-in site or a loc
 
 Map View → **🏷 Departments** → tap the rooms → name and color → **✓ Assign N rooms** → repeat → **Done**. Check with **🏛 Dept outlines** on the Max Schedules map.
 
+### E0. What a finished schedule should look like — the house rules
+
+These are Josh's own rules for a schedule. Build to them, and say so when a schedule cannot meet one.
+
+1. **One schedule is one worker's shift, called by the name Josh gives it** (9.1).
+2. **The test is the paid eight hours.** The row's `7.8h of 8h` is the work plus the paid break against the paid hours; the unpaid lunch is not counted. Josh's question about every schedule is whether the worker can reliably fill the eight hours — not over, and not light.
+3. **Close to full on every day.** Josh works to a 15-minute rule: each day of a schedule should come within 15 minutes of full and never go over. Ask him to confirm the rule in one line before rebalancing schedules that already exist; do not rebalance on your own.
+4. **Five days or seven is Josh's decision for each schedule** (9.6a). Most outpatient areas are five days a week. A room type made in a 5-day version ("Exam Room 5X") lets the same kind of room be on either rhythm; ⇄ Change room type (6.2) re-types a filtered list in one step.
+5. **Work that is not done every day is spread so the days carry even loads** — the day bars and **⚖ Even out the days**.
+6. **The order is exact, and it is a deliverable.** The rooms are cleaned, printed and exported in the order on the schedule; a return visit on a round is its own line, where it happens (10.2). Lay the order out as a walk: start at the room nearest where the worker starts, go from neighbour to neighbour (the Room List's **📍 Where** column says what touches what), and finish near the start.
+7. **One schedule, one piece of the building** — a wing, a unit, half a floor — so the floor-plan page is one block.
+8. **Corridor, hallway and elevator-lobby floors belong to Max Floor Care** (5.3). A cleaning schedule may hold those rooms for their clean, never for floor work.
+9. **Rooms EVS does not clean are on no schedule.**
+10. **Put duties and rounds on before filling with rooms** — they use the same minutes.
+11. **To fix a heavy or light schedule, move rooms at the border between two neighbouring schedules**, so each stays one walkable block. If every schedule on a floor is light, the floor has one schedule too many; if all are heavy, one too few — tell Josh.
+12. **Do not schedule a red room.** A room that still "Needs attention" has the wrong minutes. Report it first.
+
 ### E. Build the schedules for a floor
 
 1. Make sure the floor is validated (playbook B) — schedules built on blank rooms have wrong minutes.
@@ -975,7 +993,9 @@ Map View → **🏷 Departments** → tap the rooms → name and color → **✓
 5. Map tab → Coverage → **Unscheduled rooms**: nothing that should be cleaned daily should be left grey.
 6. **⚠ Unassigned Tasks**: clear what belongs to cleaning schedules; floor-care items go to Max Floor Care.
 7. Add non-space tasks (discharges, cart setup) on each card where Josh wants them.
-8. Report each schedule: number, name, rooms, minutes of minutes.
+8. Report each schedule: its name, rooms, minutes of minutes, hours of hours, and each day's bar when its days are picked.
+
+**Faster, with the Agent Console (3.6):** `unassigned` for the floor → `schedule.create` → `schedule.set` with the rooms in walking order → **Check only** → **Run** → `sheet` for each day (the running order with clock times and whether it is over) → `unassigned` again.
 
 ### E3. Make a schedule 5-day or 7-day
 
