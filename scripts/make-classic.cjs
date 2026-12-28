@@ -108,7 +108,12 @@ const starter =
   "  var parsed = new Promise(function (done) {\n" +
   "    if (document.readyState !== 'loading') done(); else document.addEventListener('DOMContentLoaded', function () { done(); });\n" +
   "  });\n" +
-  "  Promise.all([ready, parsed]).then(run);\n" +
+  // this device's saved rooms can't be reached on this load: the page does not start (it would
+  // open on blank data and save it) — it shows the notice instead
+  "  Promise.all([ready, parsed]).then(function () {\n" +
+  "    if (storage && storage.broken) { if (storage.showBroken) storage.showBroken(); return; }\n" +
+  "    run();\n" +
+  "  });\n" +
   "})();\n";
 const headInjection =
   "\n<script>\n" + storageRoom + "\n</script>" +

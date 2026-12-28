@@ -6,10 +6,15 @@ import { placeStart } from "./place";
 // the page this device was last on (place.ts) — before anything reads the address
 placeStart();
 
-const storage = (window as unknown as { __opsmatrixStorage?: { ready?: Promise<unknown> } }).__opsmatrixStorage;
+const storage = (window as unknown as { __opsmatrixStorage?: { ready?: Promise<unknown>; broken?: boolean; showBroken?: () => void } }).__opsmatrixStorage;
 void Promise.resolve(storage?.ready)
   .catch(() => undefined)
-  .then(() => import("./mapsBoot"));
+  .then(() => {
+    // this device's saved rooms can't be reached on this load (storage-room.js): the app does NOT
+    // start — it would open empty, and an empty workspace must never be saved or sent (2026-12-28)
+    if (storage?.broken) { storage.showBroken?.(); return undefined; }
+    return import("./mapsBoot");
+  });
 
 // The app opens with no connection (public/sw.js saves every file of it on the device). Built
 // sites only: under `npm run dev` the files change by the second and a saved copy would lie.

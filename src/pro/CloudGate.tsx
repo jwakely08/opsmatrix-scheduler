@@ -179,6 +179,7 @@ export default function CloudGate({ children }: { children: React.ReactNode }) {
         return !window.dispatchEvent(ev);
       },
       onGuard: (fixed) => setGuardNote("This login can't delete rooms or change settings — " + fixed.join("; ") + "."),
+      onRefused: (was, now) => setGuardNote(`This device had lost its rooms (${now.rooms} of ${was.rooms}) or schedules (${now.schedules} of ${was.schedules}), so its copy was NOT sent to your organization. Your organization's copy has been put back on this device. Nothing was lost.`),
       onState: (s, d) => { setSyncState(s); setSyncDetail(d ?? ""); }
     });
     engineRef.current = engine;
