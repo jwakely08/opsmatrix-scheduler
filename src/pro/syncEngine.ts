@@ -32,6 +32,7 @@ import { mergeStore } from "./workspaceMerge";
 import { deviceBase, type BaseStore } from "./syncBase";
 import { guardMainStore, isGuarded, mayPush } from "./roleGuard";
 import { offlineIdentity, keepProfile } from "./deviceSession";
+import { ALLOW_SHRINK_KEY, lostMostOfIt, mainCounts, type MainCounts } from "./emptyGuard";
 
 /**
  * The connection just came back. The sign-in library, after a renewal fails (no connection), will
@@ -118,6 +119,9 @@ export interface SyncEngineOptions {
   role: string;
   /** a scheduler's device had something put back (a deleted room, a setting) — say so, in plain words */
   onGuard?: (fixed: string[]) => void;
+  /** this device held a copy that had lost most of its rooms or schedules: it was NOT sent, and the
+   *  organization's copy was put back on the device (emptyGuard.ts) */
+  onRefused?: (before: MainCounts, after: MainCounts) => void;
   /** no longer asked: both sides' changes are combined (workspaceMerge.ts) */
   onConflict?: () => Promise<"server" | "local">;
   onState?: (state: SyncState, detail?: string) => void;
@@ -485,6 +489,17 @@ export class SyncEngine {
     // a scheduler's device never sends Scope, the floor plans… (roleGuard.ts): whatever it holds
     // there stays on the device, and is replaced the next time the organization's copy changes
     const dirty = changedStores(stores, meta?.hashes ?? {}).filter((k) => mayPush(this.opts.role, k));
+    // THE LAST LOCK (emptyGuard.ts, 2026-12-28): a main store that has lost most of the
+    // organization's rooms or schedules is never sent — whatever emptied this device, the
+    // organization's copy is put back on it instead. (A missing main store counts as empty.)
+    const mainGone = stores[MAIN_STORE] === undefined && meta?.hashes[MAIN_STORE] !== undefined && mayPush(this.opts.role, MAIN_STORE);
+    if ((dirty.includes(MAIN_STORE) || mainGone) && !this.shrinkAllowed()) {
+      const before = await this.organizationsMain(meta);
+      if (lostMostOfIt(before, stores[MAIN_STORE] ?? null)) {
+        await this.refuseEmptied(stores, serverRev, meta, before);
+        return;
+      }
+    }
     if (dirty.length === 0) {
       // nothing this device may send (or a store vanished locally — rare):
       // re-baseline the meta without touching the server
@@ -534,12 +549,47 @@ export class SyncEngine {
     for (const k of dirty) await this.keepBase(k, stores[k]);
     this.saveMeta({ rev: newRev, fingerprint: localFp, hashes, cleanAt: meta?.cleanAt }, true);
     await this.pruneBase(hashes);
+    // a restore's one-time leave to send a much smaller workspace is used up
+    if (dirty.includes(MAIN_STORE)) { try { this.store.removeItem(ALLOW_SHRINK_KEY); } catch { /* asked again next time */ } }
     await sb.from("audit_log").insert({
       organization_id: this.opts.orgId,
       user_id: this.opts.userId,
       action: "workspace_push",
       detail: { stores: dirty, rev: newRev }
     });
+    this.setState("synced");
+  }
+
+  private shrinkAllowed(): boolean {
+    try { return this.store.getItem(ALLOW_SHRINK_KEY) !== null; } catch { return false; }
+  }
+
+  /** the organization's main store as it stands: the last-agreed copy when this device has it, else asked for */
+  private async organizationsMain(meta: SyncMeta | null): Promise<string | null> {
+    const kept = await this.baseFor(MAIN_STORE, meta?.hashes[MAIN_STORE]);
+    if (kept !== null) return kept;
+    const rows = await this.opts.sb.from("workspaces").select("key, content");
+    if (rows.error) throw new Error(rows.error.message);
+    const row = (rows.data ?? []).find((r: { key: string }) => r.key === MAIN_STORE);
+    return row ? String((row as { content: unknown }).content) : null;
+  }
+
+  /** not sent: say so in the organization's log, and put the organization's copy back on this device */
+  private async refuseEmptied(stores: Record<string, string>, serverRev: number, meta: SyncMeta | null, before: string | null): Promise<void> {
+    const was = mainCounts(before) ?? { rooms: 0, schedules: 0 };
+    const now = mainCounts(stores[MAIN_STORE] ?? null) ?? { rooms: 0, schedules: 0 };
+    try {
+      await this.opts.sb.from("audit_log").insert({
+        organization_id: this.opts.orgId,
+        user_id: this.opts.userId,
+        action: "push_refused",
+        detail: { store: MAIN_STORE, rev: serverRev, organization: was, device: now }
+      });
+    } catch { /* the log is a courtesy; the refusal is not */ }
+    this.setState("syncing", "downloading");
+    const took = await this.absorb(stores, serverRev, false, meta);
+    if (!took) { this.soon(); return; }
+    try { this.opts.onRefused?.(was, now); } catch { /* telling is a courtesy */ }
     this.setState("synced");
   }
 }

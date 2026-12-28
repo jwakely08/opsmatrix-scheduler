@@ -74,9 +74,16 @@ function makeDisk() {
     /** this key's next write fails (the device is out of room) */
     failKey: "",
     opened: 0,
+    /** the device refuses to open its storage this many times (an iPad just woken) */
+    failOpen: 0,
     indexedDB: {
       open() {
         const req: Record<string, unknown> = {};
+        if (disk.failOpen > 0) {
+          disk.failOpen--;
+          setTimeout(() => { req.error = new Error("Connection to Indexed Database server lost. Refresh the page to try again"); (req.onerror as () => void)?.(); }, 0);
+          return req;
+        }
         const connection = { n: ++disk.opened, objectStoreNames: { contains: () => true }, createObjectStore() { /* there */ },
           transaction(_store: string, mode: string) {
             if (mode === "readwrite" && disk.closeNext > 0) { disk.closeNext--; const e = new Error("The database connection is closing."); e.name = "InvalidStateError"; throw e; }
@@ -113,6 +120,8 @@ async function openPage(local: Map<string, string>, disk: ReturnType<typeof make
     getItem(k: string) { return local.has(k) ? local.get(k)! : null; }
     setItem(k: string, v: string) { local.set(k, String(v)); }
     removeItem(k: string) { local.delete(k); }
+    key(i: number) { return [...local.keys()][i] ?? null; }
+    get length() { return local.size; }
   }
   const store = new PageStorage();
   const alerts: string[] = [];
@@ -123,7 +132,7 @@ async function openPage(local: Map<string, string>, disk: ReturnType<typeof make
     dispatchEvent: (e: { detail?: { key?: string } }) => { heard.push(String(e.detail?.key)); return true; }
   };
   vm.runInNewContext(SRC, { window, setTimeout, console: { warn() { /* quiet */ } } });
-  const api = window.__opsmatrixStorage as { ready: Promise<unknown>; flush: () => Promise<unknown>; mode: string; error: string };
+  const api = window.__opsmatrixStorage as { ready: Promise<unknown>; flush: () => Promise<unknown>; mode: string; error: string; broken?: boolean };
   await api.ready;
   return { store, api, alerts, heard };
 }
@@ -198,5 +207,101 @@ describe("the sync bookkeeping is stored with the data, never ahead of it", () =
     await page.api.flush();
     page = await openPage(new Map(), disk);
     expect(page.store.getItem("opsmatrix_v7")).toBe("rooms@7");
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════
+// THE DEVICE CAN'T REACH ITS SAVED ROOMS ON ONE PAGE LOAD (2026-12-28). That morning an iPad
+// refused to open IndexedDB once; the page carried on "in localStorage", where a moved device
+// holds no rooms; it came up empty, saved the emptiness, and the next start put that over the real
+// rooms — which the sync then sent to everyone. 2,521 rooms and 51 schedules.
+// ═════════════════════════════════════════════════════════════════════
+const HOME = "opsmatrix_storage_home";
+const BLANK = JSON.stringify({ shifts: [1, 2, 3], settings: { campus: "Main Campus" } });
+
+describe("a device that can't reach its saved rooms stops — it never starts empty", () => {
+  it("a start that cannot open the storage reads nothing, WRITES NOTHING, and says it is broken; the next start has every room", async () => {
+    const local = new Map<string, string>();
+    const disk = makeDisk();
+    // an ordinary day first: the rooms are in the device's big storage, and the device is marked
+    const day1 = await openPage(local, disk);
+    day1.store.setItem("opsmatrix_v7", "2521 rooms");
+    day1.store.setItem(META, '{"rev":4191}');
+    await day1.api.flush();
+    expect(local.get(HOME)).toBe("indexeddb");
+    expect(local.has("opsmatrix_v7")).toBe(false);
+
+    // the morning: the storage will not open, however often it is asked
+    disk.failOpen = 99;
+    const bad = await openPage(local, disk);
+    expect(bad.api.broken).toBe(true);
+    expect(bad.api.mode).toBe("unavailable");
+    expect(bad.store.getItem("opsmatrix_v7")).toBeNull();
+    // the page (had it started) saving its blank data, and the sync its bookkeeping: neither lands anywhere
+    bad.store.setItem("opsmatrix_v7", BLANK);
+    bad.store.setItem(META, '{"rev":4192}');
+    bad.store.removeItem("opsmatrix_v7_plans");
+    await later();
+    expect(local.has("opsmatrix_v7")).toBe(false);
+    expect(local.has(META)).toBe(false);
+    expect(bad.store.getItem("opsmatrix_v7")).toBeNull();
+    expect(disk.kept.get("opsmatrix_v7")).toBe("2521 rooms");
+
+    // the next start, storage back: everything as it was left the night before
+    disk.failOpen = 0;
+    const next = await openPage(local, disk);
+    expect(next.api.broken).toBeFalsy();
+    expect(next.store.getItem("opsmatrix_v7")).toBe("2521 rooms");
+    expect(next.store.getItem(META)).toBe('{"rev":4191}');
+  });
+
+  it("a storage that refuses twice and then opens is simply waited for", async () => {
+    const local = new Map<string, string>([[HOME, "indexeddb"]]);
+    const disk = makeDisk();
+    disk.kept.set("opsmatrix_v7", "2521 rooms");
+    disk.failOpen = 2;
+    const page = await openPage(local, disk);
+    expect(page.api.broken).toBeFalsy();
+    expect(page.api.mode).toBe("indexeddb");
+    expect(page.store.getItem("opsmatrix_v7")).toBe("2521 rooms");
+  });
+
+  it("a blank copy left in localStorage by a broken start never replaces the real one", async () => {
+    // exactly what the old code left behind that morning
+    const local = new Map<string, string>([[HOME, "indexeddb"], ["opsmatrix_v7", BLANK]]);
+    const disk = makeDisk();
+    disk.kept.set("opsmatrix_v7", "2521 rooms");
+    const page = await openPage(local, disk);
+    expect(page.store.getItem("opsmatrix_v7")).toBe("2521 rooms");
+    await page.api.flush();
+    expect(disk.kept.get("opsmatrix_v7")).toBe("2521 rooms");
+    expect(local.has("opsmatrix_v7")).toBe(false); // the stray copy is gone
+  });
+
+  it("a device from before the mark is known by what it holds: settings but none of the big stores", async () => {
+    const local = new Map<string, string>([["opsmatrix_fusion_rules", "{}"], ["om_map_label", "number"]]);
+    const disk = makeDisk();
+    disk.kept.set("opsmatrix_v7", "2521 rooms");
+    disk.failOpen = 99;
+    const bad = await openPage(local, disk);
+    expect(bad.api.broken).toBe(true);
+    bad.store.setItem("opsmatrix_v7", BLANK);
+    expect(local.has("opsmatrix_v7")).toBe(false);
+  });
+
+  it("a device that never moved (no IndexedDB data of its own) still works in localStorage, as before", async () => {
+    const fresh = new Map<string, string>();
+    const disk = makeDisk();
+    disk.failOpen = 99;
+    const page = await openPage(fresh, disk);
+    expect(page.api.broken).toBeFalsy();
+    expect(page.api.mode).toBe("local");
+    page.store.setItem("opsmatrix_v7", "first rooms");
+    expect(fresh.get("opsmatrix_v7")).toBe("first rooms");
+    // and one still holding its rooms in localStorage (an old version) keeps reading them there
+    const old = new Map<string, string>([["opsmatrix_v7", "old rooms"], ["opsmatrix_fusion_rules", "{}"]]);
+    const page2 = await openPage(old, disk);
+    expect(page2.api.broken).toBeFalsy();
+    expect(page2.store.getItem("opsmatrix_v7")).toBe("old rooms");
   });
 });
