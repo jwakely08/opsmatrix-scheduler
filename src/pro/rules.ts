@@ -182,6 +182,12 @@ export interface RoomTypeRule {
   id: string;
   label: string;
   /**
+   * The room type this one was copied from (its id; a copy of a copy keeps the first one's). A copy
+   * keeps the original's place in the few rules that go by KIND of room, not by name: which rooms a
+   * porter round offers, and where a restroom's fixture minutes start. Set by Scope's Duplicate type.
+   */
+  kindOf?: string;
+  /**
    * The room type's General Clean formula — General Clean ACTIVATES it.
    * Floor type never changes it, and nothing else adds to it: a room that
    * needs more gets an extra task, a room that differs gets its own type.
@@ -436,6 +442,8 @@ export interface Rules {
   preload?: string;
   /** elevator lobbies broken out like corridors (ELEV_LOBBY_STAMP) — see breakOutElevatorLobbies */
   elevatorLobbies?: string;
+  /** numbered copies told apart from their originals (NUMBERED_TYPES_STAMP) — see settleNumberedCopies */
+  numberedTypes?: string;
   /** the intake form Scope was set up from — kept for reference (intakeScope.ts) */
   intake?: IntakeProfile;
 }
@@ -917,7 +925,8 @@ export function defaultRules(): Rules {
     breakSchedules: shiftBreakSchedules(),
     procedure: exampleProcedure(),
     preload: PRELOAD_ID,
-    elevatorLobbies: ELEV_LOBBY_STAMP
+    elevatorLobbies: ELEV_LOBBY_STAMP,
+    numberedTypes: NUMBERED_TYPES_STAMP
   };
 }
 
@@ -1021,6 +1030,52 @@ export function breakOutElevatorLobbies(rules: Rules, fresh = false): Rules {
   return rules;
 }
 
+export const NUMBERED_TYPES_STAMP = "2026-12-28";
+
+/**
+ * NUMBERED COPIES KEEP WHAT THEY HAD (2026-12-28). Until today a room type that differed from an
+ * earlier one only by a number — "Corridor (5x)" listed after "Corridor (7x)" — was READ as the
+ * earlier one (see "DIGITS COUNT" below). From today it is read as itself: its own days a week, its
+ * own rate. But two things were never the copy's own to begin with, because Scope's Duplicate type
+ * did not carry them over, and its rooms only had them through that misreading:
+ *   • mopping and vacuuming skip a Corridor / Hallway / Elevator Lobby — the floor is Max Floor Care's;
+ *   • the copy's KIND (`kindOf`): a porter round offers corridors, lobbies, restrooms, waiting areas.
+ * ONCE per rulebook, each such copy is given both from the type it was read as, so nothing about its
+ * rooms changes except what the copy itself says differently. Afterwards it is the account's to change.
+ */
+export function settleNumberedCopies(rules: Rules): Rules {
+  if (rules.numberedTypes === NUMBERED_TYPES_STAMP) return rules;
+  const letters = (v: unknown) => String(v ?? "").toLowerCase().replace(/[^a-z]+/g, "");
+  // the old lookup: a type's name or id, letters only — the FIRST type in the list that carried it
+  const readAs = new Map<string, RoomTypeRule>();
+  for (const rt of rules.roomTypes) {
+    for (const key of [letters(rt.label), letters(rt.id)]) if (key && !readAs.has(key)) readAs.set(key, rt);
+  }
+  for (const rt of rules.roomTypes) {
+    const was = readAs.get(letters(rt.label));
+    if (!was || was === rt) continue;
+    if (!rt.kindOf && !rt.builtIn) rt.kindOf = was.kindOf ?? was.id;
+    for (const t of rules.tasks) {
+      if ((t.floorSkipTypes ?? []).includes(was.id) && !t.floorSkipTypes!.includes(rt.id)) t.floorSkipTypes = [...t.floorSkipTypes!, rt.id];
+    }
+  }
+  rules.numberedTypes = NUMBERED_TYPES_STAMP;
+  return rules;
+}
+
+/**
+ * What Scope's Duplicate type hands a copy besides the type's own settings: the original's automatic
+ * tasks, its place among the floors the cleaner does not do, and its kind.
+ */
+export function linkCopiedType(rules: Rules, sourceId: string, copy: RoomTypeRule): void {
+  const src = rules.roomTypes.find((rt) => rt.id === sourceId);
+  copy.kindOf = src?.kindOf ?? sourceId;
+  for (const t of rules.tasks) {
+    if ((t.autoFor ?? []).includes(sourceId) && !t.autoFor.includes(copy.id)) t.autoFor = [...t.autoFor, copy.id];
+    if ((t.floorSkipTypes ?? []).includes(sourceId) && !t.floorSkipTypes!.includes(copy.id)) t.floorSkipTypes = [...t.floorSkipTypes!, copy.id];
+  }
+}
+
 export const PRELOAD_ID = "2026-12-08";
 
 /**
@@ -1081,7 +1136,8 @@ export function loadRules(opts?: { /** the rulebook as it read BEFORE elevator l
         : def.procedure,
       ...(parsed.intake && typeof parsed.intake === "object" ? { intake: parsed.intake } : {}),
       ...(typeof parsed.preload === "string" ? { preload: parsed.preload } : {}),
-      ...(typeof parsed.elevatorLobbies === "string" ? { elevatorLobbies: parsed.elevatorLobbies } : {})
+      ...(typeof parsed.elevatorLobbies === "string" ? { elevatorLobbies: parsed.elevatorLobbies } : {}),
+      ...(typeof parsed.numberedTypes === "string" ? { numberedTypes: parsed.numberedTypes } : {})
     };
     rules.nonSpaceDefs = Array.isArray(parsed.nonSpaceDefs) ? parsed.nonSpaceDefs : def.nonSpaceDefs;
     // Sanitation Route retired 2026-08-31: the Max Sanitation engine builds
@@ -1158,7 +1214,7 @@ export function loadRules(opts?: { /** the rulebook as it read BEFORE elevator l
     }
     // the 2026-10-12 General Clean model: per-type formulas + included tasks; then the 2026-12-08 values
     const ready = applyPreload(migrateRules(rules));
-    return opts?.beforeElevatorLobbies ? ready : breakOutElevatorLobbies(ready, freshLobby);
+    return opts?.beforeElevatorLobbies ? ready : settleNumberedCopies(breakOutElevatorLobbies(ready, freshLobby));
   } catch {
     return defaultRules();
   }
@@ -1201,22 +1257,38 @@ export function nonSpaceOccurrenceMinutes(rules: Rules, def: NonSpaceDef): numbe
 // and schedules on screen that froze the iPads (a tap took seconds). Now: the clean-up of a
 // string is remembered, and each rulebook's types are indexed once. The index is checked against
 // the live list on every use (same ids and labels, in order — a pointer check per type), so a
-// type renamed or added IN PLACE is seen at once. Same answers as before, to the letter.
+// type renamed or added IN PLACE is seen at once.
+//
+// DIGITS COUNT (2026-12-28). The clean-up used to keep letters only, so "Exam Room (5x)" and
+// "Exam Room (7x)" were ONE key and every room of the second-listed type was read as the first:
+// its days a week, its rate, its tasks — on the schedules' day plans, in the workload, and in the
+// Agent Console, which answered "already so" when asked to change one into the other. Now the key
+// keeps letters AND digits. A label whose digits are only decoration ("Office 2") still finds a
+// type that has no digit in its own name (`loose`); it never finds a different numbered version.
+// And a type's NAME wins over another type's id: a type called "Exam Room" is found before a
+// renamed built-in whose id is still exam-room.
 const NORM = new Map<string, string>();
 function normKey(v: unknown): string {
   const s = typeof v === "string" ? v : String(v ?? "");
   let k = NORM.get(s);
   if (k === undefined) {
-    k = s.toLowerCase().replace(/[^a-z]+/g, "");
+    k = s.toLowerCase().replace(/[^a-z0-9]+/g, "");
     if (NORM.size > 4000) NORM.clear();
     NORM.set(s, k);
   }
   return k;
 }
+const HAS_DIGIT = /[0-9]/;
+/** a key with its digits taken out — the old, looser reading, for legacy wording only */
+function lettersOf(key: string): string {
+  return HAS_DIGIT.test(key) ? key.replace(/[0-9]+/g, "") : key;
+}
 interface TypeIndex {
   labels: unknown[]; ids: unknown[];
-  /** cleaned label or id → the FIRST type that carries it, as `find` would return */
+  /** cleaned label → the first type called that; then cleaned id → the first type with that id */
   first: Map<string, string>;
+  /** letters-only key → the first type whose own name (or id) has no digit in it */
+  loose: Map<string, string>;
   at: Map<string, number>;
   forgiving: Map<string, string>;
   strict: Map<string, string | null>;
@@ -1234,15 +1306,34 @@ function typeIndex(rules: Rules): TypeIndex {
     }
     if (same) return had;
   }
-  const ix: TypeIndex = { labels: [], ids: [], first: new Map(), at: new Map(), forgiving: new Map(), strict: new Map(), labelKeys: new Set() };
+  const ix: TypeIndex = { labels: [], ids: [], first: new Map(), loose: new Map(), at: new Map(), forgiving: new Map(), strict: new Map(), labelKeys: new Set() };
   list.forEach((rt, i) => {
     ix.labels.push(rt.label); ix.ids.push(rt.id);
     if (!ix.at.has(rt.id)) ix.at.set(rt.id, i);
-    ix.labelKeys.add(normKey(rt.label));
-    for (const key of [normKey(rt.label), normKey(rt.id)]) if (!ix.first.has(key)) ix.first.set(key, rt.id);
+    const key = normKey(rt.label);
+    ix.labelKeys.add(key);
+    if (!ix.first.has(key)) ix.first.set(key, rt.id);
   });
+  // names first, ids second: a room is saved under its type's NAME
+  for (const rt of list) {
+    const key = normKey(rt.id);
+    if (!ix.first.has(key)) ix.first.set(key, rt.id);
+  }
+  // the looser reading only ever lands on a type whose own NAME has no digit in it
+  for (const rt of list) {
+    if (HAS_DIGIT.test(normKey(rt.label))) continue;
+    for (const key of [normKey(rt.label), normKey(rt.id)]) {
+      if (!HAS_DIGIT.test(key) && ix.first.get(key) === rt.id && !ix.loose.has(key)) ix.loose.set(key, rt.id);
+    }
+  }
   TYPE_INDEX.set(list, ix);
   return ix;
+}
+/** the type a cleaned label names: exactly, or — when the label has digits no type carries — a type with no digit in its name */
+function typeForKey(ix: TypeIndex, key: string): string | undefined {
+  const id = ix.first.get(key);
+  if (id !== undefined || !HAS_DIGIT.test(key)) return id;
+  return ix.loose.get(lettersOf(key));
 }
 /** the rulebook's type with this id (the first, as `roomTypes.find` gives) — without walking the list */
 export function roomTypeById(rules: Rules, id: string | null | undefined): RoomTypeRule | undefined {
@@ -1260,14 +1351,15 @@ export function typeIdFromLabel(rules: Rules, label: string): string {
   const key = normKey(label);
   const known = ix.forgiving.get(key);
   if (known !== undefined) return known;
-  let id = ix.first.get(key);
+  let id = typeForKey(ix, key);
   if (id === undefined) {
     // legacy classic labels → our ids
     const m: Record<string, string> = {
       orroom: "operating-room", utilityroom: "utility-room", storage: "storage", other: "office",
       erroom: "emergency-room"
     };
-    id = oldLabelType(rules, key) ?? m[key] ?? legacyNewType(rules, key) ?? "office";
+    const old = lettersOf(key);
+    id = oldLabelType(rules, old) ?? m[old] ?? legacyNewType(rules, old) ?? "office";
   }
   ix.forgiving.set(key, id);
   return id;
@@ -1309,7 +1401,7 @@ export function renamedTypeLabel(rules: Rules, label: string | undefined): strin
   if (!raw) return null;
   const key = normKey(raw);
   if (typeIndex(rules).labelKeys.has(key)) return null;
-  const id = oldLabelType(rules, key);
+  const id = oldLabelType(rules, lettersOf(key));
   const rt = id ? roomTypeById(rules, id) : undefined;
   return rt && rt.label !== raw ? rt.label : null;
 }
@@ -1330,13 +1422,14 @@ export function typeIdFromLabelStrict(rules: Rules, label: string | undefined): 
   const key = normKey(raw);
   const known = ix.strict.get(key);
   if (known !== undefined) return known;
-  let id: string | null | undefined = ix.first.get(key);
+  let id: string | null | undefined = typeForKey(ix, key);
   if (id === undefined) {
     const m: Record<string, string> = {
       orroom: "operating-room", utilityroom: "utility-room", storage: "storage",
       erroom: "emergency-room", isolationroom: "patient-room"
     };
-    id = oldLabelType(rules, key) ?? m[key] ?? legacyNewType(rules, key) ?? null;
+    const old = lettersOf(key);
+    id = oldLabelType(rules, old) ?? m[old] ?? legacyNewType(rules, old) ?? null;
   }
   ix.strict.set(key, id);
   return id;
@@ -1529,13 +1622,14 @@ const RESTROOM_WORDS = /rest\s*room|bath\s*room|wash\s*room|toilet|lavator|showe
  * account made whose name says so ("Public Restroom", "Staff Bathroom"). Only decides where a
  * type's minutes per fixture START — the number itself is the type's own, set in Scope.
  */
-export function isRestroomType(rt: { id?: string; label?: string } | undefined, label?: string): boolean {
+export function isRestroomType(rt: { id?: string; label?: string; kindOf?: string } | undefined, label?: string): boolean {
   if (rt?.id && RESTROOM_TYPE_IDS.has(rt.id)) return true;
+  if (rt?.kindOf && RESTROOM_TYPE_IDS.has(rt.kindOf)) return true;
   return RESTROOM_WORDS.test(String(rt?.label ?? label ?? ""));
 }
 
 /** the standard minutes per fixture for a type: 3 on a restroom type, 1 on every other */
-export function fixtureMinStandard(rt: { id?: string; label?: string } | undefined, label?: string): number {
+export function fixtureMinStandard(rt: { id?: string; label?: string; kindOf?: string } | undefined, label?: string): number {
   return isRestroomType(rt, label) ? FIXTURE_MIN_RESTROOM : FIXTURE_MIN_OTHER;
 }
 

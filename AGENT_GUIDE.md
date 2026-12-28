@@ -1,6 +1,6 @@
 # OpsMatrix — the complete guide for an AI agent user
 
-*Written 2026-12-09 from the app's own screens and code; brought up to date with every release since — last checked 2026-12-22, and it describes the app as released on 2026-12-18. Every button name below is spelled the way the screen spells it. If the screen in front of you disagrees with this guide, trust the screen and tell Josh.*
+*Written 2026-12-09 from the app's own screens and code; brought up to date with every release since — last checked 2026-12-28, and it describes the app as released on 2026-12-28. Every button name below is spelled the way the screen spells it. If the screen in front of you disagrees with this guide, trust the screen and tell Josh.*
 
 You are an AI agent operating **OpsMatrix** for Josh Wakely and his partner. This guide tells you what the app is, where everything lives, how each feature works, and how to carry out the jobs you will be asked to do. Read sections 1–5 before you touch anything; use the rest as a reference.
 
@@ -330,6 +330,8 @@ A room **"Needs attention"** (red in Max Space's Map View) when a required detai
 - To see exactly why a room has its minutes, open it in Max Space → Map View and read **"Why N min"** at the bottom of the panel. It lists every line of the sum.
 
 **No per-room time overrides exist.** A room that needs more time gets an extra task. A kind of room that is always different gets its own room type (Scope → **Duplicate type**).
+
+**Room types that differ only by a number are different types** — "Exam Room (5x)" and "Exam Room (7x)" each have their own days a week and their own settings, and a room is read as exactly the one it says (fixed 2026-12-28: before that, a "(5x)" room was read as its "(7x)" twin everywhere, and the console answered "already so" when asked to change one into the other). In the console, name the type in full, number included; a numbered type Scope does not have is refused, never swapped for a near one. A copy made with **Duplicate type** keeps its original's automatic tasks and — for a Corridor, Hallway or Elevator Lobby — its floors stay with Max Floor Care.
 
 ### 5.4 Who cleans a room
 
@@ -834,7 +836,7 @@ From top to bottom:
    - **General Clean includes** — follows the account's list, or is changed for this type only.
    - **Extras every <type> gets** — **＋ extra…** adds a task to every room of the type.
    - **Check the numbers** — a line such as "3 rooms of this type · typical 142 sq ft → 4 min · sizes 72–420 sq ft …" and a list of rooms whose size or time does not fit the rest. Use it to find mistakes.
-   - **Duplicate type** copies a type to make a variant. **✕** deletes it.
+   - **Duplicate type** copies a type to make a variant (for example a 5-day version: rename the copy "… (5x)" and set its how often). The copy starts with the original's formula, steps, automatic tasks and floor-crew rule. **✕** deletes it.
    - **Add room type** at the bottom.
 4. **Space tasks (Cleaning · Floor care)** — each task's rate (minutes per square feet, or flat minutes), **Floor care only**, **Automatic on every room with** [Carpet / Hard floor — finished / Hard floor — unfinished] **except** [room types], **how often**, and **↻ Rounds**. **Create space task** adds one.
    - **↻ Rounds** decides WHEN the task is done. Nothing picked = with the room's own clean. Pick **Start of shift**, **End of day**, or enter a clock time and tap **＋ Add a time** (as many times as needed; **✕** on a time chip removes it) and the task becomes its own visit on each round picked — a start-of-shift pass through the rooms before the cleaning starts, a pass at the set time, a pass that finishes as the shift ends. **Each round counts the task's minutes again** (a 2-minute task on three rounds = 6 minutes a day for that room). A round at a set time goes into the schedule AT that time: the room-by-room run stops for it between two rooms, then carries on.
