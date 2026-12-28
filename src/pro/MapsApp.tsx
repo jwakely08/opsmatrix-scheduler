@@ -86,6 +86,7 @@ import {
 } from "./roomListImport";
 import { fileToSheets, isSpreadsheet, loadSheetJs } from "./sheetFile";
 import { collectWorkspace, applyWorkspace, backupFilename } from "./workspaceStore";
+import { ALLOW_SHRINK_KEY } from "./emptyGuard";
 import {
   loadRules, saveRules, defaultRules, requiredTasks, autoTasksFor, autoTasksForSpace, tasksAfterFloorChange,
   taskSourceLabel, FLOOR_KINDS, typeIdFromLabel, roomTypeOf, isCarpet, spaceCleanability, splitRequiredTasks, isFloorCareTask,
@@ -4109,6 +4110,8 @@ function BackupCard() {
               const when = String(snap?.exportedAt ?? "").slice(0, 10) || "an unknown date";
               if (!confirm(`Replace everything on this device with the backup from ${when}? This cannot be undone.`)) return;
               const skipped: string[] = [];
+              // a restore is the one deliberate way to make the workspace much smaller: the sync is told (emptyGuard.ts)
+              try { localStorage.setItem(ALLOW_SHRINK_KEY, "1"); } catch { /* the sync asks the organization's copy back if it must */ }
               applyWorkspace(snap, (k) => localStorage.getItem(k), (k, v) => localStorage.setItem(k, v), skipped);
               setMsg(skipped.length
                 ? "✓ Backup restored — your floors, rooms and schedules are all in. This device didn't have room for the editable copies of the floor pictures. Reloading…"

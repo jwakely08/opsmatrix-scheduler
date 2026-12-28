@@ -24,6 +24,18 @@
 // Also the room-maker for whatever stays in localStorage: when a save doesn't fit, the oldest
 // editable floor copies give up room and the save is tried again.
 //
+// WHEN THE DEVICE CAN'T REACH ITS SAVED DATA (2026-12-28 — the day a whole organization's rooms
+// and schedules were emptied): an iPad sometimes refuses to open IndexedDB on one page load. This
+// script used to carry on "in localStorage, as before" — where a device that moved long ago holds
+// NONE of its rooms. The page came up empty, saved that emptiness into localStorage, and the next
+// start read "a copy in localStorage" as the newer one, put it over the real rooms and schedules,
+// and the sync sent it to everyone. Now:
+//   • a device whose data lives in IndexedDB is marked (HOME, in localStorage). On such a device a
+//     start that cannot read IndexedDB tries again, then STOPS: api.broken is true, the big keys
+//     read as nothing and CANNOT BE WRITTEN anywhere, and the page shows a notice instead of the
+//     app (api.showBroken — maps.html and classic.html both call it). Nothing is changed.
+//   • on such a device a copy found in localStorage never replaces the one in IndexedDB.
+//
 // Loaded first on every page that reads the workspace: maps.html, classic.html (inlined by
 // scripts/make-classic.cjs) and, in the desktop suite, its home and research pages.
 (function () {
@@ -46,6 +58,24 @@
   var isBig = function (k) { return BIG.indexOf(String(k)) >= 0; };
   var cache = {};            // key → string, for the big keys once loaded
   var loaded = false;        // true once the big keys are served from IndexedDB
+  var blocked = false;       // true when this device's data is in IndexedDB and it can't be reached
+  // "this device keeps its workspace in IndexedDB" — set at the first start that read it
+  var HOME = "opsmatrix_storage_home";
+  var RETRY = "opsmatrix_storage_retry";
+  function movedBefore() {
+    try {
+      if (nativeGet.call(store, HOME) === "indexeddb") return true;
+      // a device from before the mark: it moved if it holds OpsMatrix settings but none of the big stores
+      var n = lengthOf && lengthOf.get ? lengthOf.get.call(store) : 0, any = false;
+      for (var i = 0; i < n; i++) {
+        var k = String(nativeKey.call(store, i));
+        if (k === META) continue;
+        if (isBig(k)) return false;
+        if (k.indexOf("opsmatrix_") === 0 || k.indexOf("om_") === 0) any = true;
+      }
+      return any;
+    } catch (e) { return false; }
+  }
 
   function isQuota(e) {
     return !!e && (e.name === "QuotaExceededError" || e.name === "NS_ERROR_DOM_QUOTA_REACHED" || e.code === 22 || e.code === 1014);
@@ -196,10 +226,13 @@
     }
   }
   proto.getItem = function (k) {
+    if (this === store && blocked && isBig(k)) return null;
     if (this === store && loaded && isBig(k)) return Object.prototype.hasOwnProperty.call(cache, String(k)) ? cache[String(k)] : null;
     return nativeGet.call(this, k);
   };
   proto.setItem = function (k, v) {
+    // the device's real copy can't be reached: nothing may be written in its place, anywhere
+    if (this === store && blocked && isBig(k)) return;
     if (this === store && loaded && isBig(k)) {
       var s = String(v);
       cache[String(k)] = s;
@@ -209,6 +242,7 @@
     return nativeSetWithRoom(this, k, v);
   };
   proto.removeItem = function (k) {
+    if (this === store && blocked && isBig(k)) return;
     if (this === store && loaded && isBig(k)) {
       delete cache[String(k)];
       persist(String(k), null);
@@ -221,6 +255,7 @@
     return i >= 0 && i < all.length ? all[i] : null;
   };
   proto.clear = function () {
+    if (this === store && blocked) return;
     if (this === store && loaded) {
       for (var k in cache) if (Object.prototype.hasOwnProperty.call(cache, k)) persist(k, null);
       cache = {};
@@ -253,30 +288,96 @@
     persist = function (k, v) { try { channel.postMessage({ k: k, v: v }); } catch (e) { /* alone */ } return announce(k, v); };
   }
 
+  // The notice a page shows instead of the app when this device's data can't be reached. The first
+  // two times it simply loads the page again (an iPad that lost its storage connection gets it back
+  // on a fresh load); after that it says so and waits for a tap.
+  api.broken = false;
+  api.showBroken = function () {
+    var tries = 0;
+    try { tries = Number(window.sessionStorage.getItem(RETRY)) || 0; } catch (e) { tries = 0; }
+    var again = function () { try { window.location.reload(); } catch (e) { /* stays */ } };
+    var auto = tries < 2;
+    if (auto) { try { window.sessionStorage.setItem(RETRY, String(tries + 1)); } catch (e) { auto = false; } }
+    try {
+      var doc = window.document;
+      var box = doc.createElement("div");
+      box.setAttribute("role", "alert");
+      box.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:#0b1220;color:#e2e8f0;font:17px/1.5 system-ui,-apple-system,sans-serif;padding:24px;text-align:center";
+      var inner = doc.createElement("div");
+      inner.style.cssText = "max-width:520px";
+      var h = doc.createElement("h1");
+      h.style.cssText = "font-size:22px;margin:0 0 12px";
+      h.textContent = auto ? "Opening your saved rooms\u2026" : "This device can't reach its saved rooms right now";
+      var p = doc.createElement("p");
+      p.style.cssText = "margin:0 0 18px;color:#cbd5e1";
+      p.textContent = auto
+        ? "One moment."
+        : "Nothing has been changed or lost. Close this page and open OpsMatrix again. If you see this again, restart the device.";
+      inner.appendChild(h); inner.appendChild(p);
+      if (!auto) {
+        var b = doc.createElement("button");
+        b.textContent = "Try again";
+        b.style.cssText = "font:inherit;font-weight:700;padding:12px 22px;border-radius:12px;border:0;background:#0d9488;color:#fff;cursor:pointer";
+        b.onclick = again;
+        inner.appendChild(b);
+      }
+      box.appendChild(inner);
+      (doc.body || doc.documentElement).appendChild(box);
+    } catch (e) { /* no page to write on */ }
+    if (auto) setTimeout(again, 900);
+  };
+
   // ── start: fill the in-memory copy, move anything left in localStorage over ─
-  if (!window.indexedDB) return;
-  api.ready = readBig().then(function (fromDb) {
-    var fresh = {}, moving = [];
+  if (!window.indexedDB) {
+    // no IndexedDB at all on a device whose data lives there: the same stop
+    if (movedBefore()) { blocked = true; api.broken = true; api.mode = "unavailable"; api.error = "IndexedDB is not available"; }
+    return;
+  }
+  // an iPad that has just woken can refuse the first try: a few more, a moment apart
+  function readBigPatiently(left) {
+    return readBig()["catch"](function (e) {
+      if (left <= 0 || typeof setTimeout !== "function") throw e;
+      dbPromise = null;
+      return new Promise(function (resolve) { setTimeout(resolve, 300); }).then(function () { return readBigPatiently(left - 1); });
+    });
+  }
+  api.ready = readBigPatiently(3).then(function (fromDb) {
+    var home = false;
+    try { home = nativeGet.call(store, HOME) === "indexeddb"; } catch (e) { home = false; }
+    var fresh = {}, moving = [], stray = [];
     BIG.forEach(function (k) {
       var inLocal = nativeGet.call(store, k);
-      // the big keys are never written to localStorage once moved, so a copy there is newer
-      // (an earlier version of OpsMatrix, or the very first start)
-      if (inLocal !== null) { fresh[k] = inLocal; moving.push(k); }
-      else if (typeof fromDb[k] === "string") fresh[k] = fromDb[k];
+      var inDb = typeof fromDb[k] === "string" ? fromDb[k] : null;
+      // On a device that already keeps its data in IndexedDB, a copy in localStorage was written by
+      // a page that could not reach IndexedDB: it is NOT newer, and never replaces the real one.
+      if (inLocal !== null && home && inDb !== null) { fresh[k] = inDb; stray.push(k); }
+      // otherwise the big keys are never written to localStorage once moved, so a copy there is
+      // newer (an earlier version of OpsMatrix, or the very first start)
+      else if (inLocal !== null) { fresh[k] = inLocal; moving.push(k); }
+      else if (inDb !== null) fresh[k] = inDb;
     });
     // all of it moves in ONE transaction, and localStorage lets go only after it's safely in
     var moved = moving.length
       ? tx("readwrite", function (os) { moving.forEach(function (k) { os.put(fresh[k], k); }); })
       : Promise.resolve();
     return Promise.all([moved, openDb()]).then(function (got) {
-      moving.forEach(function (k) { try { nativeRemove.call(store, k); } catch (x) { /* freed next start */ } });
+      moving.concat(stray).forEach(function (k) { try { nativeRemove.call(store, k); } catch (x) { /* freed next start */ } });
       openedDb = got[1];
       cache = fresh;
       loaded = true;
       api.mode = "indexeddb";
+      try { nativeSet.call(store, HOME, "indexeddb"); } catch (x) { /* marked next start */ }
+      try { window.sessionStorage.removeItem(RETRY); } catch (x) { /* none kept */ }
     });
   })["catch"](function (e) {
-    // IndexedDB can't be used here: everything stays in localStorage, as before
-    loaded = false; cache = {}; api.mode = "local"; api.error = String(e && e.message || e);
+    api.error = String(e && e.message || e);
+    if (movedBefore()) {
+      // this device's rooms are in IndexedDB and it can't be read: STOP. Nothing is read as empty
+      // and nothing can be written over the real copy; the page shows api.showBroken() instead.
+      loaded = false; cache = {}; blocked = true; api.broken = true; api.mode = "unavailable";
+      return;
+    }
+    // IndexedDB can't be used here and never held this device's data: everything stays in localStorage, as before
+    loaded = false; cache = {}; api.mode = "local";
   });
 })();
