@@ -90,7 +90,7 @@ import {
   loadRules, saveRules, defaultRules, requiredTasks, autoTasksFor, autoTasksForSpace, tasksAfterFloorChange,
   taskSourceLabel, FLOOR_KINDS, typeIdFromLabel, roomTypeOf, isCarpet, spaceCleanability, splitRequiredTasks, isFloorCareTask,
   isRoundTask, splitRounds, taskRounds, setTaskRounds, roundKey, roundShort, roundStepTypes, hasGeneralClean, nonSpaceOccurrenceMinutes, FREQUENCIES, ISSA_CATEGORIES, DEFAULT_INCLUDED_TASKS, RATE_UNITS, computeMinutes,
-  ELEV_LOBBY_STAMP, gcFormula, gcMinutesFor, gcBreakdown, fixtureMinFor, fixtureMinStandard, isRestroomType, generalCleanChoices, followsAccountGeneralClean, rateFromUnit, rateInUnit, includedTasksFor, includedConflicts, rawSpaceTasks,
+  ELEV_LOBBY_STAMP, NUMBERED_TYPES_STAMP, linkCopiedType, gcFormula, gcMinutesFor, gcBreakdown, fixtureMinFor, fixtureMinStandard, isRestroomType, generalCleanChoices, followsAccountGeneralClean, rateFromUnit, rateInUnit, includedTasksFor, includedConflicts, rawSpaceTasks,
   issaSourceLabel, categoryFor, resetToIssa, typeIdFromLabelStrict, RULES_KEY, exampleProcedure,
   PRELOAD_ID, SHIFT_NAMES, breaksForShift, renamedTypeLabel,
   type Rules, type RoomTypeRule, type GcMethod, type GcFormula, type RateUnit,
@@ -704,7 +704,9 @@ export function MapsApp() {
       firstPreload = !stored || stored.preload !== PRELOAD_ID;
       const lobbiesDue = Boolean(stored) && stored.elevatorLobbies !== ELEV_LOBBY_STAMP;
       if (lobbiesDue) beforeLobbies = loadRules({ beforeElevatorLobbies: true });
-      if (stored && (!(Number(stored.version) >= 2) || firstPreload || lobbiesDue)) saveRules(rules);
+      // numbered copies told apart from their originals (2026-12-28): the stamp, and what each copy keeps, is saved once
+      const numbersDue = Boolean(stored) && stored.numberedTypes !== NUMBERED_TYPES_STAMP;
+      if (stored && (!(Number(stored.version) >= 2) || firstPreload || lobbiesDue || numbersDue)) saveRules(rules);
     } catch { /* unreadable — loadRules already fell back to defaults */ }
     const lobbyRooms = beforeLobbies
       ? refreshAutoTasks(JSON.parse(JSON.stringify(data.v7.spaces ?? [])) as ClassicSpace[], beforeLobbies, rules) : 0;
@@ -3634,7 +3636,8 @@ function ScopeTab({ rules, onChange, onCleanIncluded, data, isAdmin }: {
                 delete copy.builtIn;
                 delete copy.qualifierMin;
                 r.roomTypes.splice(at + 1, 0, copy);
-                for (const t of r.tasks) if ((t.autoFor ?? []).includes(src.id)) t.autoFor = [...t.autoFor, id];
+                // the original's automatic tasks, its floors the cleaner does not do, and its kind
+                linkCopiedType(r, src.id, copy);
               });
               setFocusType(id);
             }}
