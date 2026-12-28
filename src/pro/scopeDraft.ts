@@ -45,10 +45,15 @@ export function saveSection(saved: Rules, draft: Rules, section: ScopeSection): 
       next.roomTypes = clone(draft.roomTypes);
       // autoFor belongs to this section — but only for tasks that exist in
       // BOTH: an unsaved new/deleted task stays the Space tasks section's call
+      // …and a type that is NEW in this save (a duplicate) lands with the floors the cleaner does
+      // not do there, handed over from its original when it was copied (linkCopiedType)
+      const fresh = draft.roomTypes.filter((d) => !saved.roomTypes.some((x) => x.id === d.id)).map((d) => d.id);
       next.tasks = next.tasks.map((t) => {
         const d = draft.tasks.find((x) => x.id === t.id);
         if (!d) return t;
         const out = { ...t, autoFor: clone(d.autoFor ?? []) };
+        const skip = (d.floorSkipTypes ?? []).filter((id) => fresh.includes(id) && !(t.floorSkipTypes ?? []).includes(id));
+        if (skip.length) out.floorSkipTypes = [...(t.floorSkipTypes ?? []), ...skip];
         if (d.frequencyFor && Object.keys(d.frequencyFor).length) out.frequencyFor = clone(d.frequencyFor);
         else delete out.frequencyFor;
         return out;
@@ -114,8 +119,15 @@ export function saveRoomType(saved: Rules, draft: Rules, typeId: string): Rules 
     const after = next.roomTypes.findIndex((t) => t.id === prevId);
     next.roomTypes.splice(after + 1, 0, clone(d));
   }
+  // a type that is NEW here (a duplicate) also lands with the floors the cleaner does not do there —
+  // the original's, handed over when it was copied (linkCopiedType). On a type that already exists
+  // that list is the Space tasks section's to save.
+  const isNew = Boolean(d) && at < 0;
   for (const t of next.tasks) {
     const dt = draft.tasks.find((x) => x.id === t.id);
+    if (isNew && dt && (dt.floorSkipTypes ?? []).includes(typeId) && !(t.floorSkipTypes ?? []).includes(typeId)) {
+      t.floorSkipTypes = [...(t.floorSkipTypes ?? []), typeId];
+    }
     const wants = Boolean(dt && (dt.autoFor ?? []).includes(typeId));
     const has = (t.autoFor ?? []).includes(typeId);
     if (wants && !has) t.autoFor = [...(t.autoFor ?? []), typeId];

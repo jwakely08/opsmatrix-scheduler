@@ -13,7 +13,7 @@
 // their NON-floor-care tasks are offered. Josh will grind the final spec;
 // this is the working shell.
 import {
-  computeMinutes, typeIdFromLabelStrict, toClassicRoomTasks, elevatorLobbyType, type Rules, type SpaceLike
+  computeMinutes, typeIdFromLabelStrict, toClassicRoomTasks, elevatorLobbyType, roomTypeById, type Rules, type SpaceLike
 } from "./rules";
 import {
   centroidOf,
@@ -94,8 +94,12 @@ const POLICE_TYPES = new Set(["lobby", "restroom", "waiting-room", "corridor", "
 
 export function isPoliceable(rules: Rules, sp: SpaceLike): boolean {
   const tid = typeIdFromLabelStrict(rules, sp.roomType as string | undefined);
+  if (tid === null) return false;
   // an elevator lobby is a lobby still — whichever type the account files it under (its own, or the built-in)
-  return tid !== null && (POLICE_TYPES.has(tid) || tid === elevatorLobbyType(rules)?.id);
+  if (POLICE_TYPES.has(tid) || tid === elevatorLobbyType(rules)?.id) return true;
+  // a copy of one of these ("Corridor (5x)") is still that kind of room
+  const kind = roomTypeById(rules, tid)?.kindOf;
+  return kind !== undefined && (POLICE_TYPES.has(kind) || kind === elevatorLobbyType(rules)?.id);
 }
 
 /** the tasks a porter can carry on a policing pass: never floor care */
