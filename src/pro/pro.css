@@ -2096,3 +2096,53 @@ input[type="checkbox"], input[type="radio"] {
 .agentconsole .ac-line.ok { background: rgba(46, 160, 90, .18); color: #9be8b8; }
 .agentconsole .ac-line.check { background: rgba(90, 150, 255, .16); color: #bcd4ff; }
 .agentconsole .ac-line.bad { background: rgba(220, 70, 70, .18); color: #ffb4b4; }
+
+/* ── THE MAP'S LIST POPS IN AND OUT, AND SCROLLS INSIDE THE MAP (mapLegend.ts, 2026-12-29) ──
+   It had no height limit: with ~40 schedules it ran up over the search box and the filters. */
+.pro-legend { max-height: calc(100% - 24px); z-index: 6; }
+.pro-legend.lgopen { padding: 0; gap: 0; overflow: hidden; min-width: 196px; max-width: min(300px, calc(100% - 24px)); max-height: min(64%, calc(100% - 24px)); }
+.pro-legend .lghead, .pro-legend.lgclosed {
+  display: flex; flex-direction: row; align-items: center; gap: 14px; font: inherit; color: #e2e8f0;
+  cursor: pointer; min-height: 44px; text-align: left;
+}
+.pro-legend .lghead {
+  flex: none; width: 100%; padding: 8px 14px; border: 0; border-bottom: 1px solid rgba(148,163,184,.2);
+  background: rgba(148,163,184,.08);
+}
+.pro-legend.lgclosed { padding: 8px 14px; }
+.pro-legend .lgtitle { font-weight: 700; white-space: nowrap; }
+.pro-legend b { margin-left: auto; font-weight: 600; font-size: 12px; color: #5eead4; white-space: nowrap; }
+.pro-legend .lgscroll {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; min-height: 0;
+  overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y;
+}
+.pro-legend .lgscroll > span { flex: none; }
+.pro-legend .lgsub { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #94a3b8; margin-top: 4px; }
+.pro-legend .lgsub:first-child { margin-top: 0; }
+
+/* the 3D view says what it is, and how to get back */
+.map3dnote {
+  position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 7;
+  display: flex; align-items: center; gap: 12px; max-width: calc(100% - 330px);
+  padding: 8px 10px 8px 14px; border-radius: 13px; font-size: 13px; color: #e2e8f0;
+  background: rgba(13, 22, 38, .95); border: 1px solid rgba(45,212,191,.5);
+  box-shadow: 0 8px 22px rgba(0,0,0,.45);
+}
+.map3dnote button { flex: none; }
+
+/* a long floor list scrolls inside the map and stops above the zoom buttons */
+.floorstack {
+  max-height: max(150px, calc(100% - 58px - 216px)); overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+  scrollbar-width: none; padding: 4px 6px 10px; right: 8px;
+}
+.floorstack::-webkit-scrollbar { display: none; }
+.floorstack .floorcard { flex: none; }
+
+@media (max-width: 640px) {
+  .pro-legend.lgopen { flex-direction: row; max-width: none; max-height: none; min-width: 0; }
+  .pro-legend .lghead { width: auto; border-bottom: 0; border-right: 1px solid rgba(148,163,184,.2); }
+  .pro-legend .lgscroll { flex-direction: row; gap: 12px; overflow-x: auto; overflow-y: hidden; touch-action: pan-x; }
+  .pro-legend.lgclosed { right: auto; }
+  .map3dnote { left: 8px; right: 8px; top: 8px; transform: none; max-width: none; flex-wrap: wrap; }
+}

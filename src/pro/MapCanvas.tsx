@@ -180,6 +180,15 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
   // taps — the rooms just stand up
   const [view3d, setView3d] = useState(load3d);
   const map3dApi = useRef<Map3DApi | null>(null);
+  // a long floor list scrolls inside the map: the floor you are on is brought into view
+  const floorsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const on = floorsRef.current?.querySelector<HTMLElement>(".floorcard.on");
+    const box = floorsRef.current;
+    if (!on || !box) return;
+    if (on.offsetTop < box.scrollTop) box.scrollTop = on.offsetTop - 6;
+    else if (on.offsetTop + on.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = on.offsetTop + on.offsetHeight - box.clientHeight + 6;
+  }, [plan.id, plans.length]);
   // the matrix image is BAKED (neonMap.ts) — live CSS filter+blend washed out
   // on iOS Safari; until the bake lands we show the plain plan, not a broken one
   const [neon, setNeon] = useState<string | null>(null);
@@ -698,7 +707,7 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
       </svg>
       )}
       {plans.length > 1 && (
-        <div className="floorstack">
+        <div className="floorstack" ref={floorsRef}>
           {sortFloorsTopDown(plans).map((p) => (
             <button key={p.id} className={"floorcard" + (p.id === plan.id ? " on" : "")}
               onClick={() => onPlan(p.id)}>
@@ -708,6 +717,13 @@ export function MapCanvas({ plan, plans, onPlan, spaces, shapes, fillFor, outlin
         </div>
       )}
       {badge}
+      {/* the 3D view sticks across every map page, and it is easy to switch on by accident: say so, and offer the way back */}
+      {view3d && (
+        <div className="map3dnote">
+          <span>3D view — the floor as a picture. Room numbers and the editing tools are on the flat map.</span>
+          <button className="pbtn primary small" onClick={() => { save3d(false); setView3d(false); }}>▢ Back to the flat map</button>
+        </div>
+      )}
       {legend}
       {/* touch-friendly zoom controls — pinch works too, but thumbs deserve buttons */}
       <div className="pro-zoomctl">
