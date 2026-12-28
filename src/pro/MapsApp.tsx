@@ -66,8 +66,6 @@ import { cloudConfigured } from "./cloudConfig";
 import { PrintSchedule } from "./PrintSchedule";
 import { ScheduleDays, DayBars } from "./ScheduleDays";
 import { RoomFinder } from "./RoomFinder";
-import { MapLegend } from "./MapLegend";
-import { splitByFloor } from "./mapLegend";
 import { planOfRoom } from "./roomFinder";
 import { planDays, busiestDay, settleAllDayPlans, daysWords, DAY_NAME, DAY_SHORT } from "./dayPlan";
 import { AiPlanImport } from "./AiPlanImport";
@@ -1394,28 +1392,16 @@ export function MapsApp() {
               setRoomSel(sp ? sp.id : null);
             }}
             legend={tab === "map" ? (
-              // the list pops in and out, scrolls inside the map, and starts with the schedules on this floor
-              <MapLegend title="Schedules" count={schedules.length}>
-                {(() => {
-                  const { here, others } = splitByFloor(schedules, new Set(plan ? spaces.filter((sp) => sp.visualPlanId === plan.id).map((sp) => sp.id) : []));
-                  const row = (s: ClassicSchedule) => (
-                    <span key={s.id} className={"lgrow" + (schedSel === s.id ? " on" : "")}
-                      onClick={() => setSchedSel(schedSel === s.id ? null : s.id)}>
-                      <i style={{ background: String(s.color) || GRAY }} />
-                      {schedName(s)}
-                      {/* planned by day: its fullest day — the same number as its card and the strip above */}
-                      <em>{(() => { const w = planDays(data, rules, s); return w ? busiestDay(w).minutes : Math.round(scheduleMinutes(data, rules, s)); })()}m</em>
-                    </span>
-                  );
-                  return (
-                    <>
-                      {others.length > 0 && <span className="lgsub">On this floor · {here.length}</span>}
-                      {here.map(row)}
-                      {others.length > 0 && <span className="lgsub">Other floors · {others.length}</span>}
-                      {others.map(row)}
-                    </>
-                  );
-                })()}
+              <div className="pro-legend">
+                {schedules.map((s) => (
+                  <span key={s.id} className={"lgrow" + (schedSel === s.id ? " on" : "")}
+                    onClick={() => setSchedSel(schedSel === s.id ? null : s.id)}>
+                    <i style={{ background: String(s.color) || GRAY }} />
+                    {schedName(s)}
+                    {/* planned by day: its fullest day — the same number as its card and the strip above */}
+                    <em>{(() => { const w = planDays(data, rules, s); return w ? busiestDay(w).minutes : Math.round(scheduleMinutes(data, rules, s)); })()}m</em>
+                  </span>
+                ))}
                 <span className="lgrow"><i style={{ background: GRAY }} />Unscheduled</span>
                 <span className="lgrow"><i style={{ background: NOT_CLEANED_GRAY }} />Not cleaned by EVS</span>
                 {deptOutline && departmentsOf(spaces).map((dp) => (
@@ -1424,14 +1410,14 @@ export function MapsApp() {
                     {dp}
                   </span>
                 ))}
-              </MapLegend>
+              </div>
             ) : deptMode ? (
-              <MapLegend title="Departments" count={departmentsOf(spaces).length}>
+              <div className="pro-legend">
                 {departmentsOf(spaces).map((dp) => (
                   <span key={dp}><i style={{ background: colorForDept(dp, deptColorMap(data)) ?? "#33404d" }} />{dp}</span>
                 ))}
                 <span><i style={{ background: "#33404d" }} />No department yet</span>
-              </MapLegend>
+              </div>
             ) : (
               <div className="pro-legend">
                 <span><i style={{ background: "#475569" }} />Room data complete</span>
